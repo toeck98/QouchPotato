@@ -1,0 +1,15 @@
+{
+  "name": "@qouchpotato/ui-launcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QouchPotato 10-Foot Launcher (Scaffold, wird in Phase 6 implementiert)",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "echo \"no tests yet\""
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}
