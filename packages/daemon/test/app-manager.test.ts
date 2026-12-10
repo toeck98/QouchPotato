@@ -1,0 +1,340 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileURLToPath } from "node:url";
+import {
+  AppManager,
+  SimulatedWindowController,
+  StateStore,
+  buildYoutubeCommand,
+  loadConfig,
+  type AppId,
+  type ManagedProcess,
+  type ProcessExit,
+  type ProcessRunner,
+  type QouchPotatoConfig,
+} from "../src/index.js";
+
+const CONFIG_PATH = fileURLToPath(new URL("../../../config/default.yaml", import.meta.url));
+
+class FakeProcess implements ManagedProcess {
+  killed = false;
+  private listeners = new Set<(e: ProcessExit) => void>();
+  constructor(
+    readonly pid: number,
+    private readonly onKill: (p: FakeProcess) => void,
+  ) {}
+  kill(): void {
+    this.killed = true;
+    this.onKill(this);
+    this.exit({ code: null, signal: "SIGTERM" });
+  }
+  onExit(l: (e: ProcessExit) => void): () => void {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+  exit(e: ProcessExit): void {
+    for (const l of [...this.listeners]) l(e);
+  }
+}
+
+class FakeRunner implements ProcessRunner {
+  readonly spawned: { command: string; args: readonly string[]; proc: FakeProcess }[] = [];
+  nextPid = 100;
+  createWindow = true;
+  failSpawn = false;
+  constructor(private readonly windows: SimulatedWindowController) {}
+  spawn(command: string, args: readonly string[]): ManagedProcess {
+    if (this.failSpawn) throw new Error("ENOENT");
+    const pid = this.nextPid++;
+    const proc = new FakeProcess(pid, (p) => this.windows.removeWindowsOfPid(p.pid));
+    if (this.createWindow) this.windows.addWindow({ pid, title: `app-${pid}` });
+    this.spawned.push({ command, args, proc });
+    return proc;
+  }
+  last(): { command: string; args: readonly string[]; proc: FakeProcess } {
+    return this.spawned[this.spawned.length - 1]!;
+  }
+}
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+const FAST = { windowTimeoutMs: 50, windowPollMs: 5, autoStartFocusGuard: false } as const;
+
+describe("AppManager", () => {
+  let config: QouchPotatoConfig;
+  let state: StateStore;
+  let windows: SimulatedWindowController;
+  let runner: FakeRunner;
+  let mgr: AppManager;
+
+  beforeEach(() => {
+    config = loadConfig({ path: CONFIG_PATH });
+    state = new StateStore();
+    windows = new SimulatedWindowController();
+    runner = new FakeRunner(windows);
+    mgr = new AppManager({ config, state, windows, runner, options: { ...FAST } });
+  });
+  afterEach(async () => {
+    await mgr.dispose();
+  });
+
+  it("launches YouTube TV in kiosk mode with the Smart-TV user agent and all configured flags", async () => {
+    const res = await mgr.launch("youtube");
+    expect(res).toMatchObject({ app: "youtube", started: true, focused: true });
+    const { command, args } = runner.last();
+    expect(command).toBe(config.apps.youtube.executable);
+    expect(args).toContain("--kiosk");
+    expect(args).toContain(`--user-agent=${config.apps.youtube.user_agent}`);
+    expect(args).toContain("--app=https://www.youtube.com/tv");
+    for (const f of config.apps.youtube.flags) expect(args).toContain(f);
+    expect(state.getState().active_app).toBe("youtube");
+  });
+
+  it("adds missing kiosk/user-agent/app flags for YouTube", () => {
+    const cfg = structuredClone(config);
+    cfg.apps.youtube.flags = ["--no-first-run"];
+    const { args } = buildYoutubeCommand(cfg);
+    expect(args).toEqual([
+      "--kiosk",
+      "--no-first-run",
+      `--user-agent=${cfg.apps.youtube.user_agent}`,
+      `--app=${cfg.apps.youtube.url}`,
+    ]);
+  });
+
+  it("launches Jellyfin Media Player with --tv --fullscreen", async () => {
+    await mgr.launch("jellyfin");
+    const { command, args } = runner.last();
+    expect(command).toBe(config.apps.jellyfin.executable);
+    expect(args).toEqual(expect.arrayContaining(["--tv", "--fullscreen"]));
+    expect(state.getState().active_app).toBe("jellyfin");
+  });
+
+  it("launches the 10-foot launcher in a Chromium kiosk with its own profile", async () => {
+    await mgr.launch("launcher");
+    const { command, args } = runner.last();
+    expect(command).toBe(config.apps.youtube.executable);
+    expect(args).toContain("--kiosk");
+    expect(args).toContain(`--app=${config.apps.launcher.url}`);
+    expect(args.some((a) => a.startsWith("--user-data-dir="))).toBe(true);
+  });
+
+  it("supports a custom launcher command", async () => {
+    const custom = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: { ...FAST, launcherCommand: { command: "launcher.exe", args: ["--tv"] } },
+    });
+    await custom.launch("launcher");
+    expect(runner.last()).toMatchObject({ command: "launcher.exe", args: ["--tv"] });
+    await custom.dispose();
+  });
+
+  it("prevents duplicate spawns and re-focuses the existing window instead", async () => {
+    await mgr.launch("youtube");
+    const win = windows.findWindowByPid(runner.last().proc.pid)!;
+    windows.stealFocus(null);
+    const res = await mgr.launch("youtube");
+    expect(res).toMatchObject({ started: false, focused: true });
+    expect(runner.spawned).toHaveLength(1);
+    expect(windows.getForegroundWindow()).toBe(win);
+  });
+
+  it("serializes concurrent launches of the same app", async () => {
+    const [a, b] = await Promise.all([mgr.launch("jellyfin"), mgr.launch("jellyfin")]);
+    expect(runner.spawned).toHaveLength(1);
+    expect([a.started, b.started]).toEqual([true, false]);
+  });
+
+  it("switches between apps and keeps them running by default", async () => {
+    await mgr.launch("launcher");
+    await mgr.switchTo("youtube");
+    await mgr.switchTo("jellyfin");
+    expect(state.getState().active_app).toBe("jellyfin");
+    expect(runner.spawned).toHaveLength(3);
+    expect((["launcher", "youtube", "jellyfin"] as AppId[]).every((a) => mgr.isRunning(a))).toBe(true);
+    expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("jellyfin")!));
+    await mgr.switchTo("launcher");
+    expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("launcher")!));
+    expect(runner.spawned).toHaveLength(3);
+  });
+
+  it("can close other apps on switch", async () => {
+    const closing = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: { ...FAST, closeOthersOnSwitch: true },
+    });
+    await closing.launch("launcher");
+    await closing.launch("youtube");
+    await closing.launch("jellyfin");
+    expect(closing.isRunning("youtube")).toBe(false);
+    expect(closing.isRunning("launcher")).toBe(true);
+    expect(closing.isRunning("jellyfin")).toBe(true);
+    await closing.dispose();
+  });
+
+  it("reports focused=false if no window appears in time, but still tracks the app", async () => {
+    runner.createWindow = false;
+    const res = await mgr.launch("youtube");
+    expect(res).toMatchObject({ started: true, focused: false });
+    expect(state.getState().active_app).toBe("youtube");
+    expect(mgr.isRunning("youtube")).toBe(true);
+  });
+
+  it("falls back to the window matcher when the PID has no window (Chromium hand-off)", async () => {
+    runner.createWindow = false;
+    const w = windows.addWindow({ pid: 9999, title: "YouTube TV", className: "Chrome_WidgetWin_1" });
+    const res = await mgr.launch("youtube");
+    expect(res.focused).toBe(true);
+    expect(windows.getForegroundWindow()).toBe(w);
+  });
+
+  it("throws and leaves state untouched when spawning fails", async () => {
+    runner.failSpawn = true;
+    const onErr = vi.fn();
+    mgr.on("launch-error", onErr);
+    await expect(mgr.launch("youtube")).rejects.toThrow("ENOENT");
+    expect(onErr).toHaveBeenCalledTimes(1);
+    expect(state.getState().active_app).toBe("launcher");
+    expect(mgr.isRunning("youtube")).toBe(false);
+  });
+
+  it("recovers from a crash of the active app: cleans up and falls back to the launcher", async () => {
+    await mgr.launch("launcher");
+    await mgr.launch("youtube");
+    const crashed = vi.fn();
+    const recovered = vi.fn();
+    mgr.on("crashed", crashed);
+    mgr.on("recovered", recovered);
+    const yt = runner.last().proc;
+    windows.removeWindowsOfPid(yt.pid);
+    yt.exit({ code: 1, signal: null });
+    await flush();
+    expect(mgr.isRunning("youtube")).toBe(false);
+    expect(crashed).toHaveBeenCalledWith(expect.objectContaining({ app: "youtube", code: 1, unexpected: true }));
+    expect(recovered).toHaveBeenCalledWith({ crashed: "youtube", fallback: "launcher" });
+    expect(state.getState().active_app).toBe("launcher");
+    expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("launcher")!));
+    expect(runner.spawned).toHaveLength(2); // launcher kept running → no respawn
+  });
+
+  it("relaunches the launcher if it was not running when the active app crashed", async () => {
+    await mgr.launch("jellyfin");
+    runner.last().proc.exit({ code: 139, signal: null });
+    await flush();
+    expect(state.getState().active_app).toBe("launcher");
+    expect(mgr.isRunning("launcher")).toBe(true);
+    expect(runner.last().args).toContain(`--app=${config.apps.launcher.url}`);
+  });
+
+  it("does not touch the active app when a background app crashes", async () => {
+    await mgr.launch("youtube");
+    await mgr.launch("jellyfin");
+    const spawnedBefore = runner.spawned.length;
+    runner.spawned[0]!.proc.exit({ code: 1, signal: null });
+    await flush();
+    expect(state.getState().active_app).toBe("jellyfin");
+    expect(mgr.isRunning("youtube")).toBe(false);
+    expect(runner.spawned).toHaveLength(spawnedBefore);
+  });
+
+  it("restarts a crashed launcher but gives up after too many restarts", async () => {
+    const limited = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: { ...FAST, maxLauncherRestarts: 2 },
+    });
+    await limited.launch("launcher");
+    for (let i = 0; i < 4; i++) {
+      runner.last().proc.exit({ code: 1, signal: null });
+      await flush();
+    }
+    expect(runner.spawned).toHaveLength(3); // initial + 2 restarts
+    expect(limited.isRunning("launcher")).toBe(false);
+    await limited.dispose();
+  });
+
+  it("treats a spawn error as an unexpected exit", async () => {
+    await mgr.launch("youtube");
+    const crashed = vi.fn();
+    mgr.on("crashed", crashed);
+    runner.last().proc.exit({ code: null, signal: null, error: new Error("boom") });
+    await flush();
+    expect(crashed).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(Error) }));
+    expect(state.getState().active_app).toBe("launcher");
+  });
+
+  it("stop() is not a crash; stopping the active app falls back to the launcher", async () => {
+    await mgr.launch("youtube");
+    const crashed = vi.fn();
+    mgr.on("crashed", crashed);
+    const yt = runner.last().proc;
+    await mgr.stop("youtube");
+    expect(yt.killed).toBe(true);
+    expect(crashed).not.toHaveBeenCalled();
+    expect(mgr.isRunning("youtube")).toBe(false);
+    expect(state.getState().active_app).toBe("launcher");
+    expect(mgr.isRunning("launcher")).toBe(true);
+  });
+
+  it("restoreFocus() brings the active app back after another window stole focus", async () => {
+    await mgr.launch("jellyfin");
+    const win = windows.findWindowByPid(mgr.getPid("jellyfin")!)!;
+    windows.stealFocus(windows.addWindow({ pid: 5000, title: "NordVPN" }));
+    await expect(mgr.restoreFocus()).resolves.toBe(true);
+    expect(windows.getForegroundWindow()).toBe(win);
+    expect(runner.spawned).toHaveLength(1);
+  });
+
+  it("restoreFocus() launches the active app if it is gone, and reports denied focus", async () => {
+    await expect(mgr.restoreFocus()).resolves.toBe(true);
+    expect(runner.spawned).toHaveLength(1);
+    windows.denyForeground = true;
+    await expect(mgr.restoreFocus()).resolves.toBe(false);
+  });
+
+  it("FocusGuard integration: pulls focus back to the active app when a popup steals it", async () => {
+    const guarded = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: { windowTimeoutMs: 50, windowPollMs: 5 },
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await guarded.launch("youtube");
+      const win = windows.findWindowByPid(guarded.getPid("youtube")!)!;
+      expect(guarded.focusGuard.running).toBe(true);
+      windows.stealFocus(windows.addWindow({ pid: 7, title: "Windows Update" }));
+      vi.advanceTimersByTime(600);
+      expect(windows.getForegroundWindow()).toBe(win);
+    } finally {
+      await guarded.dispose();
+      vi.useRealTimers();
+    }
+    expect(guarded.focusGuard.running).toBe(false);
+  });
+
+  it("dispose() kills all apps, stops the guard and rejects further launches", async () => {
+    await mgr.launch("launcher");
+    await mgr.launch("youtube");
+    const procs = runner.spawned.map((s) => s.proc);
+    const crashed = vi.fn();
+    mgr.on("crashed", crashed);
+    await mgr.dispose();
+    expect(procs.every((p) => p.killed)).toBe(true);
+    expect(mgr.isRunning("youtube")).toBe(false);
+    expect(crashed).not.toHaveBeenCalled();
+    await expect(mgr.launch("youtube")).rejects.toThrow(/disposed/);
+    await mgr.dispose(); // idempotent
+  });
+});
