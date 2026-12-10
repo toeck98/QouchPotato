@@ -45,7 +45,7 @@ You are tasked with implementing **QouchPotato**, a modular **Windows 11 HomeThe
 
 ## 3. Execution Checklist
 
-- [ ] **PHASE_1_MONOREPO_AND_STATE_CORE**: Initialize workspace, YAML config loader, and reactive state store.
+- [x] **PHASE_1_MONOREPO_AND_STATE_CORE**: Initialize workspace, YAML config loader, and reactive state store.
 - [ ] **PHASE_2_WIN32_WINDOW_AND_APP_MANAGER**: Implement Win32 window focus manager, YouTube TV kiosk launcher, Jellyfin TV launcher, and `config/mpv.conf`.
 - [ ] **PHASE_3_BLUETOOTH_AND_LG_SIMPLINK_CEC_INPUT**: Implement Win32 `SendInput` key/text injector and `libcec` LG SIMPLINK service (including color button hotkeys).
 - [ ] **PHASE_4_NORDVPN_AND_HYPERION_AMBILIGHT_SERVICES**: Implement silent NordLynx WireGuard / `NordVPN.exe` controller and Hyperion JSON-RPC Ambilight service.

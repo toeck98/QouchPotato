@@ -1,0 +1,136 @@
+# QouchPotato – Standard-Konfiguration (Windows 11 HomeTheater Appliance)
+# Quelle der Wahrheit: AGENT_PLAN.yaml. Eigene Werte per Override-Datei setzen
+# (siehe loadConfig({ path }) bzw. Umgebungsvariable QOUCHPOTATO_CONFIG).
+
+# ---------------------------------------------------------------------------
+# HTTP/WebSocket-Server des Daemons
+# ---------------------------------------------------------------------------
+server:
+  host: "0.0.0.0"   # LAN-weit erreichbar (Mobile PWA, Home Assistant)
+  port: 8080
+
+# ---------------------------------------------------------------------------
+# Fullscreen-TV-Apps
+# ---------------------------------------------------------------------------
+apps:
+  launcher:
+    # 10-Foot Home Launcher (packages/ui-launcher), vom Daemon ausgeliefert
+    url: "http://127.0.0.1:8080/"
+  youtube:
+    # Edge/Chromium im Kiosk-Modus mit Smart-TV User-Agent
+    executable: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+    url: "https://www.youtube.com/tv"
+    user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36"
+    flags:
+      - "--kiosk"
+      - "--app=https://www.youtube.com/tv"
+      - "--user-agent=Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36"
+      - "--enable-features=msPlayReady,HardwareMediaKeyHandling,MediaFoundationD3D11VideoCapture"
+      - "--autoplay-policy=no-user-gesture-required"
+      - "--no-first-run"
+      - "--disable-infobars"
+      - "--disable-session-crashed-bubble"
+  jellyfin:
+    # Jellyfin Media Player (mpv/libmpv mit d3d11va / vulkan)
+    executable: "C:\\Program Files\\Jellyfin Media Player\\JellyfinMediaPlayer.exe"
+    args:
+      - "--tv"
+      - "--fullscreen"
+
+# ---------------------------------------------------------------------------
+# HDMI-CEC (LG SIMPLINK) via libcec / cec-client
+# ---------------------------------------------------------------------------
+cec:
+  enabled: true
+  client_executable: "C:\\Program Files (x86)\\Pulse-Eight\\USB-CEC Adapter\\cec-client.exe"
+  com_port: ""            # leer = Auto-Erkennung, sonst z.B. "COM3"
+  device_name: "QouchPotato"
+  osd_name: "QouchPotato"
+  hdmi_port: 1            # HDMI-Eingang am TV, an dem der HTPC hängt
+  base_device: 0          # 0 = TV
+  power_on_tv_on_start: false
+  standby_tv_on_stop: false
+
+# ---------------------------------------------------------------------------
+# NordVPN (NordLynx / WireGuard)
+# ---------------------------------------------------------------------------
+vpn:
+  provider: "nordvpn"
+  # wireguard_service: leiser Modus über Windows WireGuard Tunnel Service
+  # nordvpn_cli:       Fallback über NordVPN.exe (Fokus wird danach zurückgeholt)
+  mode: "wireguard_service"
+  wireguard:
+    executable: "C:\\Program Files\\WireGuard\\wireguard.exe"
+    config_dir: "C:\\ProgramData\\QouchPotato\\vpn"
+    config_pattern: "nordlynx-<country>.conf"
+  cli:
+    executable: "C:\\Program Files\\NordVPN\\NordVPN.exe"
+  # Diese Netze bleiben außerhalb des Tunnels (Home Assistant, Jellyfin, WLED/Hyperion, PWA)
+  lan_bypass_subnets:
+    - "192.168.0.0/16"
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+  countries:
+    - "Germany"
+    - "United States"
+    - "Switzerland"
+    - "Netherlands"
+    - "United Kingdom"
+    - "Austria"
+  default_country: "Germany"
+  ip_insights_url: "https://nordvpn.com/wp-admin/admin-ajax.php?action=get_user_info_data"
+
+# ---------------------------------------------------------------------------
+# Hyperion.NG / HyperHDR Ambilight (JSON-RPC)
+# ---------------------------------------------------------------------------
+hyperion:
+  enabled: true
+  json_rpc_url: "http://127.0.0.1:8090/json-rpc"   # Remote: http://<hyperion-host>:8090/json-rpc
+  token: ""              # optionaler Bearer-Token; leer = keine Authentifizierung
+  instance: 0
+  poll_interval_ms: 5000
+  default_brightness: 100
+  auto_sync:
+    enabled: true        # LEDs aus bei CEC-Standby/Suspend, an bei TV-Wake/Wiedergabe
+    off_on_tv_standby: true
+    on_on_tv_wake: true
+    on_on_playback: true
+
+# ---------------------------------------------------------------------------
+# MQTT / Home Assistant Auto-Discovery
+# ---------------------------------------------------------------------------
+mqtt:
+  enabled: false
+  broker_url: "mqtt://homeassistant.local:1883"
+  username: ""
+  password: ""
+  client_id: "qouchpotato-win11"
+  availability_topic: "qouchpotato/status"
+  home_assistant:
+    discovery_prefix: "homeassistant"
+    node_id: "qouchpotato_win11"
+
+# ---------------------------------------------------------------------------
+# Tastenbelegung (Bluetooth-HID und LG SIMPLINK CEC)
+# ---------------------------------------------------------------------------
+keymaps:
+  global_intercept_keys:
+    VK_BROWSER_HOME: "ACTION_SWITCH_TO_LAUNCHER"
+    VK_F12: "ACTION_SWITCH_TO_LAUNCHER"
+    VK_F10: "ACTION_TOGGLE_AMBILIGHT"
+    CEC_USER_CONTROL_ROOT_MENU: "ACTION_SWITCH_TO_LAUNCHER"
+    CEC_USER_CONTROL_F1_BLUE: "ACTION_TOGGLE_VPN_OVERLAY"
+    CEC_USER_CONTROL_F2_RED: "ACTION_LAUNCH_YOUTUBE"
+    CEC_USER_CONTROL_F3_GREEN: "ACTION_LAUNCH_JELLYFIN"
+    CEC_USER_CONTROL_F4_YELLOW: "ACTION_TOGGLE_AMBILIGHT"
+  navigation_and_media_keys:
+    CEC_USER_CONTROL_UP: "VK_UP"
+    CEC_USER_CONTROL_DOWN: "VK_DOWN"
+    CEC_USER_CONTROL_LEFT: "VK_LEFT"
+    CEC_USER_CONTROL_RIGHT: "VK_RIGHT"
+    CEC_USER_CONTROL_SELECT: "VK_RETURN"
+    CEC_USER_CONTROL_EXIT: "VK_ESCAPE"
+    CEC_USER_CONTROL_AN_RETURN: "VK_ESCAPE"   # LG SIMPLINK "BACK"
+    CEC_USER_CONTROL_PLAY: "VK_MEDIA_PLAY_PAUSE"
+    CEC_USER_CONTROL_PAUSE: "VK_MEDIA_PLAY_PAUSE"
+    CEC_USER_CONTROL_STOP: "VK_MEDIA_STOP"

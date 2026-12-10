@@ -1,0 +1,186 @@
+import type {
+  AmbilightState,
+  AppId,
+  DeepPartial,
+  MediaState,
+  StateChangeEvent,
+  StateDiff,
+  StateListener,
+  StateSnapshot,
+  SystemState,
+  VpnState,
+} from "./types.js";
+
+export function createInitialState(): SystemState {
+  return {
+    active_app: "launcher",
+    tv_cec_connected: false,
+    media: {
+      state: "idle",
+      title: null,
+      artist_or_series: null,
+      position_sec: 0,
+      duration_sec: 0,
+    },
+    vpn: {
+      connected: false,
+      provider: "nordvpn",
+      mode: "wireguard_service",
+      country: null,
+      city: null,
+      ip: null,
+      isp: null,
+    },
+    ambilight: {
+      reachable: false,
+      enabled: false,
+      grabber_active: false,
+      brightness: 100,
+      mode: "off",
+      active_effect: null,
+      color_rgb: null,
+    },
+  };
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => valuesEqual(v, b[i]));
+  }
+  return false;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value)) deepFreeze(v);
+  }
+  return value;
+}
+
+function clone<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(clone) as T;
+  if (isPlainObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clone(v)])) as T;
+  }
+  return value;
+}
+
+/**
+ * Applies `patch` to `current`. Returns the next value and the diff of leaves
+ * that effectively changed (`undefined` if nothing changed). `undefined` in a
+ * patch means "leave untouched"; use `null` to clear nullable fields.
+ */
+function applyPatch(
+  current: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  path: string,
+): { next: Record<string, unknown>; diff: Record<string, unknown> | undefined } {
+  const next: Record<string, unknown> = { ...current };
+  let diff: Record<string, unknown> | undefined;
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (!(key in current)) {
+      throw new Error(`Unknown state field "${path}${key}"`);
+    }
+    const old = current[key];
+    if (isPlainObject(old)) {
+      if (!isPlainObject(value)) {
+        throw new Error(`State field "${path}${key}" expects an object`);
+      }
+      const sub = applyPatch(old, value, `${path}${key}.`);
+      if (sub.diff) {
+        next[key] = sub.next;
+        (diff ??= {})[key] = sub.diff;
+      }
+    } else if (!valuesEqual(old, value)) {
+      next[key] = clone(value);
+      (diff ??= {})[key] = clone(value);
+    }
+  }
+  return { next, diff };
+}
+
+/** Reactive, immutable state container with diff-based change broadcasting. */
+export class StateStore {
+  private state: StateSnapshot;
+  private readonly listeners = new Set<StateListener>();
+
+  constructor(initial: DeepPartial<SystemState> = {}) {
+    const base = createInitialState();
+    const { next } = applyPatch(
+      base as unknown as Record<string, unknown>,
+      initial as Record<string, unknown>,
+      "",
+    );
+    this.state = deepFreeze(next as unknown as SystemState);
+  }
+
+  /** Immutable snapshot; the same reference is returned until the state changes. */
+  getState(): StateSnapshot {
+    return this.state;
+  }
+
+  /**
+   * Subscribes to effective state changes. Returns an unsubscribe function.
+   */
+  subscribe(listener: StateListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Applies a deep partial update. Returns the diff, or `null` if nothing
+   * effectively changed (in which case no event is emitted).
+   */
+  update(patch: DeepPartial<SystemState>): StateDiff | null {
+    const { next, diff } = applyPatch(
+      this.state as unknown as Record<string, unknown>,
+      patch as Record<string, unknown>,
+      "",
+    );
+    if (!diff) return null;
+    const previous = this.state;
+    this.state = deepFreeze(next as unknown as SystemState);
+    this.emit({ previous, state: this.state, diff: diff as StateDiff });
+    return diff as StateDiff;
+  }
+
+  setActiveApp(app: AppId): StateDiff | null {
+    return this.update({ active_app: app });
+  }
+
+  setTvCecConnected(connected: boolean): StateDiff | null {
+    return this.update({ tv_cec_connected: connected });
+  }
+
+  updateMedia(patch: Partial<MediaState>): StateDiff | null {
+    return this.update({ media: patch });
+  }
+
+  updateVpn(patch: Partial<VpnState>): StateDiff | null {
+    return this.update({ vpn: patch });
+  }
+
+  updateAmbilight(patch: Partial<AmbilightState>): StateDiff | null {
+    return this.update({ ambilight: patch });
+  }
+
+  private emit(event: StateChangeEvent): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch (err) {
+        // A failing subscriber must never break the store or other subscribers.
+        console.error("[StateStore] listener threw:", err);
+      }
+    }
+  }
+}
