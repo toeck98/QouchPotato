@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/toeck98/QouchPotato/compare/v0.1.1...v0.1.2) (2026-12-11)
+
+
+### CI/CD
+
+* remove unused pnpm cache from dependency-audit job ([74f21a8](https://github.com/toeck98/QouchPotato/commit/74f21a894c32abf9ffebda77dd801cfb592cbfd4))
+
 ## [0.1.1](https://github.com/toeck98/QouchPotato/compare/v0.1.0...v0.1.1) (2026-12-11)
 
 
