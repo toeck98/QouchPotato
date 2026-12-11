@@ -209,7 +209,7 @@ function formatZod(err: z.ZodError, prefix: string): string {
   return err.issues.map((i) => `${[prefix, ...i.path].filter((p) => p !== "").join(".")}: ${i.message}`).join("; ");
 }
 
-function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown, prefix = "body"): T {
+function parse<T>(schema: z.ZodType<T>, value: unknown, prefix = "body"): T {
   const r = schema.safeParse(value);
   if (!r.success) throw new ApiError(400, "validation_error", formatZod(r.error, prefix), r.error.issues);
   return r.data;
