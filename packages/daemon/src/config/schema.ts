@@ -125,6 +125,13 @@ export const configSchema = z
           .strict(),
       })
       .strict(),
+    bluetooth: z
+      .object({
+        enabled: z.boolean(),
+        poll_interval_ms: z.number().int().min(500),
+        scan_duration_ms: z.number().int().min(1000).max(120000),
+      })
+      .strict(),
     mqtt: z
       .object({
         enabled: z.boolean(),

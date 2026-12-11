@@ -39,6 +39,12 @@ import {
   type WindowController,
 } from "./platform/win32-window.js";
 import { AppManager, SimulatedProcessRunner, type AppManagerOptions, type ProcessRunner } from "./services/app-manager.js";
+import {
+  BluetoothService,
+  SimulatedBluetoothAdapter,
+  WindowsBluetoothAdapter,
+  type BluetoothAdapter,
+} from "./services/bluetooth.js";
 import { CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
 import { HyperionAmbilightService } from "./services/hyperion-ambilight.js";
@@ -85,6 +91,7 @@ export interface CreateDaemonOptions {
   appRunner?: ProcessRunner;
   cecRunner?: CecProcessRunner;
   hyperionFetch?: NonNullable<ConstructorParameters<typeof HyperionAmbilightService>[1]["fetch"]>;
+  bluetoothAdapter?: BluetoothAdapter;
   mqttClientFactory?: MqttClientFactory;
 }
 
@@ -101,6 +108,7 @@ export interface QouchPotatoDaemon {
   readonly cec: CecSimplinkService;
   readonly vpn: NordVpnService;
   readonly hyperion: HyperionAmbilightService;
+  readonly bluetooth: BluetoothService;
   readonly mqtt: HomeAssistantMqttService;
   readonly api: DaemonApiServer;
   /**
@@ -236,6 +244,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   hyperion.attachCec(cec);
   hyperion.attachStateStore();
 
+  const bluetoothAdapter: BluetoothAdapter =
+    options.bluetoothAdapter ?? (native ? new WindowsBluetoothAdapter() : new SimulatedBluetoothAdapter());
+  const bluetooth = new BluetoothService(config, { state, adapter: bluetoothAdapter });
+
   const mqtt = new HomeAssistantMqttService(config, {
     state,
     handlers: {
@@ -256,6 +268,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     vpn,
     ambilight: hyperion,
     cec,
+    bluetooth,
     power,
     staticUi: options.staticUi ?? defaultStaticUi(),
   });
@@ -305,6 +318,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   cec.on("cec_error", (e) => log.warn(`[cec] ${e.message}`));
   vpn.on("vpn_error", (e) => log.warn(`[vpn] ${e.message}`));
   hyperion.on("hyperion_error", (e) => log.warn(`[hyperion] ${e.message}`));
+  bluetooth.on("bluetooth_error", (e) => log.warn(`[bluetooth] ${e.message}`));
   mqtt.on("mqtt_error", (e) => log.warn(`[mqtt] ${e.message}`));
   hotkeyAdapter?.on("hotkey_error", (e) => log.warn(`[hotkeys] ${e.message}`));
 
@@ -324,6 +338,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("api", () => api.stop());
       await step("mqtt", () => mqtt.dispose());
+      await step("bluetooth", () => bluetooth.dispose());
       await step("hyperion", () => hyperion.dispose());
       await step("vpn", () => vpn.dispose());
       await step("cec", () => cec.dispose());
@@ -342,6 +357,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       try {
         cec.start();
         await hyperion.start().catch((e) => log.warn(`[hyperion] start failed: ${errMsg(e)}`));
+        await bluetooth.start().catch((e) => log.warn(`[bluetooth] start failed: ${errMsg(e)}`));
         mqtt.start();
         const info = await api.start();
         if (api.authEnabled) log.info("[api] token authentication enabled for /api/v1/* and /ws");
@@ -384,6 +400,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     cec,
     vpn,
     hyperion,
+    bluetooth,
     mqtt,
     api,
     start,

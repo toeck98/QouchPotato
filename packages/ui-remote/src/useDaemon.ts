@@ -75,6 +75,11 @@ export interface DaemonApi {
   vpnDisconnect(): void;
   ambilight(patch: AmbilightPatch): void;
   power(action: PowerAction): void;
+  btScan(action: "start" | "stop"): Promise<void>;
+  btPair(id: string): Promise<void>;
+  btConnect(id: string): Promise<void>;
+  btDisconnect(id: string): Promise<void>;
+  btRemove(id: string): Promise<void>;
 }
 
 /** Live daemon connection: WebSocket (/ws) with auto-reconnect + REST fallback. */
@@ -165,5 +170,10 @@ export function useDaemon(): DaemonApi {
       send({ type: "VPN_ACTION", payload: { action: "disconnect" } }, () => post("/api/v1/vpn/disconnect", undefined, token)),
     ambilight: (patch) => send({ type: "AMBILIGHT_ACTION", payload: patch }, () => post("/api/v1/ambilight/state", patch, token)),
     power: (action) => void post("/api/v1/system/power", { action }, token),
+    btScan: (action) => post("/api/v1/bluetooth/scan", { action }, token),
+    btPair: (id) => post("/api/v1/bluetooth/pair", { id }, token),
+    btConnect: (id) => post("/api/v1/bluetooth/connect", { id }, token),
+    btDisconnect: (id) => post("/api/v1/bluetooth/disconnect", { id }, token),
+    btRemove: (id) => post("/api/v1/bluetooth/remove", { id }, token),
   };
 }

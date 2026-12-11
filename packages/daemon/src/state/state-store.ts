@@ -1,6 +1,7 @@
 import type {
   AmbilightState,
   AppId,
+  BluetoothState,
   DeepPartial,
   MediaState,
   StateChangeEvent,
@@ -40,6 +41,12 @@ export function createInitialState(): SystemState {
       active_effect: null,
       color_rgb: null,
     },
+    bluetooth: {
+      available: false,
+      powered: false,
+      scanning: false,
+      devices: [],
+    },
   };
 }
 
@@ -51,6 +58,11 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((v, i) => valuesEqual(v, b[i]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && valuesEqual(a[k], b[k]));
   }
   return false;
 }
@@ -172,6 +184,10 @@ export class StateStore {
 
   updateAmbilight(patch: Partial<AmbilightState>): StateDiff | null {
     return this.update({ ambilight: patch });
+  }
+
+  updateBluetooth(patch: Partial<BluetoothState>): StateDiff | null {
+    return this.update({ bluetooth: patch });
   }
 
   private emit(event: StateChangeEvent): void {

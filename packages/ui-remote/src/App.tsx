@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bluetooth,
   ChevronLeft,
   Gamepad2,
   Globe,
@@ -30,6 +31,7 @@ import {
   WifiOff,
   Hand,
 } from "lucide-react";
+import { BluetoothView } from "./BluetoothView";
 import { haptic, useDaemon } from "./useDaemon";
 import { VPN_COUNTRIES, type AmbilightMode, type AppId, type RemoteKey } from "./types";
 
@@ -182,6 +184,7 @@ const COLOR_PRESETS: { label: string; rgb: [number, number, number]; css: string
 export default function App() {
   const d = useDaemon();
   const { state, connected } = d;
+  const [page, setPage] = useState<"remote" | "bluetooth">("remote");
   const [padMode, setPadMode] = useState<"dpad" | "touch">("dpad");
   const [text, setText] = useState("");
   const [sliderValue, setSliderValue] = useState<number | null>(null);
@@ -237,6 +240,27 @@ export default function App() {
         </span>
       </header>
 
+      {/* Page navigation */}
+      <nav aria-label="Ansicht wechseln" className="grid grid-cols-2 gap-2">
+        <Btn onPress={() => setPage("remote")} className={page === "remote" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}>
+          <Gamepad2 className="h-5 w-5" /> Fernbedienung
+        </Btn>
+        <Btn onPress={() => setPage("bluetooth")} className={page === "bluetooth" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}>
+          <Bluetooth className="h-5 w-5" /> Bluetooth
+        </Btn>
+      </nav>
+
+      {page === "bluetooth" ? (
+        <BluetoothView
+          bluetooth={state?.bluetooth}
+          onScan={d.btScan}
+          onPair={d.btPair}
+          onConnect={d.btConnect}
+          onDisconnect={d.btDisconnect}
+          onRemove={d.btRemove}
+        />
+      ) : (
+        <>
       {/* App switcher */}
       <div className="grid grid-cols-3 gap-2">
         {apps.map((a) => (
@@ -439,6 +463,8 @@ export default function App() {
           </Btn>
         </div>
       </Section>
+        </>
+      )}
     </div>
   );
 }

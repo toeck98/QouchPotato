@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import QRCode from "qrcode";
 import {
+  Bluetooth,
+  Gamepad2,
   Globe,
   Lightbulb,
   LightbulbOff,
@@ -17,8 +19,10 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { BluetoothPage } from "./BluetoothPage";
 import { Focusable } from "./Focusable";
 import { DAEMON_URL, useDaemon } from "./useDaemon";
+import { useGamepadNavigation } from "./useGamepadNavigation";
 import { VPN_COUNTRIES, type AmbilightMode, type AppId, type SystemState } from "./types";
 
 const REMOTE_URL: string = (import.meta.env.VITE_REMOTE_URL as string | undefined) || `${DAEMON_URL}/remote`;
@@ -188,6 +192,9 @@ export default function App() {
   const { state, connected } = daemon;
   const clock = useClock();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [btOpen, setBtOpen] = useState(false);
+
+  useGamepadNavigation(true);
 
   const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({ focusKey: "ROOT", trackChildren: true });
   useEffect(() => {
@@ -196,12 +203,16 @@ export default function App() {
   }, [focusSelf]);
 
   // Latest values for the global key handler without re-binding it constantly.
-  const live = useRef({ state, drawerOpen, daemon });
-  live.current = { state, drawerOpen, daemon };
+  const live = useRef({ state, drawerOpen, btOpen, daemon });
+  live.current = { state, drawerOpen, btOpen, daemon };
 
   const closeDrawer = (): void => {
     setDrawerOpen(false);
     window.setTimeout(() => setFocus("BTN_VPN"), 0);
+  };
+  const closeBt = (): void => {
+    setBtOpen(false);
+    window.setTimeout(() => setFocus("BTN_BLUETOOTH"), 0);
   };
   const toggleDrawer = (): void => {
     if (live.current.drawerOpen) closeDrawer();
@@ -236,7 +247,8 @@ export default function App() {
         case "Backspace":
         case "BrowserBack":
           e.preventDefault();
-          if (live.current.drawerOpen) closeDrawer();
+          if (live.current.btOpen) closeBt();
+          else if (live.current.drawerOpen) closeDrawer();
           break;
       }
     };
@@ -248,6 +260,11 @@ export default function App() {
   const amb = state?.ambilight;
   const vpn = state?.vpn;
   const media = state?.media;
+  const bt = state?.bluetooth;
+  const connectedControllers = useMemo(
+    () => (bt?.devices ?? []).filter((d) => d.category === "gamepad" && d.connected).length,
+    [bt],
+  );
   const brightness = amb?.brightness ?? 0;
   // Step to the next multiple of 10 in the pressed direction (45 → 50 / 40), never by 15 or 20 points.
   const setBrightness = (delta: number): void => {
@@ -277,6 +294,12 @@ export default function App() {
             <Pill tone={state?.tv_cec_connected ? "ok" : "off"}>
               <Tv className="h-[1.5rem] w-[1.5rem]" /> CEC {state?.tv_cec_connected ? "verbunden" : "getrennt"}
             </Pill>
+            <Focusable focusKey="BTN_BLUETOOTH" onPress={() => setBtOpen(true)} label="Controller & Bluetooth" className="rounded-full">
+              <Pill tone={connectedControllers > 0 ? "ok" : bt?.available ? "off" : "warn"}>
+                {connectedControllers > 0 ? <Gamepad2 className="h-[1.5rem] w-[1.5rem]" /> : <Bluetooth className="h-[1.5rem] w-[1.5rem]" />}
+                {connectedControllers > 0 ? `${connectedControllers} Controller` : "Bluetooth"}
+              </Pill>
+            </Focusable>
             <Focusable focusKey="BTN_VPN" onPress={toggleDrawer} label="NordVPN" className="rounded-full">
               <Pill tone={vpn?.connected ? "ok" : "off"}>
                 {vpn?.connected ? <ShieldCheck className="h-[1.5rem] w-[1.5rem]" /> : <ShieldOff className="h-[1.5rem] w-[1.5rem]" />}
@@ -394,6 +417,17 @@ export default function App() {
         </footer>
 
         {drawerOpen && <VpnDrawer state={state} onClose={closeDrawer} onConnect={daemon.vpnConnect} onDisconnect={daemon.vpnDisconnect} />}
+        {btOpen && (
+          <BluetoothPage
+            bluetooth={bt}
+            onClose={closeBt}
+            onScan={daemon.btScan}
+            onPair={daemon.btPair}
+            onConnect={daemon.btConnect}
+            onDisconnect={daemon.btDisconnect}
+            onRemove={daemon.btRemove}
+          />
+        )}
       </div>
     </FocusContext.Provider>
   );
