@@ -85,7 +85,8 @@ function applyPatch(
   let diff: Record<string, unknown> | undefined;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (!(key in current)) {
+    // Own keys only: `in` would also accept inherited keys such as "constructor" or "__proto__".
+    if (!Object.hasOwn(current, key)) {
       throw new Error(`Unknown state field "${path}${key}"`);
     }
     const old = current[key];

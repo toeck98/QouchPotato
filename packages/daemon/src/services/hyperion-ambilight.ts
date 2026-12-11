@@ -401,7 +401,8 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     if (!this.autoSync("on_on_tv_wake")) return false;
     const saved = this.saved;
     this.saved = null;
-    if (saved && saved.mode !== "off") {
+    // An effect whose name Hyperion did not report cannot be restarted: fall back to plain "LEDs on".
+    if (saved && saved.mode !== "off" && (saved.mode !== "effect" || saved.effect)) {
       await this.setMode(saved.mode, { effect: saved.effect ?? undefined, color_rgb: saved.color ?? undefined });
     } else {
       await this.setEnabled(true);

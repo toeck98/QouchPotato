@@ -1,0 +1,166 @@
+/**
+ * Cross-artefact contract tests: config/default.yaml ↔ daemon code ↔ UI packages ↔ deploy scripts.
+ * These catch silent drift between parts of the monorepo that are not linked by the type system.
+ */
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  AMBILIGHT_EFFECT_LIST,
+  APP_IDS,
+  CEC_KEY_CODE_TOKENS,
+  CEC_KEY_PREFIX,
+  DEFAULT_REMOTE_KEY_ACTIONS,
+  REMOTE_KEYS,
+  SYSTEM_POWER_ACTIONS,
+  isGlobalAction,
+  isVirtualKeyName,
+  normalizeCecKeyName,
+} from "../src/index.js";
+import { defaultConfig } from "./helpers/fakes.js";
+
+const root = (p: string) => fileURLToPath(new URL(`../../../${p}`, import.meta.url));
+const read = (p: string) => readFileSync(root(p), "utf8");
+
+/** Extracts the string literals of `export type <name> = "a" | "b" ...;` from a TS source. */
+function unionLiterals(source: string, name: string): string[] {
+  const m = new RegExp(`export type ${name}\\s*=([^;]+);`).exec(source);
+  if (!m) throw new Error(`type ${name} not found`);
+  return [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
+}
+
+/** Extracts the string literals of `const <name> = [...]`. */
+function arrayLiterals(source: string, name: string): string[] {
+  const m = new RegExp(`const ${name}\\s*=\\s*\\[([^\\]]*)\\]`).exec(source);
+  if (!m) throw new Error(`array ${name} not found`);
+  return [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
+}
+
+const config = defaultConfig();
+const knownCecTokens = new Set([...Object.values(CEC_KEY_CODE_TOKENS), "AN_RETURN"]);
+
+describe("Contracts: keymaps in config/default.yaml", () => {
+  it("every global intercept key maps to a known action and is a VK_* or parsable CEC key", () => {
+    for (const [key, action] of Object.entries(config.keymaps.global_intercept_keys)) {
+      expect(isGlobalAction(action), `${key} → ${action}`).toBe(true);
+      if (key.startsWith(CEC_KEY_PREFIX)) {
+        expect(knownCecTokens.has(key.slice(CEC_KEY_PREFIX.length)), key).toBe(true);
+      } else {
+        expect(isVirtualKeyName(key), key).toBe(true);
+      }
+    }
+  });
+
+  it("every CEC navigation/media key maps to a VK_* name and can actually be produced by the parser", () => {
+    for (const [key, vk] of Object.entries(config.keymaps.navigation_and_media_keys)) {
+      expect(key.startsWith(CEC_KEY_PREFIX), key).toBe(true);
+      expect(knownCecTokens.has(key.slice(CEC_KEY_PREFIX.length)), key).toBe(true);
+      expect(isVirtualKeyName(vk), `${key} → ${vk}`).toBe(true);
+    }
+  });
+
+  it("LG SIMPLINK colour buttons trigger the same actions as the PWA/HA colour keys", () => {
+    const cec = config.keymaps.global_intercept_keys;
+    expect(cec.CEC_USER_CONTROL_F2_RED).toBe(DEFAULT_REMOTE_KEY_ACTIONS.RED);
+    expect(cec.CEC_USER_CONTROL_F3_GREEN).toBe(DEFAULT_REMOTE_KEY_ACTIONS.GREEN);
+    expect(cec.CEC_USER_CONTROL_F4_YELLOW).toBe(DEFAULT_REMOTE_KEY_ACTIONS.YELLOW);
+    expect(cec.CEC_USER_CONTROL_F1_BLUE).toBe(DEFAULT_REMOTE_KEY_ACTIONS.BLUE);
+    expect(cec.CEC_USER_CONTROL_ROOT_MENU).toBe(DEFAULT_REMOTE_KEY_ACTIONS.HOME);
+    expect(cec.VK_BROWSER_HOME).toBe(DEFAULT_REMOTE_KEY_ACTIONS.HOME);
+  });
+
+  it("the CEC key-name normaliser yields the tokens used in the config for real cec-client names", () => {
+    expect(`${CEC_KEY_PREFIX}${normalizeCecKeyName("F2 (red)")}`).toBe("CEC_USER_CONTROL_F2_RED");
+    expect(`${CEC_KEY_PREFIX}${normalizeCecKeyName("root menu")}`).toBe("CEC_USER_CONTROL_ROOT_MENU");
+    expect(`${CEC_KEY_PREFIX}${normalizeCecKeyName("return")}`).toBe("CEC_USER_CONTROL_AN_RETURN");
+  });
+});
+
+describe("Contracts: config ↔ apps / deploy", () => {
+  it("the YouTube kiosk flags agree with the dedicated url/user_agent fields", () => {
+    const yt = config.apps.youtube;
+    // buildYoutubeCommand keeps an existing --user-agent/--app flag, so a mismatch would silently win.
+    expect(yt.flags).toContain(`--user-agent=${yt.user_agent}`);
+    expect(yt.flags).toContain(`--app=${yt.url}`);
+    expect(yt.flags).toContain("--kiosk");
+  });
+
+  it("the launcher URL points at the daemon port", () => {
+    expect(new URL(config.apps.launcher.url).port).toBe(String(config.server.port));
+  });
+
+  it("deploy script defaults match the daemon config and package layout", () => {
+    const ps1 = read("deploy/windows/setup-appliance.ps1");
+    expect(ps1).toMatch(new RegExp(`\\[int\\]\\$DaemonPort = ${config.server.port}\\b`));
+    expect(config.vpn.wireguard.config_dir).toBe("C:\\ProgramData\\QouchPotato\\vpn");
+    expect(ps1).toContain("Join-Path $env:ProgramData 'QouchPotato\\vpn'");
+    const pkg = JSON.parse(read("packages/daemon/package.json")) as { main: string };
+    expect(ps1).toContain(`'packages\\daemon\\${pkg.main.replace(/\//g, "\\")}'`);
+    for (const file of ["config\\mpv.conf", "config\\jellyfinMediaPlayer.conf"]) {
+      expect(ps1).toContain(file);
+      expect(() => read(file.replace("\\", "/"))).not.toThrow();
+    }
+  });
+
+  it("mpv.conf enables the iGPU HDR / bitstreaming pipeline from AGENT_PLAN", () => {
+    const opts = new Map(
+      read("config/mpv.conf")
+        .split(/\r?\n/)
+        .filter((l) => l.trim() && !l.trim().startsWith("#"))
+        .map((l) => l.split("=").map((s) => s.trim()) as [string, string]),
+    );
+    expect(opts.get("vo")).toBe("gpu-next");
+    expect(opts.get("hwdec")).toBe("d3d11va");
+    expect(opts.get("ao")).toBe("wasapi");
+    expect(opts.get("audio-exclusive")).toBe("yes");
+  });
+
+  it("Jellyfin Media Player runs fullscreen TV mode and leaves the CEC adapter to the daemon", () => {
+    const jmp = JSON.parse(read("config/jellyfinMediaPlayer.conf")) as { sections: Record<string, Record<string, unknown>> };
+    expect(jmp.sections.main).toMatchObject({ webMode: "tv", fullscreen: true });
+    expect(jmp.sections.audio).toMatchObject({ exclusive: true, "passthrough.truehd": true });
+    // Only one process can own the Pulse-Eight adapter; the daemon's cec-client must win.
+    expect(config.cec.enabled).toBe(true);
+    expect(jmp.sections.cec).toMatchObject({ enabled: false });
+  });
+
+  it.todo("packages/daemon/dist/index.js (deploy task entrypoint) boots and wires the services – no bootstrap exists yet");
+});
+
+describe("Contracts: daemon ↔ UI packages", () => {
+  const launcherTypes = read("packages/ui-launcher/src/types.ts");
+  const remoteTypes = read("packages/ui-remote/src/types.ts");
+
+  it("both UIs share an identical copy of the API types", () => {
+    expect(remoteTypes).toBe(launcherTypes);
+  });
+
+  it("UI union types mirror the daemon's REMOTE_KEYS, power actions and app ids", () => {
+    expect(unionLiterals(launcherTypes, "RemoteKey")).toEqual([...REMOTE_KEYS]);
+    expect(unionLiterals(launcherTypes, "PowerAction")).toEqual([...SYSTEM_POWER_ACTIONS]);
+    expect(unionLiterals(launcherTypes, "AppId")).toEqual([...APP_IDS]);
+    expect(unionLiterals(launcherTypes, "VpnMode")).toEqual(["wireguard_service", "nordvpn_cli"]);
+  });
+
+  it("the UI country list matches config.vpn.countries (otherwise buttons return 400 unknown_country)", () => {
+    const m = /VPN_COUNTRIES\s*=\s*\[([^\]]*)\]/.exec(launcherTypes);
+    const uiCountries = [...m![1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+    expect(uiCountries).toEqual(config.vpn.countries);
+  });
+
+  it("effects offered by the remote PWA are part of the Home Assistant effect list", () => {
+    const effects = arrayLiterals(read("packages/ui-remote/src/App.tsx"), "EFFECTS");
+    expect(effects.length).toBeGreaterThan(0);
+    for (const e of effects) expect(AMBILIGHT_EFFECT_LIST as readonly string[]).toContain(e);
+  });
+
+  it("the PWA base path is consistent across vite config, manifest and service worker", () => {
+    expect(read("packages/ui-remote/vite.config.ts")).toContain('base: "/remote/"');
+    const manifest = JSON.parse(read("packages/ui-remote/public/manifest.webmanifest")) as Record<string, string>;
+    expect(manifest.start_url).toBe("/remote/");
+    expect(manifest.scope).toBe("/remote/");
+    const sw = read("packages/ui-remote/public/sw.js");
+    expect(sw).toContain('"/remote/"');
+    expect(sw).not.toMatch(/\/api\//); // the API must never be served from the cache
+  });
+});
