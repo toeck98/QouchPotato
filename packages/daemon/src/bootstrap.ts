@@ -4,12 +4,18 @@ import { fileURLToPath } from "node:url";
 import {
   DaemonApiServer,
   WindowsSystemPowerController,
+  resolveApiToken,
   type ListenInfo,
   type StaticUiOptions,
   type SystemPowerAction,
   type SystemPowerController,
 } from "./api/server.js";
-import { loadConfig, type QouchPotatoConfig } from "./config/index.js";
+import {
+  applyConfigDefaults,
+  loadConfig,
+  type QouchPotatoConfig,
+  type QouchPotatoConfigInput,
+} from "./config/index.js";
 import {
   ACTION_LAUNCH_JELLYFIN,
   ACTION_LAUNCH_YOUTUBE,
@@ -19,9 +25,12 @@ import {
   GlobalHotkeyListener,
   InputRouter,
   SimulatedInputInjector,
+  Win32GlobalHotkeyAdapter,
   Win32InputInjector,
+  createKoffiWin32HotkeyApi,
   type GlobalAction,
   type InputInjector,
+  type Win32HotkeyApi,
 } from "./platform/win32-input.js";
 import {
   FocusGuard,
@@ -29,7 +38,7 @@ import {
   Win32WindowController,
   type WindowController,
 } from "./platform/win32-window.js";
-import { AppManager, type ProcessRunner } from "./services/app-manager.js";
+import { AppManager, SimulatedProcessRunner, type AppManagerOptions, type ProcessRunner } from "./services/app-manager.js";
 import { CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
 import { HyperionAmbilightService } from "./services/hyperion-ambilight.js";
@@ -50,13 +59,24 @@ export interface DaemonLogger {
 export interface CreateDaemonOptions {
   /** Config override file (default: env `QOUCHPOTATO_CONFIG`, else only `config/default.yaml`). */
   configPath?: string;
-  /** Already loaded config; skips `loadConfig` (mainly for tests). */
-  config?: QouchPotatoConfig;
+  /** Already loaded config; skips `loadConfig` (mainly for tests). Missing defaulted fields are filled in. */
+  config?: QouchPotatoConfig | QouchPotatoConfigInput;
   /** Force simulated platform adapters (default: env `QOUCHPOTATO_SIMULATE=1` or any non-Windows OS). */
   simulate?: boolean;
   /** Static UI directories. Default: `packages/ui-launcher/dist` and `packages/ui-remote/dist` (if present). */
   staticUi?: StaticUiOptions;
   logger?: DaemonLogger;
+  /** `false` suppresses `apps.launcher.auto_launch` (default: follow the config). */
+  autoLaunch?: boolean;
+  /** Environment for `QOUCHPOTATO_API_TOKEN` (default: `process.env`). */
+  env?: NodeJS.ProcessEnv;
+  /**
+   * Backend for the native global hotkeys (Bluetooth remote → RegisterHotKey). Default: koffi on native
+   * Windows, none otherwise. `null` disables the hotkey adapter explicitly.
+   */
+  hotkeyApi?: Win32HotkeyApi | (() => Win32HotkeyApi) | null;
+  /** Extra AppManager options (timeouts, window matchers, …). */
+  appOptions?: AppManagerOptions;
   /** Adapter / transport overrides, mainly for tests. */
   windows?: WindowController;
   injector?: InputInjector;
@@ -75,12 +95,17 @@ export interface QouchPotatoDaemon {
   readonly inputRouter: InputRouter;
   readonly inputInjector: InputInjector;
   readonly hotkeyListener: GlobalHotkeyListener;
+  /** Native RegisterHotKey adapter; `null` in simulate mode / on non-Windows without an injected backend. */
+  readonly hotkeyAdapter: Win32GlobalHotkeyAdapter | null;
   readonly cec: CecSimplinkService;
   readonly vpn: NordVpnService;
   readonly hyperion: HyperionAmbilightService;
   readonly mqtt: HomeAssistantMqttService;
   readonly api: DaemonApiServer;
-  /** Starts CEC, Hyperion, MQTT and the API server. Resolves with the API's listen info. */
+  /**
+   * Starts CEC, Hyperion, MQTT, the API server and the native hotkeys, then (if enabled) launches the
+   * 10-foot launcher in the background. Resolves with the API's listen info.
+   */
   start(): Promise<ListenInfo>;
   /** Stops and disposes everything in reverse order. Idempotent. */
   stop(): Promise<void>;
@@ -129,6 +154,14 @@ export function isSimulateEnv(env: NodeJS.ProcessEnv = process.env): boolean {
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** Appends `?token=<token>` to a URL (no-op for an empty token). */
+export function withTokenQuery(url: string, token: string): string {
+  if (!token) return url;
+  const u = new URL(url);
+  u.searchParams.set("token", token);
+  return u.toString();
+}
+
 export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaemon {
   const log: DaemonLogger = options.logger ?? {
     info: (m) => console.log(m),
@@ -136,7 +169,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     error: (m) => console.error(m),
   };
   const configPath = options.configPath ?? process.env["QOUCHPOTATO_CONFIG"];
-  const config = options.config ?? loadConfig(configPath ? { path: configPath } : {});
+  const config: QouchPotatoConfig = options.config
+    ? applyConfigDefaults(options.config)
+    : loadConfig(configPath ? { path: configPath } : {});
   const simulate = options.simulate ?? (isSimulateEnv() || process.platform !== "win32");
   const native = !simulate && process.platform === "win32";
 
@@ -153,6 +188,14 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const power: SystemPowerController =
     options.power ?? (native ? new WindowsSystemPowerController() : new SimulatedSystemPowerController(log));
 
+  // Simulate mode never spawns real processes (no Edge/Jellyfin on a dev box or CI runner).
+  const appRunner: ProcessRunner | undefined =
+    options.appRunner ??
+    (native ? undefined : new SimulatedProcessRunner(windows instanceof SimulatedWindowController ? windows : undefined));
+
+  // ---- API token (config or QOUCHPOTATO_API_TOKEN) --------------------------------
+  const apiToken = resolveApiToken(config.server.auth_token, options.env ?? process.env);
+
   // ---- services ---------------------------------------------------------------
   const focusGuard = new FocusGuard(windows);
   const appManager = new AppManager({
@@ -160,11 +203,22 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     state,
     windows,
     focusGuard,
-    ...(options.appRunner ? { runner: options.appRunner } : {}),
+    ...(appRunner ? { runner: appRunner } : {}),
+    options: {
+      ...options.appOptions,
+      // The kiosk launcher needs the token for its REST/WebSocket calls (the UI then keeps it in localStorage).
+      launcherUrl: options.appOptions?.launcherUrl ?? withTokenQuery(config.apps.launcher.url, apiToken),
+    },
   });
 
   const hotkeyListener = new GlobalHotkeyListener(config.keymaps.global_intercept_keys);
   const inputRouter = new InputRouter({ injector: inputInjector, hotkeys: hotkeyListener });
+
+  // Native global hotkeys for physical Bluetooth remotes (VK_BROWSER_HOME, …). Lazy: koffi is only loaded in
+  // start(), so a missing koffi merely disables the hotkeys with a warning.
+  const hotkeyApi =
+    options.hotkeyApi !== undefined ? options.hotkeyApi : native ? () => createKoffiWin32HotkeyApi() : null;
+  const hotkeyAdapter = hotkeyApi ? new Win32GlobalHotkeyAdapter(hotkeyListener, { api: hotkeyApi }) : null;
 
   const cec = new CecSimplinkService(config, {
     state,
@@ -194,7 +248,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...(options.mqttClientFactory ? { clientFactory: options.mqttClientFactory } : {}),
   });
 
-  const api = new DaemonApiServer(config, {
+  const api = new DaemonApiServer({ server: { ...config.server, auth_token: apiToken } }, {
     state,
     apps: appManager,
     input: inputRouter,
@@ -209,11 +263,27 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const launch = (app: "launcher" | "youtube" | "jellyfin"): void => {
     appManager.launch(app).catch((e) => log.error(`[action] launching ${app} failed: ${errMsg(e)}`));
   };
+  /** Blue key: bring the launcher forward, then tell it to toggle its VPN overlay (it lives in the launcher UI). */
+  const toggleVpnOverlay = (): void => {
+    const broadcast = (): void => {
+      try {
+        api.broadcastUiCommand("toggle_vpn_overlay");
+      } catch (e) {
+        log.warn(`[action] VPN overlay broadcast failed: ${errMsg(e)}`);
+      }
+    };
+    appManager.launch("launcher").then(broadcast, (e) => {
+      log.error(`[action] launching launcher failed: ${errMsg(e)}`);
+      broadcast(); // an already open launcher can still show the overlay
+    });
+  };
   const onAction = (action: GlobalAction): void => {
     switch (action) {
       case ACTION_SWITCH_TO_LAUNCHER:
-      case ACTION_TOGGLE_VPN_OVERLAY: // the VPN overlay lives in the launcher UI
         launch("launcher");
+        break;
+      case ACTION_TOGGLE_VPN_OVERLAY:
+        toggleVpnOverlay();
         break;
       case ACTION_LAUNCH_YOUTUBE:
         launch("youtube");
@@ -235,6 +305,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   vpn.on("vpn_error", (e) => log.warn(`[vpn] ${e.message}`));
   hyperion.on("hyperion_error", (e) => log.warn(`[hyperion] ${e.message}`));
   mqtt.on("mqtt_error", (e) => log.warn(`[mqtt] ${e.message}`));
+  hotkeyAdapter?.on("hotkey_error", (e) => log.warn(`[hotkeys] ${e.message}`));
 
   // ---- lifecycle ----------------------------------------------------------------
   let started: Promise<ListenInfo> | null = null;
@@ -249,6 +320,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
           log.warn(`[shutdown] ${name}: ${errMsg(e)}`);
         }
       };
+      await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("api", () => api.stop());
       await step("mqtt", () => mqtt.dispose());
       await step("hyperion", () => hyperion.dispose());
@@ -270,13 +342,33 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         cec.start();
         await hyperion.start().catch((e) => log.warn(`[hyperion] start failed: ${errMsg(e)}`));
         mqtt.start();
-        return await api.start();
+        const info = await api.start();
+        if (api.authEnabled) log.info("[api] token authentication enabled for /api/v1/* and /ws");
+        startHotkeys();
+        if (config.apps.launcher.auto_launch && options.autoLaunch !== false) {
+          // Background: waiting for the kiosk window can take seconds and must neither delay nor fail the start.
+          appManager.launch("launcher").catch((e) => log.error(`[launcher] auto-launch failed: ${errMsg(e)}`));
+        }
+        return info;
       } catch (e) {
         await stop();
         throw e;
       }
     })();
     return started;
+  };
+
+  const startHotkeys = (): void => {
+    if (!hotkeyAdapter) return;
+    try {
+      const { registered, failed } = hotkeyAdapter.start();
+      if (registered.length > 0) log.info(`[hotkeys] registered ${registered.map((r) => r.name).join(", ")}`);
+      if (failed.length > 0) {
+        log.warn(`[hotkeys] could not register ${failed.map((f) => f.name).join(", ")} (in use or reserved)`);
+      }
+    } catch (e) {
+      log.warn(`[hotkeys] native hotkeys disabled: ${errMsg(e)}`);
+    }
   };
 
   return {
@@ -287,6 +379,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     inputRouter,
     inputInjector,
     hotkeyListener,
+    hotkeyAdapter,
     cec,
     vpn,
     hyperion,

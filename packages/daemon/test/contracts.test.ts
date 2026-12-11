@@ -13,6 +13,7 @@ import {
   DEFAULT_REMOTE_KEY_ACTIONS,
   REMOTE_KEYS,
   SYSTEM_POWER_ACTIONS,
+  UI_COMMANDS,
   isGlobalAction,
   isVirtualKeyName,
   normalizeCecKeyName,
@@ -144,6 +145,29 @@ describe("Contracts: daemon ↔ UI packages", () => {
     expect(unionLiterals(launcherTypes, "PowerAction")).toEqual([...SYSTEM_POWER_ACTIONS]);
     expect(unionLiterals(launcherTypes, "AppId")).toEqual([...APP_IDS]);
     expect(unionLiterals(launcherTypes, "VpnMode")).toEqual(["wireguard_service", "nordvpn_cli"]);
+  });
+
+  it("the UI's UiCommand union mirrors the daemon's UI_COMMANDS and ServerMessage knows UI_COMMAND", () => {
+    expect(unionLiterals(launcherTypes, "UiCommand")).toEqual([...UI_COMMANDS]);
+    expect(launcherTypes).toMatch(/type: "UI_COMMAND"; payload: \{ command: UiCommand \}/);
+  });
+
+  it("launcher and remote share one token storage key and send the token the way the daemon expects", () => {
+    const key = (src: string) => /TOKEN_STORAGE_KEY = "([^"]+)"/.exec(src)?.[1];
+    const launcher = read("packages/ui-launcher/src/useDaemon.ts");
+    const remote = read("packages/ui-remote/src/useDaemon.ts");
+    expect(key(launcher)).toBeDefined();
+    expect(key(remote)).toBe(key(launcher)); // same origin → the PWA picks up a token stored by the launcher
+    for (const src of [launcher, remote]) {
+      expect(src).toContain("Authorization: `Bearer ${token}`");
+      expect(src).toContain('searchParams.set("token", token)');
+    }
+  });
+
+  it("config/default.yaml ships safe, backwards-compatible defaults for auth, CORS and auto-launch", () => {
+    expect(config.server.auth_token).toBe("");
+    expect(config.server.cors_origins).toEqual([]);
+    expect(config.apps.launcher.auto_launch).toBe(true);
   });
 
   it("the UI country list matches config.vpn.countries (otherwise buttons return 400 unknown_country)", () => {

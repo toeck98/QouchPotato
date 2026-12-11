@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
+import type { IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import type { Duplex } from "node:stream";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import type { QouchPotatoConfig } from "../config/index.js";
+import type { ServerConfigInput } from "../config/index.js";
 import { REMOTE_KEYS, type RemoteKey } from "../platform/win32-input.js";
 import type { AppLaunchResult } from "../services/app-manager.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -239,6 +242,81 @@ export function mapError(err: unknown): MappedError {
 }
 
 // ---------------------------------------------------------------------------
+// Authentication & CORS helpers
+// ---------------------------------------------------------------------------
+
+/** Env variable that overrides `server.auth_token`. */
+export const API_TOKEN_ENV = "QOUCHPOTATO_API_TOKEN";
+
+/** Effective API token: a non-empty `QOUCHPOTATO_API_TOKEN` wins over `server.auth_token`. "" = auth disabled. */
+export function resolveApiToken(configToken: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
+  const fromEnv = env[API_TOKEN_ENV]?.trim();
+  return fromEnv ? fromEnv : (configToken ?? "").trim();
+}
+
+const firstHeader = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
+
+/** Token from `Authorization: Bearer <token>` or `X-API-Token: <token>` (Bearer wins). */
+export function extractRequestToken(headers: IncomingHttpHeaders): string | undefined {
+  const auth = firstHeader(headers.authorization);
+  const bearer = auth ? /^Bearer\s+(.+)$/i.exec(auth.trim())?.[1]?.trim() : undefined;
+  if (bearer) return bearer;
+  const header = firstHeader(headers["x-api-token"])?.trim();
+  return header ? header : undefined;
+}
+
+/**
+ * Constant-time token comparison. Both sides are hashed first, so neither the content nor the length of
+ * the expected token leaks through timing (`timingSafeEqual` itself requires equal lengths).
+ */
+export function tokensEqual(provided: string | undefined | null, expected: string): boolean {
+  if (typeof provided !== "string" || expected === "") return false;
+  const a = createHash("sha256").update(provided, "utf8").digest();
+  const b = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(a, b);
+}
+
+/** Normalises configured origins; `null` = every origin is allowed (empty list or a `*` entry). */
+export function normalizeCorsOrigins(origins: readonly string[] | undefined): ReadonlySet<string> | null {
+  const list = (origins ?? []).map((o) => o.trim().replace(/\/+$/, "").toLowerCase()).filter((o) => o !== "");
+  if (list.length === 0 || list.includes("*")) return null;
+  return new Set(list);
+}
+
+/** True if a browser `Origin` header value is allowed by the normalised list. */
+export function isOriginAllowed(origin: string | undefined, allowed: ReadonlySet<string> | null): boolean {
+  if (allowed === null) return true;
+  return origin !== undefined && allowed.has(origin.trim().replace(/\/+$/, "").toLowerCase());
+}
+
+/** True if `Origin` names the same host:port the request was sent to (UIs served by the daemon itself). */
+function isSameOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/** Decoded request pathname, or `undefined` for unparsable URLs. */
+function requestPath(url: string | undefined): string | undefined {
+  try {
+    return decodeURIComponent(new URL(url ?? "/", "http://localhost").pathname);
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Server → client UI commands
+// ---------------------------------------------------------------------------
+
+/** Commands the daemon pushes to the UIs as `{ type: "UI_COMMAND", payload: { command } }`. */
+export const UI_COMMANDS = ["toggle_vpn_overlay"] as const;
+export type UiCommand = (typeof UI_COMMANDS)[number];
+
+// ---------------------------------------------------------------------------
 // Server
 // ---------------------------------------------------------------------------
 
@@ -249,23 +327,37 @@ export interface ListenInfo {
 }
 
 export const API_WS_PATH = "/ws";
+export const HEALTH_PATH = "/health";
+
+/** Server config accepted by the API: `auth_token` / `cors_origins` are optional (disabled / open). */
+export interface DaemonApiConfig {
+  server: ServerConfigInput;
+}
 
 export class DaemonApiServer {
   readonly app: FastifyInstance;
   readonly wss: WebSocketServer;
-  private readonly server: QouchPotatoConfig["server"];
+  private readonly server: ServerConfigInput;
   private readonly deps: DaemonApiDeps & { power: SystemPowerController };
   private readonly unsubscribe: () => void;
+  /** Effective API token ("" = authentication disabled). */
+  private readonly authToken: string;
+  /** Allowed CORS origins (`null` = any). */
+  private readonly corsOrigins: ReadonlySet<string> | null;
+  private readonly startedAt = Date.now();
   private closed = false;
   private listening: ListenInfo | null = null;
 
-  constructor(config: Pick<QouchPotatoConfig, "server">, deps: DaemonApiDeps) {
+  constructor(config: DaemonApiConfig, deps: DaemonApiDeps) {
     this.server = config.server;
+    this.authToken = (config.server.auth_token ?? "").trim();
+    this.corsOrigins = normalizeCorsOrigins(config.server.cors_origins);
     this.deps = { ...deps, power: deps.power ?? new WindowsSystemPowerController() };
     this.app = Fastify({ logger: deps.logger ?? false });
     this.wss = new WebSocketServer({ noServer: true });
 
     this.registerCors();
+    this.registerAuth();
     const ui: ResolvedUi = {
       ...(resolveUiDir(deps.staticUi?.launcherDistDir) ? { launcher: resolveUiDir(deps.staticUi?.launcherDistDir) } : {}),
       ...(resolveUiDir(deps.staticUi?.remoteDistDir) ? { remote: resolveUiDir(deps.staticUi?.remoteDistDir) } : {}),
@@ -284,6 +376,20 @@ export class DaemonApiServer {
   /** Number of currently open WebSocket clients. */
   get clientCount(): number {
     return [...this.wss.clients].filter((c) => c.readyState === WebSocket.OPEN).length;
+  }
+
+  /** True if `/api/v1/*` and `/ws` require the API token. */
+  get authEnabled(): boolean {
+    return this.authToken !== "";
+  }
+
+  /**
+   * Pushes a UI command (e.g. `toggle_vpn_overlay` for the blue remote key) to every connected UI.
+   * Returns the number of clients the command was sent to.
+   */
+  broadcastUiCommand(command: UiCommand): number {
+    if (!(UI_COMMANDS as readonly string[]).includes(command)) throw new TypeError(`Unknown UI command "${String(command)}"`);
+    return this.broadcast({ type: "UI_COMMAND", payload: { command } });
   }
 
   /** Starts listening (defaults to `config.server`; port 0 picks a free port). */
@@ -372,11 +478,44 @@ export class DaemonApiServer {
 
   private registerCors(): void {
     this.app.addHook("onRequest", async (req, reply) => {
-      reply.header("Access-Control-Allow-Origin", "*");
+      if (this.corsOrigins === null) {
+        reply.header("Access-Control-Allow-Origin", "*");
+      } else {
+        // Restricted: echo only matching origins; caches must key on Origin.
+        reply.header("Vary", "Origin");
+        const origin = firstHeader(req.headers.origin);
+        if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins)) reply.header("Access-Control-Allow-Origin", origin);
+      }
       reply.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      reply.header("Access-Control-Allow-Headers", req.headers["access-control-request-headers"] ?? "Content-Type, Authorization");
+      reply.header(
+        "Access-Control-Allow-Headers",
+        req.headers["access-control-request-headers"] ??
+          (this.authEnabled ? "Content-Type, Authorization, X-API-Token" : "Content-Type, Authorization"),
+      );
       reply.header("Access-Control-Max-Age", "600");
+      // Preflights never carry credentials, so they are answered before the auth hook.
       if (req.method === "OPTIONS") return reply.code(204).send();
+    });
+  }
+
+  /** True if a request targets the protected REST API (matched route or any decoded `/api/...` path). */
+  private isProtectedApiRequest(routeUrl: string | undefined, url: string): boolean {
+    if (routeUrl?.startsWith("/api/")) return true;
+    const pathname = requestPath(url);
+    // Unparsable URLs are never routed to an API handler, but fail closed anyway.
+    return pathname === undefined || pathname === "/api" || pathname.startsWith("/api/");
+  }
+
+  /** Optional token auth for `/api/v1/*`. `/health` and the static UIs stay public. */
+  private registerAuth(): void {
+    if (!this.authEnabled) return;
+    this.app.addHook("onRequest", async (req, reply) => {
+      if (!this.isProtectedApiRequest(req.routeOptions.url, req.url)) return;
+      if (tokensEqual(extractRequestToken(req.headers), this.authToken)) return;
+      return reply
+        .code(401)
+        .header("WWW-Authenticate", 'Bearer realm="QouchPotato"')
+        .send({ ok: false, error: "unauthorized", message: "Missing or invalid API token" });
     });
   }
 
@@ -400,12 +539,8 @@ export class DaemonApiServer {
   /** SPA fallback root for a request, or `undefined` (API, WebSocket, asset-like paths, unmounted UIs). */
   private spaRootFor(method: string, url: string, ui: ResolvedUi): string | undefined {
     if (method !== "GET" && method !== "HEAD") return undefined;
-    let pathname: string;
-    try {
-      pathname = decodeURIComponent(new URL(url, "http://localhost").pathname);
-    } catch {
-      return undefined;
-    }
+    const pathname = requestPath(url);
+    if (pathname === undefined) return undefined;
     const under = (p: string): boolean => pathname === p || pathname.startsWith(`${p}/`);
     if (under("/api") || under(API_WS_PATH)) return undefined;
     if (path.posix.extname(pathname) !== "") return undefined; // missing asset -> real 404
@@ -434,6 +569,9 @@ export class DaemonApiServer {
 
   private registerRoutes(): void {
     const { app } = this;
+    // Liveness probe (watchdogs, deploy scripts): always public, reveals nothing about the appliance state.
+    app.get(HEALTH_PATH, async () => ({ ok: true, status: "ok", uptime_sec: Math.floor((Date.now() - this.startedAt) / 1000) }));
+
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
     app.post("/api/v1/apps/launch", async (req) => {
@@ -474,17 +612,34 @@ export class DaemonApiServer {
   // ---- WebSocket -----------------------------------------------------------
 
   private attachWebSocket(): void {
+    const reject = (socket: Duplex, status: string, extra = ""): void => {
+      socket.write(`HTTP/1.1 ${status}\r\n${extra}Connection: close\r\nContent-Length: 0\r\n\r\n`);
+      socket.destroy();
+    };
     this.app.server.on("upgrade", (req, socket, head) => {
-      let path = "";
+      let url: URL | null = null;
       try {
-        path = new URL(req.url ?? "/", "http://localhost").pathname;
+        url = new URL(req.url ?? "/", "http://localhost");
       } catch {
         /* invalid URL -> rejected below */
       }
-      if (path !== API_WS_PATH || this.closed) {
-        socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+      if (url?.pathname !== API_WS_PATH || this.closed) {
+        reject(socket, "404 Not Found");
         return;
+      }
+      // Cross-site WebSocket hijacking guard: browsers always send Origin; with a CORS allow-list only
+      // listed origins and the daemon's own UIs (same host) may connect. Non-browser clients send no Origin.
+      const origin = firstHeader(req.headers.origin);
+      if (this.corsOrigins !== null && origin !== undefined && !isOriginAllowed(origin, this.corsOrigins) && !isSameOrigin(origin, req.headers.host)) {
+        reject(socket, "403 Forbidden");
+        return;
+      }
+      if (this.authEnabled) {
+        const provided = url.searchParams.get("token") ?? extractRequestToken(req.headers);
+        if (!tokensEqual(provided, this.authToken)) {
+          reject(socket, "401 Unauthorized", 'WWW-Authenticate: Bearer realm="QouchPotato"\r\n');
+          return;
+        }
       }
       this.wss.handleUpgrade(req, socket, head, (ws) => this.wss.emit("connection", ws, req));
     });
@@ -544,19 +699,22 @@ export class DaemonApiServer {
     }
   }
 
-  private broadcast(message: unknown): void {
+  private broadcast(message: unknown): number {
     const data = JSON.stringify(message);
+    let sent = 0;
     for (const client of this.wss.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;
       try {
         client.send(data);
+        sent++;
       } catch {
         /* client gone */
       }
     }
+    return sent;
   }
 }
 
-export function createDaemonApiServer(config: Pick<QouchPotatoConfig, "server">, deps: DaemonApiDeps): DaemonApiServer {
+export function createDaemonApiServer(config: DaemonApiConfig, deps: DaemonApiDeps): DaemonApiServer {
   return new DaemonApiServer(config, deps);
 }

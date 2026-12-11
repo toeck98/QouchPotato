@@ -65,6 +65,46 @@ export class ChildProcessRunner implements ProcessRunner {
   }
 }
 
+/** Window registry the simulated runner can open fake app windows in (e.g. `SimulatedWindowController`). */
+export interface SimulatedWindowHost {
+  addWindow(init: { pid: number; title?: string; className?: string }): unknown;
+  removeWindowsOfPid(pid: number): void;
+}
+
+/**
+ * Runner for simulate mode / CI: never spawns a real process. Each "process" gets a fake PID and – if a
+ * window host is given – a simulated top-level window, so AppManager's focus handling completes instantly.
+ */
+export class SimulatedProcessRunner implements ProcessRunner {
+  readonly spawned: { command: string; args: readonly string[]; pid: number }[] = [];
+  private nextPid = 40_000;
+
+  constructor(private readonly windows?: SimulatedWindowHost) {}
+
+  spawn(command: string, args: readonly string[]): ManagedProcess {
+    const pid = this.nextPid++;
+    this.spawned.push({ command, args, pid });
+    this.windows?.addWindow({ pid, title: `QouchPotato (simulated) – ${command}`, className: "Chrome_WidgetWin_1" });
+    const listeners = new Set<(exit: ProcessExit) => void>();
+    let exited = false;
+    return {
+      pid,
+      kill: () => {
+        if (exited) return;
+        exited = true;
+        this.windows?.removeWindowsOfPid(pid);
+        for (const l of [...listeners]) l({ code: null, signal: "SIGTERM" });
+      },
+      onExit(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Launch command construction
 // ---------------------------------------------------------------------------
@@ -83,6 +123,8 @@ export interface WindowMatcher {
 export interface AppManagerOptions {
   /** Custom launcher command instead of Edge/Chromium kiosk (e.g. a native 10-foot UI). */
   launcherCommand?: LaunchCommand;
+  /** URL opened by the launcher kiosk. Default: `config.apps.launcher.url` (e.g. with `?token=` when auth is on). */
+  launcherUrl?: string;
   /** Browser used for launcher & YouTube. Default: `config.apps.youtube.executable`. */
   browserExecutable?: string;
   /** Separate Chromium profile for the launcher so it never hands off to the YouTube instance. */
@@ -136,12 +178,13 @@ export function buildLauncherCommand(
   config: QouchPotatoConfig,
   browser?: string,
   profileDir: string = join(tmpdir(), "qouchpotato-launcher-profile"),
+  url: string = config.apps.launcher.url,
 ): LaunchCommand {
   return {
     command: browser ?? config.apps.youtube.executable,
     args: [
       "--kiosk",
-      `--app=${config.apps.launcher.url}`,
+      `--app=${url}`,
       `--user-data-dir=${profileDir}`,
       "--no-first-run",
       "--disable-infobars",
@@ -312,7 +355,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       case "launcher":
         return (
           this.opts.launcherCommand ??
-          buildLauncherCommand(this.config, this.opts.browserExecutable, this.opts.launcherProfileDir)
+          buildLauncherCommand(this.config, this.opts.browserExecutable, this.opts.launcherProfileDir, this.opts.launcherUrl)
         );
     }
   }

@@ -23,6 +23,18 @@ import { VPN_COUNTRIES, type AmbilightMode, type AppId, type SystemState } from 
 
 const REMOTE_URL: string = (import.meta.env.VITE_REMOTE_URL as string | undefined) || `${DAEMON_URL}/remote`;
 
+/** URL encoded in the QR code: with an active API token the phone is authenticated right away. */
+export function remoteQrUrl(base: string, token: string | null): string {
+  if (!token) return base;
+  try {
+    const u = new URL(base);
+    u.searchParams.set("token", token);
+    return u.toString();
+  } catch {
+    return `${base}${base.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+  }
+}
+
 const MODE_LABELS: Record<AmbilightMode, string> = {
   ambilight: "Ambilight",
   bias_light: "Cinema Bias Light",
@@ -58,23 +70,26 @@ function fmtTime(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function QrWidget() {
+function QrWidget({ token }: { token: string | null }) {
   const [src, setSrc] = useState<string>("");
+  const target = remoteQrUrl(REMOTE_URL, token);
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(REMOTE_URL, { margin: 1, width: 480, color: { dark: "#05060a", light: "#ffffff" } })
+    QRCode.toDataURL(target, { margin: 1, width: 480, color: { dark: "#05060a", light: "#ffffff" } })
       .then((url) => !cancelled && setSrc(url))
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [target]);
   return (
     <div className="flex flex-col items-center gap-[1rem] rounded-[2rem] bg-white/5 p-[1.6rem] ring-1 ring-white/10">
       <div className="text-[1.5rem] font-bold">Smartphone-Fernbedienung</div>
       {src ? <img src={src} alt="QR-Code Mobile Remote" className="h-[13rem] w-[13rem] rounded-[1rem] bg-white" /> : <div className="h-[13rem] w-[13rem]" />}
       <div className="text-[1.15rem] text-slate-300">QR scannen oder öffnen:</div>
+      {/* The token itself is only inside the QR code, never printed on the TV. */}
       <div className="break-all text-center text-[1.2rem] font-mono text-indigo-200">{REMOTE_URL}</div>
+      {token && <div className="text-[1.05rem] text-slate-400">QR-Code enthält den Zugangs-Token</div>}
     </div>
   );
 }
@@ -162,7 +177,12 @@ const APP_TILES: { id: Exclude<AppId, "launcher">; name: string; sub: string; gr
 ];
 
 export default function App() {
-  const daemon = useDaemon();
+  // Blue remote key (daemon ACTION_TOGGLE_VPN_OVERLAY → WS UI_COMMAND) toggles the VPN drawer directly.
+  const daemon = useDaemon({
+    onUiCommand: (command) => {
+      if (command === "toggle_vpn_overlay") toggleDrawer();
+    },
+  });
   const { state, connected } = daemon;
   const clock = useClock();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -299,7 +319,7 @@ export default function App() {
             );
           })}
           <div className="row-span-2 flex flex-col gap-[1.6rem]">
-            <QrWidget />
+            <QrWidget token={daemon.token} />
             {media && media.state !== "idle" && (
               <div className="rounded-[2rem] bg-white/5 p-[1.6rem] ring-1 ring-white/10">
                 <div className="flex items-center gap-[0.7rem] text-[1.2rem] font-semibold uppercase tracking-wider text-indigo-300">

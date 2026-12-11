@@ -8,6 +8,14 @@
 server:
   host: "0.0.0.0"   # LAN-weit erreichbar (Mobile PWA, Home Assistant)
   port: 8080
+  # Optionaler API-Token für /api/v1/* und /ws (leer = keine Authentifizierung).
+  # Clients senden "Authorization: Bearer <token>" oder "X-API-Token: <token>",
+  # WebSocket alternativ "/ws?token=<token>". /health und die UIs bleiben offen.
+  # Überschreibbar per Umgebungsvariable QOUCHPOTATO_API_TOKEN.
+  auth_token: ""
+  # Erlaubte Browser-Origins für CORS, z.B. ["http://192.168.1.20:8123"].
+  # Leer = jede Origin ("*"). Die vom Daemon selbst ausgelieferten UIs sind same-origin.
+  cors_origins: []
 
 # ---------------------------------------------------------------------------
 # Fullscreen-TV-Apps
@@ -16,6 +24,8 @@ apps:
   launcher:
     # 10-Foot Home Launcher (packages/ui-launcher), vom Daemon ausgeliefert
     url: "http://127.0.0.1:8080/"
+    # Launcher beim Daemon-Start automatisch im Kiosk-Modus öffnen
+    auto_launch: true
   youtube:
     # Edge/Chromium im Kiosk-Modus mit Smart-TV User-Agent
     executable: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"

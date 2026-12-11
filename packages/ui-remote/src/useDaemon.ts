@@ -3,17 +3,54 @@ import type { AmbilightPatch, AppId, ClientMessage, PowerAction, RemoteKey, Syst
 
 const DAEMON_URL: string = (import.meta.env.VITE_DAEMON_URL as string | undefined)?.replace(/\/+$/, "") || window.location.origin;
 
-function wsUrl(): string {
+/** localStorage key of the optional daemon API token (shared with the launcher: same origin). */
+export const TOKEN_STORAGE_KEY = "qouchpotato.apiToken";
+
+/**
+ * Optional API token: `?token=…` (e.g. from the launcher's QR code) wins and is persisted, then removed from
+ * the address bar so it does not end up in bookmarks; otherwise the stored token is used. `?token=` clears it.
+ */
+export function resolveApiToken(): string | null {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("token")) {
+      const token = url.searchParams.get("token")?.trim() ?? "";
+      url.searchParams.delete("token");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      try {
+        if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+        else localStorage.removeItem(TOKEN_STORAGE_KEY);
+      } catch {
+        /* storage unavailable (private mode) – token still works for this page view */
+      }
+      return token || null;
+    }
+  } catch {
+    /* unusable location – fall through to storage */
+  }
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function authHeaders(token: string | null): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function wsUrl(token: string | null): string {
   const u = new URL("/ws", DAEMON_URL);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  if (token) u.searchParams.set("token", token); // browsers cannot set headers on WebSocket handshakes
   return u.toString();
 }
 
-async function post(path: string, body?: unknown): Promise<void> {
+async function post(path: string, body: unknown, token: string | null): Promise<void> {
   try {
     await fetch(`${DAEMON_URL}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders(token) },
       body: JSON.stringify(body ?? {}),
     });
   } catch {
@@ -29,6 +66,8 @@ export function haptic(ms = 10): void {
 export interface DaemonApi {
   state: SystemState | null;
   connected: boolean;
+  /** Active API token (`null` = none). */
+  token: string | null;
   launchApp(app: AppId): void;
   sendKey(key: RemoteKey): void;
   sendText(text: string, submit: boolean): void;
@@ -42,6 +81,7 @@ export interface DaemonApi {
 export function useDaemon(): DaemonApi {
   const [state, setState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
+  const [token] = useState(resolveApiToken);
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
@@ -51,7 +91,7 @@ export function useDaemon(): DaemonApi {
 
     const fetchState = async (): Promise<void> => {
       try {
-        const res = await fetch(`${DAEMON_URL}/api/v1/state`);
+        const res = await fetch(`${DAEMON_URL}/api/v1/state`, token ? { headers: authHeaders(token) } : undefined);
         if (res.ok && !disposed) setState((await res.json()) as SystemState);
       } catch {
         /* reconnect loop retries */
@@ -61,7 +101,7 @@ export function useDaemon(): DaemonApi {
     const connect = (): void => {
       if (disposed) return;
       void fetchState();
-      const ws = new WebSocket(wsUrl());
+      const ws = new WebSocket(wsUrl(token));
       wsRef.current = ws;
       ws.onopen = () => {
         retry = 0;
@@ -103,7 +143,7 @@ export function useDaemon(): DaemonApi {
       window.clearTimeout(timer);
       wsRef.current?.close();
     };
-  }, []);
+  }, [token]);
 
   const send = useCallback((msg: ClientMessage, rest: () => Promise<void>): void => {
     const ws = wsRef.current;
@@ -114,13 +154,16 @@ export function useDaemon(): DaemonApi {
   return {
     state,
     connected,
-    launchApp: (app) => send({ type: "LAUNCH_APP", payload: { app } }, () => post("/api/v1/apps/launch", { app })),
-    sendKey: (key) => send({ type: "INPUT_KEY", payload: { key } }, () => post("/api/v1/input/key", { key })),
-    sendText: (text, submit) => send({ type: "INPUT_TEXT", payload: { text, submit } }, () => post("/api/v1/input/text", { text, submit })),
+    token,
+    launchApp: (app) => send({ type: "LAUNCH_APP", payload: { app } }, () => post("/api/v1/apps/launch", { app }, token)),
+    sendKey: (key) => send({ type: "INPUT_KEY", payload: { key } }, () => post("/api/v1/input/key", { key }, token)),
+    sendText: (text, submit) =>
+      send({ type: "INPUT_TEXT", payload: { text, submit } }, () => post("/api/v1/input/text", { text, submit }, token)),
     vpnConnect: (country) =>
-      send({ type: "VPN_ACTION", payload: { action: "connect", country } }, () => post("/api/v1/vpn/connect", { country })),
-    vpnDisconnect: () => send({ type: "VPN_ACTION", payload: { action: "disconnect" } }, () => post("/api/v1/vpn/disconnect")),
-    ambilight: (patch) => send({ type: "AMBILIGHT_ACTION", payload: patch }, () => post("/api/v1/ambilight/state", patch)),
-    power: (action) => void post("/api/v1/system/power", { action }),
+      send({ type: "VPN_ACTION", payload: { action: "connect", country } }, () => post("/api/v1/vpn/connect", { country }, token)),
+    vpnDisconnect: () =>
+      send({ type: "VPN_ACTION", payload: { action: "disconnect" } }, () => post("/api/v1/vpn/disconnect", undefined, token)),
+    ambilight: (patch) => send({ type: "AMBILIGHT_ACTION", payload: patch }, () => post("/api/v1/ambilight/state", patch, token)),
+    power: (action) => void post("/api/v1/system/power", { action }, token),
   };
 }
