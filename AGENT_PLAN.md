@@ -51,4 +51,4 @@ You are tasked with implementing **QouchPotato**, a modular **Windows 11 HomeThe
 - [x] **PHASE_4_NORDVPN_AND_HYPERION_AMBILIGHT_SERVICES**: Implement silent NordLynx WireGuard / `NordVPN.exe` controller and Hyperion JSON-RPC Ambilight service.
 - [x] **PHASE_5_HOME_ASSISTANT_MQTT_AND_API**: Implement Fastify REST API (`/api/v1/*`), WebSocket server (`/ws`), and Home Assistant MQTT Auto-Discovery.
 - [x] **PHASE_6_10FOOT_LAUNCHER_AND_MOBILE_PWA**: Build 10-Foot TV Launcher UI (`packages/ui-launcher`) and Smartphone Companion Remote PWA (`packages/ui-remote`) including Ambilight and VPN controls.
-- [ ] **PHASE_7_WINDOWS_11_APPLIANCE_SCRIPTS**: Create `deploy/windows/setup-appliance.ps1` for Windows 11 appliance setup.
+- [x] **PHASE_7_WINDOWS_11_APPLIANCE_SCRIPTS**: Create `deploy/windows/setup-appliance.ps1` for Windows 11 appliance setup.
