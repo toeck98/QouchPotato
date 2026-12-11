@@ -5,3 +5,5 @@ export * from "./platform/win32-window.js";
 export * from "./services/app-manager.js";
 export * from "./platform/win32-input.js";
 export * from "./services/cec-simplink.js";
+export * from "./services/vpn-nordvpn.js";
+export * from "./services/hyperion-ambilight.js";

@@ -48,7 +48,7 @@ You are tasked with implementing **QouchPotato**, a modular **Windows 11 HomeThe
 - [x] **PHASE_1_MONOREPO_AND_STATE_CORE**: Initialize workspace, YAML config loader, and reactive state store.
 - [x] **PHASE_2_WIN32_WINDOW_AND_APP_MANAGER**: Implement Win32 window focus manager, YouTube TV kiosk launcher, Jellyfin TV launcher, and `config/mpv.conf`.
 - [x] **PHASE_3_BLUETOOTH_AND_LG_SIMPLINK_CEC_INPUT**: Implement Win32 `SendInput` key/text injector and `libcec` LG SIMPLINK service (including color button hotkeys).
-- [ ] **PHASE_4_NORDVPN_AND_HYPERION_AMBILIGHT_SERVICES**: Implement silent NordLynx WireGuard / `NordVPN.exe` controller and Hyperion JSON-RPC Ambilight service.
+- [x] **PHASE_4_NORDVPN_AND_HYPERION_AMBILIGHT_SERVICES**: Implement silent NordLynx WireGuard / `NordVPN.exe` controller and Hyperion JSON-RPC Ambilight service.
 - [ ] **PHASE_5_HOME_ASSISTANT_MQTT_AND_API**: Implement Fastify REST API (`/api/v1/*`), WebSocket server (`/ws`), and Home Assistant MQTT Auto-Discovery.
 - [ ] **PHASE_6_10FOOT_LAUNCHER_AND_MOBILE_PWA**: Build 10-Foot TV Launcher UI (`packages/ui-launcher`) and Smartphone Companion Remote PWA (`packages/ui-remote`) including Ambilight and VPN controls.
 - [ ] **PHASE_7_WINDOWS_11_APPLIANCE_SCRIPTS**: Create `deploy/windows/setup-appliance.ps1` for Windows 11 appliance setup.
