@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: .github/release-please-config.json
+          manifest-file: .github/.release-please-manifest.json
+
+  publish-appliance-bundle:
+    name: Build & Publish Appliance Bundle
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify before packaging
+        run: |
+          pnpm typecheck
+          pnpm test
+          pnpm build
+
+      - name: Package Windows appliance release bundle
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          STAGE_DIR="release-stage/qouchpotato-${TAG_NAME}"
+          mkdir -p "${STAGE_DIR}/packages/daemon" "${STAGE_DIR}/packages/ui-launcher" "${STAGE_DIR}/packages/ui-remote"
+
+          cp package.json pnpm-workspace.yaml pnpm-lock.yaml README.md "${STAGE_DIR}/"
+          if [ -f CHANGELOG.md ]; then cp CHANGELOG.md "${STAGE_DIR}/"; fi
+          cp -r config deploy "${STAGE_DIR}/"
+
+          cp packages/daemon/package.json "${STAGE_DIR}/packages/daemon/"
+          cp -r packages/daemon/dist "${STAGE_DIR}/packages/daemon/"
+
+          cp packages/ui-launcher/package.json "${STAGE_DIR}/packages/ui-launcher/"
+          cp -r packages/ui-launcher/dist "${STAGE_DIR}/packages/ui-launcher/"
+
+          cp packages/ui-remote/package.json "${STAGE_DIR}/packages/ui-remote/"
+          cp -r packages/ui-remote/dist "${STAGE_DIR}/packages/ui-remote/"
+
+          mkdir -p release-artifacts
+          (cd release-stage && zip -r "../release-artifacts/qouchpotato-${TAG_NAME}.zip" "qouchpotato-${TAG_NAME}")
+          (cd release-artifacts && sha256sum "qouchpotato-${TAG_NAME}.zip" > SHA256SUMS.txt)
+          ls -lh release-artifacts/
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          gh release upload "${TAG_NAME}" \
+            "release-artifacts/qouchpotato-${TAG_NAME}.zip" \
+            "release-artifacts/SHA256SUMS.txt" \
+            --clobber
