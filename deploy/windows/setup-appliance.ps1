@@ -27,7 +27,7 @@
 .PARAMETER DaemonPort
     TCP port of the daemon REST/WebSocket API (firewall rule). Default 8080.
 .PARAMETER DaemonEntry
-    Daemon entrypoint relative to RepoRoot (or absolute). Default packages\daemon\dist\index.js.
+    Daemon entrypoint relative to RepoRoot (or absolute). Default packages\daemon\dist\main.js.
 .PARAMETER NodePath
     Path to node.exe. Default: resolved from PATH.
 .PARAMETER AutoLogonUser
@@ -65,7 +65,7 @@ param(
     [string]$RepoRoot = (Join-Path $PSScriptRoot '..\..'),
     [ValidateRange(1, 65535)]
     [int]$DaemonPort = 8080,
-    [string]$DaemonEntry = 'packages\daemon\dist\index.js',
+    [string]$DaemonEntry = 'packages\daemon\dist\main.js',
     [string]$NodePath,
 
     [string]$AutoLogonUser = $env:USERNAME,

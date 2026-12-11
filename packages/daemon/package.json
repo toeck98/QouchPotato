@@ -6,15 +6,20 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "qouchpotato-daemon": "dist/main.js"
+  },
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
+    "@fastify/static": "^11.0.0",
     "fastify": "^5.12.8",
     "mqtt": "^5.17.0",
     "ws": "^8.23.2",
