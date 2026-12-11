@@ -126,6 +126,7 @@ describe("Config edge cases", () => {
       off_on_tv_standby: true,
       on_on_tv_wake: true,
       on_on_playback: false,
+      gaming_mode: "ambilight",
     });
     expect(cfg.hyperion.json_rpc_url).toBe("http://127.0.0.1:8090/json-rpc");
   });

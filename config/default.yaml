@@ -46,6 +46,21 @@ apps:
     args:
       - "--tv"
       - "--fullscreen"
+  steam:
+    # Steam im modernen Big Picture / Steam Deck Modus (-gamepadui)
+    executable: "C:\\Program Files (x86)\\Steam\\steam.exe"
+    args:
+      - "-gamepadui"
+    # Fallback-URI, um Big Picture bei bereits laufender Steam-Instanz zu öffnen
+    bigpicture_uri: "steam://open/bigpicture"
+    # Spiele öffnen eigene Fenster – FocusGuard pausiert während Steam aktiv ist
+    allow_child_focus: true
+  emulationstation:
+    # EmulationStation Desktop Edition (ES-DE)
+    executable: "C:\\Program Files\\ES-DE\\ES-DE.exe"
+    args: []
+    # Gestartete Emulatoren (RetroArch, Dolphin, ...) behalten den Fokus
+    allow_child_focus: true
 
 # ---------------------------------------------------------------------------
 # HDMI-CEC (LG SIMPLINK) via libcec / cec-client
@@ -105,6 +120,10 @@ hyperion:
     off_on_tv_standby: true
     on_on_tv_wake: true
     on_on_playback: true
+    # Standardverhalten beim Wechsel zu Gaming-Apps (Steam / EmulationStation):
+    # "ambilight" (einschalten), "off" (ausschalten) oder "keep" (aktuellen Zustand behalten).
+    # Während des Gamings jederzeit manuell umschaltbar.
+    gaming_mode: "ambilight"
 
 # ---------------------------------------------------------------------------
 # MQTT / Home Assistant Auto-Discovery

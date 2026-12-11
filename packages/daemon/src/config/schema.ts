@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-export const APP_IDS = ["launcher", "youtube", "jellyfin"] as const;
+export const APP_IDS = ["launcher", "youtube", "jellyfin", "steam", "emulationstation"] as const;
 export const VPN_MODES = ["wireguard_service", "nordvpn_cli"] as const;
+export const GAMING_AMBILIGHT_MODES = ["ambilight", "keep", "off"] as const;
 
 const port = z.number().int().min(1).max(65535);
 const nonEmpty = z.string().min(1);
@@ -49,6 +50,21 @@ export const configSchema = z
           .object({
             executable: nonEmpty,
             args: z.array(z.string()),
+          })
+          .strict(),
+        steam: z
+          .object({
+            executable: nonEmpty,
+            args: z.array(z.string()),
+            bigpicture_uri: nonEmpty,
+            allow_child_focus: z.boolean(),
+          })
+          .strict(),
+        emulationstation: z
+          .object({
+            executable: nonEmpty,
+            args: z.array(z.string()),
+            allow_child_focus: z.boolean(),
           })
           .strict(),
       })
@@ -104,6 +120,7 @@ export const configSchema = z
             off_on_tv_standby: z.boolean(),
             on_on_tv_wake: z.boolean(),
             on_on_playback: z.boolean(),
+            gaming_mode: z.enum(GAMING_AMBILIGHT_MODES),
           })
           .strict(),
       })

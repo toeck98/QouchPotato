@@ -44,6 +44,7 @@ import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-
 import { HyperionAmbilightService } from "./services/hyperion-ambilight.js";
 import { NordVpnService } from "./services/vpn-nordvpn.js";
 import { StateStore } from "./state/state-store.js";
+import type { AppId } from "./state/types.js";
 
 /**
  * Daemon runtime: creates the platform adapters and wires every service together.
@@ -260,7 +261,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   });
 
   // ---- global actions (Bluetooth remote / HID hotkeys / mobile remote / CEC) -----
-  const launch = (app: "launcher" | "youtube" | "jellyfin"): void => {
+  const launch = (app: AppId): void => {
     appManager.launch(app).catch((e) => log.error(`[action] launching ${app} failed: ${errMsg(e)}`));
   };
   /** Blue key: bring the launcher forward, then tell it to toggle its VPN overlay (it lives in the launcher UI). */

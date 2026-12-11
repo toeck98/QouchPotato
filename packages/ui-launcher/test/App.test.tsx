@@ -111,9 +111,13 @@ describe("Launcher App: actions", () => {
     await renderLive();
     fireEvent.click(screen.getByRole("button", { name: "YouTube TV" }));
     fireEvent.click(screen.getByRole("button", { name: "Jellyfin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Steam" }));
+    fireEvent.click(screen.getByRole("button", { name: "EmulationStation" }));
     expect(sent()).toEqual([
       { type: "LAUNCH_APP", payload: { app: "youtube" } },
       { type: "LAUNCH_APP", payload: { app: "jellyfin" } },
+      { type: "LAUNCH_APP", payload: { app: "steam" } },
+      { type: "LAUNCH_APP", payload: { app: "emulationstation" } },
     ]);
   });
 

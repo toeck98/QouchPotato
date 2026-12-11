@@ -9,7 +9,7 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import type { ServerConfigInput } from "../config/index.js";
+import { APP_IDS, type ServerConfigInput } from "../config/index.js";
 import { REMOTE_KEYS, type RemoteKey } from "../platform/win32-input.js";
 import type { AppLaunchResult } from "../services/app-manager.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -154,7 +154,7 @@ export type DaemonApiServerOptions = DaemonApiDeps;
 // Validation schemas
 // ---------------------------------------------------------------------------
 
-const appSchema = z.enum(["launcher", "youtube", "jellyfin"]);
+const appSchema = z.enum(APP_IDS);
 const rgbSchema = z.tuple([z.number().int().min(0).max(255), z.number().int().min(0).max(255), z.number().int().min(0).max(255)]);
 
 export const launchBodySchema = z.object({ app: appSchema }).strict();

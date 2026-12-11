@@ -116,8 +116,8 @@ export interface LaunchCommand {
 
 export interface WindowMatcher {
   className?: string;
-  /** Case-insensitive substring of the window title. */
-  titleIncludes?: string;
+  /** Case-insensitive substring (or list of substrings, any match) of the window title. */
+  titleIncludes?: string | readonly string[];
 }
 
 export interface AppManagerOptions {
@@ -149,6 +149,8 @@ const DEFAULT_MATCHERS: Record<AppId, WindowMatcher> = {
   launcher: { className: "Chrome_WidgetWin_1", titleIncludes: "QouchPotato" },
   youtube: { className: "Chrome_WidgetWin_1", titleIncludes: "YouTube" },
   jellyfin: { titleIncludes: "Jellyfin" },
+  steam: { titleIncludes: ["Steam Big Picture", "Steam"] },
+  emulationstation: { titleIncludes: ["ES-DE", "EmulationStation"] },
 };
 
 function hasFlag(args: readonly string[], name: string): boolean {
@@ -171,6 +173,22 @@ export function buildJellyfinCommand(config: QouchPotatoConfig): LaunchCommand {
   const args = [...jf.args];
   for (const required of ["--tv", "--fullscreen"]) if (!args.includes(required)) args.push(required);
   return { command: jf.executable, args };
+}
+
+/** Steam in Big Picture / Gamepad UI mode. */
+export function buildSteamCommand(config: QouchPotatoConfig): LaunchCommand {
+  const st = config.apps.steam;
+  const args = [...st.args];
+  const hasBigPictureFlag =
+    args.includes("-gamepadui") || args.includes("-bigpicture") || args.includes(st.bigpicture_uri);
+  if (!hasBigPictureFlag) args.push("-gamepadui");
+  return { command: st.executable, args };
+}
+
+/** EmulationStation Desktop Edition (ES-DE) or compatible frontend. */
+export function buildEmulationStationCommand(config: QouchPotatoConfig): LaunchCommand {
+  const es = config.apps.emulationstation;
+  return { command: es.executable, args: [...es.args] };
 }
 
 /** 10-foot launcher: Chromium kiosk pointed at the daemon-served UI (own profile). */
@@ -241,6 +259,7 @@ interface RunningApp {
   proc: ManagedProcess;
   handle: WindowHandle | null;
   stopping: boolean;
+  launching: boolean;
   unsubscribe: () => void;
 }
 
@@ -352,12 +371,22 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
         return buildYoutubeCommand(this.config, this.opts.browserExecutable);
       case "jellyfin":
         return buildJellyfinCommand(this.config);
+      case "steam":
+        return buildSteamCommand(this.config);
+      case "emulationstation":
+        return buildEmulationStationCommand(this.config);
       case "launcher":
         return (
           this.opts.launcherCommand ??
           buildLauncherCommand(this.config, this.opts.browserExecutable, this.opts.launcherProfileDir, this.opts.launcherUrl)
         );
     }
+  }
+
+  private allowChildFocus(app: AppId): boolean {
+    if (app === "steam") return this.config.apps.steam.allow_child_focus;
+    if (app === "emulationstation") return this.config.apps.emulationstation.allow_child_focus;
+    return false;
   }
 
   private async doLaunch(app: AppId): Promise<AppLaunchResult> {
@@ -367,11 +396,18 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       started = true;
     }
     const entry = this.running.get(app)!;
+    entry.launching = true;
     this.state.setActiveApp(app);
-    this.focusGuard.setTarget(() => this.resolveWindow(app));
-    if (this.opts.autoStartFocusGuard !== false) this.focusGuard.start();
+    if (this.allowChildFocus(app)) {
+      // Gaming frontends spawn games/emulators in separate windows; do not steal focus back from them.
+      this.focusGuard.setTarget(null);
+    } else {
+      this.focusGuard.setTarget(() => this.resolveWindow(app));
+      if (this.opts.autoStartFocusGuard !== false) this.focusGuard.start();
+    }
 
-    const focused = await this.focusApp(app);
+    const focused = await this.focusApp(app, entry);
+    entry.launching = false;
     if (this.opts.closeOthersOnSwitch) {
       for (const other of [...this.running.keys()]) {
         if (other !== app && other !== "launcher") await this.doStop(other);
@@ -390,20 +426,23 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       this.emit("launch-error", { app, error });
       throw error;
     }
-    const entry: RunningApp = { proc, handle: null, stopping: false, unsubscribe: () => {} };
+    const entry: RunningApp = { proc, handle: null, stopping: false, launching: true, unsubscribe: () => {} };
     entry.unsubscribe = proc.onExit((exit) => this.handleExit(app, entry, exit));
     this.running.set(app, entry);
     this.emit("started", { app, pid: proc.pid });
   }
 
   /** Waits for the app window and brings it to the foreground. */
-  private async focusApp(app: AppId): Promise<boolean> {
+  private async focusApp(app: AppId, launchingEntry?: RunningApp): Promise<boolean> {
     const timeout = this.opts.windowTimeoutMs ?? 15_000;
     const poll = this.opts.windowPollMs ?? 250;
     const deadline = Date.now() + timeout;
     for (;;) {
-      if (!this.running.has(app)) return false;
-      const handle = this.resolveWindow(app);
+      const stillTracked = this.running.has(app);
+      // Steam tray hand-off: the spawned stub can exit cleanly (code 0) while Big Picture opens in the existing instance.
+      const allowHandOffLookup = app === "steam" && launchingEntry !== undefined && this.getActiveApp() === "steam";
+      if (!stillTracked && !allowHandOffLookup) return false;
+      const handle = stillTracked ? this.resolveWindow(app) : this.findWindowByMatcher(app);
       if (handle !== null) {
         const ok = this.windows.setForegroundWindow(handle);
         if (ok) this.emit("focused", { app, handle });
@@ -412,6 +451,23 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       if (Date.now() >= deadline) return false;
       await sleep(poll);
     }
+  }
+
+  private findWindowByMatcher(app: AppId): WindowHandle | null {
+    const m = { ...DEFAULT_MATCHERS[app], ...this.opts.windowMatchers?.[app] };
+    const needles =
+      m.titleIncludes === undefined
+        ? undefined
+        : (Array.isArray(m.titleIncludes) ? m.titleIncludes : [m.titleIncludes]).map((s) => s.toLowerCase());
+    return (
+      this.windows
+        .listWindows()
+        .find(
+          (w) =>
+            (m.className === undefined || w.className === m.className) &&
+            (needles === undefined || needles.some((needle) => w.title.toLowerCase().includes(needle))),
+        )?.handle ?? null
+    );
   }
 
   /** Finds (and caches) the window of a running app: by PID first, then by matcher. */
@@ -423,18 +479,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     let handle: WindowHandle | null = null;
     const pid = entry.proc.pid;
     if (pid !== undefined) handle = this.windows.findWindowByPid(pid);
-    if (handle === null) {
-      const m = { ...DEFAULT_MATCHERS[app], ...this.opts.windowMatchers?.[app] };
-      const needle = m.titleIncludes?.toLowerCase();
-      handle =
-        this.windows
-          .listWindows()
-          .find(
-            (w) =>
-              (m.className === undefined || w.className === m.className) &&
-              (needle === undefined || w.title.toLowerCase().includes(needle)),
-          )?.handle ?? null;
-    }
+    if (handle === null) handle = this.findWindowByMatcher(app);
     entry.handle = handle;
     return handle;
   }
@@ -456,7 +501,14 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     if (this.running.get(app) !== entry) return; // already replaced / stopped
     this.running.delete(app);
     entry.unsubscribe();
-    const unexpected = !entry.stopping;
+    // Steam often hands off `-gamepadui` to an already-running tray instance and exits with code 0.
+    const isSteamHandOff =
+      app === "steam" &&
+      !entry.stopping &&
+      exit.code === 0 &&
+      !exit.error &&
+      (entry.launching || this.findWindowByMatcher("steam") !== null);
+    const unexpected = !entry.stopping && !isSteamHandOff;
     const info: AppExitInfo = {
       app,
       code: exit.code,

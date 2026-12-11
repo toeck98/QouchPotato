@@ -324,6 +324,81 @@ describe("AppManager", () => {
     expect(guarded.focusGuard.running).toBe(false);
   });
 
+  it("launches Steam Big Picture (-gamepadui) and pauses FocusGuard so games keep focus", async () => {
+    const guarded = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: { windowTimeoutMs: 50, windowPollMs: 5 },
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await guarded.launch("youtube");
+      expect(guarded.focusGuard.running).toBe(true);
+
+      const res = await guarded.launch("steam");
+      expect(res.app).toBe("steam");
+      expect(res.focused).toBe(true);
+      expect(runner.last().command).toBe(config.apps.steam.executable);
+      expect(runner.last().args).toContain("-gamepadui");
+      expect(state.getState().active_app).toBe("steam");
+
+      // A game window opens and takes focus -> FocusGuard must NOT steal focus back to Steam.
+      const gameWin = windows.addWindow({ pid: 9001, title: "Elden Ring" });
+      windows.stealFocus(gameWin);
+      vi.advanceTimersByTime(600);
+      expect(windows.getForegroundWindow()).toBe(gameWin);
+
+      // Switching back to launcher restores FocusGuard protection.
+      await guarded.launch("launcher");
+      const launcherWin = windows.findWindowByPid(guarded.getPid("launcher")!)!;
+      windows.stealFocus(windows.addWindow({ pid: 9002, title: "Popup" }));
+      vi.advanceTimersByTime(600);
+      expect(windows.getForegroundWindow()).toBe(launcherWin);
+    } finally {
+      await guarded.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles Steam tray hand-off (clean exit code 0 while Big Picture window stays open)", async () => {
+    const crashed = vi.fn();
+    mgr.on("crashed", crashed);
+    windows.addWindow({ pid: 7777, title: "Steam Big Picture Mode" });
+    await mgr.launch("steam");
+    runner.last().proc.exit({ code: 0, signal: null });
+    await flush();
+    expect(crashed).not.toHaveBeenCalled();
+    expect(state.getState().active_app).toBe("steam");
+  });
+
+  it("launches EmulationStation (ES-DE) and allows spawned emulators to keep focus", async () => {
+    const guarded = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: { windowTimeoutMs: 50, windowPollMs: 5 },
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const res = await guarded.launch("emulationstation");
+      expect(res.app).toBe("emulationstation");
+      expect(res.focused).toBe(true);
+      expect(runner.last().command).toBe(config.apps.emulationstation.executable);
+      expect(state.getState().active_app).toBe("emulationstation");
+
+      const emuWin = windows.addWindow({ pid: 9100, title: "RetroArch" });
+      windows.stealFocus(emuWin);
+      vi.advanceTimersByTime(600);
+      expect(windows.getForegroundWindow()).toBe(emuWin);
+    } finally {
+      await guarded.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("dispose() kills all apps, stops the guard and rejects further launches", async () => {
     await mgr.launch("launcher");
     await mgr.launch("youtube");

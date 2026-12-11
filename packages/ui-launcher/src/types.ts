@@ -1,5 +1,5 @@
 /** Mirrors packages/daemon/src/state/types.ts (GET /api/v1/state & WS STATE_UPDATED). */
-export type AppId = "launcher" | "youtube" | "jellyfin";
+export type AppId = "launcher" | "youtube" | "jellyfin" | "steam" | "emulationstation";
 export type MediaPlaybackState = "idle" | "playing" | "paused";
 export type VpnMode = "wireguard_service" | "nordvpn_cli";
 export type AmbilightMode = "ambilight" | "bias_light" | "effect" | "off";
