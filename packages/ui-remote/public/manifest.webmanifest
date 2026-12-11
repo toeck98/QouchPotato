@@ -1,0 +1,14 @@
+{
+  "name": "QouchPotato Remote",
+  "short_name": "QouchPotato",
+  "description": "Smartphone-Fernbedienung für den QouchPotato HomeTheater-PC",
+  "start_url": "/remote/",
+  "scope": "/remote/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#05060a",
+  "theme_color": "#05060a",
+  "icons": [
+    { "src": "/remote/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
