@@ -1,0 +1,27 @@
+# Changelog
+
+## [0.1.1](https://github.com/toeck98/QouchPotato/compare/v0.1.0...v0.1.1) (2026-12-11)
+
+
+### Features
+
+* **daemon:** add runtime bootstrap CLI and static UI serving for Launcher and Mobile Remote ([f815969](https://github.com/toeck98/QouchPotato/commit/f815969a0b742626ae8cc3acb40c95fe8a9a74c8))
+* **phase-1:** initialize monorepo workspace, YAML config loader, and reactive state store ([f191b26](https://github.com/toeck98/QouchPotato/commit/f191b26a9104146624d54157f048d4b041008c2b))
+* **phase-2:** add Win32 window controller, FocusGuard, AppManager, and Jellyfin/mpv configs ([a4d2f73](https://github.com/toeck98/QouchPotato/commit/a4d2f736175e743e2f60c5cad1e864e2edbf7e6d))
+* **phase-3:** implement Win32 SendInput router and LG SIMPLINK HDMI-CEC service ([7156c6c](https://github.com/toeck98/QouchPotato/commit/7156c6cb105b2af2e4422b74beec27d6f97d9b72))
+* **phase-4:** implement NordVpnService and HyperionAmbilightService ([c880b28](https://github.com/toeck98/QouchPotato/commit/c880b283594a257f84a542e02317b157455b236a))
+* **phase-5:** implement Fastify REST/WebSocket API and Home Assistant MQTT Auto-Discovery ([6022283](https://github.com/toeck98/QouchPotato/commit/602228379686fee119afc09b7d2e0c2731b23b70))
+* **phase-6:** build 10-foot TV launcher UI and mobile companion remote PWA ([b51cf37](https://github.com/toeck98/QouchPotato/commit/b51cf37ba8a7213219f2725370971787a7d536a2))
+* **phase-7:** add Windows 11 appliance provisioning script and deployment README ([8c0dc28](https://github.com/toeck98/QouchPotato/commit/8c0dc2826a83dbd443e553649badae355f4a0d38))
+
+
+### Tests & Quality
+
+* expand daemon & UI test suites (265 -&gt; 500 tests) and fix 5 bugs ([faf3100](https://github.com/toeck98/QouchPotato/commit/faf31003b20c656f28ff3859119f40c42a696c7a))
+* expand daemon integration/edge-case tests, add UI test suites, and fix 5 bugs ([fae6b92](https://github.com/toeck98/QouchPotato/commit/fae6b92638bc7c2941a1ef1cb7dc70cda94e365a))
+
+
+### CI/CD
+
+* add GitHub Actions CI, automated release-please publishing, Dependabot, and PR templates ([5c3ade4](https://github.com/toeck98/QouchPotato/commit/5c3ade45ac9b46bc1ab9c81543d0705df177d4ce))
+* add GitHub Actions CI, automated releases, Dependabot, and PR templates ([c1cfefc](https://github.com/toeck98/QouchPotato/commit/c1cfefc9a2c5c8aa87484af857667a41906f33a5))
