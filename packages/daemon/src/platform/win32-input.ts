@@ -9,10 +9,12 @@ import { createRequire } from "node:module";
  * - `createKoffiWin32InputApi()` – lazily loads `koffi` (Windows only, optional dependency)
  * - `SimulatedInputInjector` – deterministic recording backend (Linux CI, tests)
  * - `GlobalHotkeyListener`   – maps configured global intercept keys to actions, passes the rest through
+ * - `Win32GlobalHotkeyAdapter` – registers the intercepted VK_* keys via RegisterHotKey and feeds WM_HOTKEY
+ *                              (polled with PeekMessageW over lazy `koffi`) into `GlobalHotkeyListener`
  * - `InputRouter`            – routes logical remote keys (API/MQTT/PWA) to actions or virtual keys
  *
- * Note: the actual `WH_KEYBOARD_LL` hook is not part of this module. A hook procedure only has to
- * feed `GlobalHotkeyListener.handleKeyEvent()` and swallow the event when `intercepted` is true.
+ * Note: a `WH_KEYBOARD_LL` hook is not part of this module. RegisterHotKey already swallows the registered
+ * keys system-wide; any other key source only has to feed `GlobalHotkeyListener.handleKeyEvent()`.
  */
 
 // ---------------------------------------------------------------------------
@@ -428,6 +430,11 @@ export class GlobalHotkeyListener extends EventEmitter<GlobalHotkeyEvents> {
     return this.actions.get(vk) ?? null;
   }
 
+  /** Virtual-key codes of all configured `VK_* → ACTION_*` entries (registration order of the config). */
+  get interceptedKeys(): number[] {
+    return [...this.actions.keys()];
+  }
+
   isIntercepted(vk: number): boolean {
     return this.actions.has(vk);
   }
@@ -447,6 +454,263 @@ export class GlobalHotkeyListener extends EventEmitter<GlobalHotkeyEvents> {
     this.held.add(event.vk);
     this.emit("action", action, event.vk);
     return { intercepted: true, action };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Native global hotkeys (RegisterHotKey + PeekMessageW polling)
+// ---------------------------------------------------------------------------
+
+export const WM_HOTKEY = 0x0312;
+export const PM_REMOVE = 0x0001;
+/** RegisterHotKey modifier flags. */
+export const MOD = {
+  ALT: 0x0001,
+  CONTROL: 0x0002,
+  SHIFT: 0x0004,
+  WIN: 0x0008,
+  /** Holding the key does not produce repeated WM_HOTKEY messages. */
+  NOREPEAT: 0x4000,
+} as const;
+/** First hotkey id used by the adapter (application range is 0x0000–0xBFFF). */
+export const HOTKEY_ID_BASE = 0x5150;
+
+/** One WM_HOTKEY message: `wParam` = hotkey id, `lParam` = modifiers (low word) | vk (high word). */
+export interface HotkeyMessage {
+  id: number;
+  vk: number;
+  modifiers: number;
+}
+
+/**
+ * Thin, swappable binding to `user32!RegisterHotKey` / `UnregisterHotKey` / `PeekMessageW`.
+ * Hotkeys are registered for the calling thread (hWnd = NULL), so WM_HOTKEY lands in the message queue of
+ * Node's main thread and is drained there without a window or a blocking message loop.
+ */
+export interface Win32HotkeyApi {
+  RegisterHotKey(id: number, modifiers: number, vk: number): boolean;
+  UnregisterHotKey(id: number): boolean;
+  /** Removes and returns the next pending WM_HOTKEY of the calling thread, or `null` (never blocks). */
+  PeekHotkeyMessage(): HotkeyMessage | null;
+}
+
+/** Byte offsets of `MSG.message`, `MSG.wParam`, `MSG.lParam` (x64: 48-byte struct, x86: 28). */
+function msgLayout(pointerSize: 4 | 8): { size: number; message: number; wParam: number; lParam: number } {
+  return pointerSize === 8 ? { size: 48, message: 8, wParam: 16, lParam: 24 } : { size: 28, message: 4, wParam: 8, lParam: 12 };
+}
+
+/** Decodes a raw Win32 `MSG` structure; returns `null` if it is not a WM_HOTKEY. */
+export function decodeHotkeyMessage(buf: Buffer, pointerSize: 4 | 8 = 8): HotkeyMessage | null {
+  const l = msgLayout(pointerSize);
+  if (buf.length < l.size || buf.readUInt32LE(l.message) !== WM_HOTKEY) return null;
+  const id = buf.readUInt32LE(l.wParam); // hotkey ids fit into 32 bits
+  const lParam = buf.readUInt32LE(l.lParam);
+  return { id, modifiers: lParam & 0xffff, vk: (lParam >>> 16) & 0xffff };
+}
+
+/** Encodes a WM_HOTKEY `MSG` (counterpart of {@link decodeHotkeyMessage}, used by tests and fakes). */
+export function encodeHotkeyMessage(msg: HotkeyMessage, pointerSize: 4 | 8 = 8): Buffer {
+  const l = msgLayout(pointerSize);
+  const buf = Buffer.alloc(l.size);
+  buf.writeUInt32LE(WM_HOTKEY, l.message);
+  buf.writeUInt32LE(msg.id >>> 0, l.wParam);
+  buf.writeUInt32LE((((msg.vk & 0xffff) << 16) | (msg.modifiers & 0xffff)) >>> 0, l.lParam);
+  return buf;
+}
+
+/**
+ * Creates the real hotkey binding via `koffi` (lazily loaded, Windows only, no package.json dependency).
+ * Install it on the target machine with `pnpm add koffi`.
+ */
+export function createKoffiWin32HotkeyApi(
+  platform: NodeJS.Platform = process.platform,
+  loadKoffi: () => KoffiModule = () => createRequire(import.meta.url)("koffi") as KoffiModule,
+  pointerSize: 4 | 8 = process.arch === "ia32" ? 4 : 8,
+): Win32HotkeyApi {
+  if (platform !== "win32") {
+    throw new Error(`Win32 hotkey API is only available on Windows (current platform: ${platform})`);
+  }
+  let koffi: KoffiModule;
+  try {
+    koffi = loadKoffi();
+  } catch (err) {
+    throw new Error(
+      `Optional dependency "koffi" could not be loaded; install it with "pnpm add koffi": ${(err as Error).message}`,
+    );
+  }
+  const user32 = koffi.load("user32.dll");
+  // BOOL is a 32-bit int in Win32; a Buffer passed to `void *` is handed over by address (PeekMessageW writes into it).
+  const RegisterHotKey = user32.func("int __stdcall RegisterHotKey(void *hWnd, int id, uint32 fsModifiers, uint32 vk)");
+  const UnregisterHotKey = user32.func("int __stdcall UnregisterHotKey(void *hWnd, int id)");
+  const PeekMessageW = user32.func(
+    "int __stdcall PeekMessageW(void *lpMsg, void *hWnd, uint32 wMsgFilterMin, uint32 wMsgFilterMax, uint32 wRemoveMsg)",
+  );
+  const msg = Buffer.alloc(64); // >= sizeof(MSG) on x86 and x64
+  return {
+    RegisterHotKey: (id, modifiers, vk) => Number(RegisterHotKey(null, id, modifiers, vk)) !== 0,
+    UnregisterHotKey: (id) => Number(UnregisterHotKey(null, id)) !== 0,
+    PeekHotkeyMessage: () => {
+      msg.fill(0);
+      if (Number(PeekMessageW(msg, null, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) === 0) return null;
+      return decodeHotkeyMessage(msg, pointerSize);
+    },
+  };
+}
+
+export interface HotkeyRegistration {
+  id: number;
+  vk: number;
+  /** `VK_*` name if known, else the hex code. */
+  name: string;
+}
+
+export interface HotkeyStartResult {
+  registered: HotkeyRegistration[];
+  /** Keys Windows refused (already taken by another app, or reserved such as F12 for debuggers). */
+  failed: { vk: number; name: string }[];
+}
+
+export interface Win32HotkeyAdapterEvents {
+  /** A registered hotkey was pressed and forwarded to the listener. */
+  hotkey: [info: { vk: number; name: string; action: GlobalAction | null }];
+  hotkey_error: [error: Error];
+}
+
+export interface Win32HotkeyAdapterOptions {
+  /** Backend or lazy factory (only invoked by `start()`). Default: {@link createKoffiWin32HotkeyApi}. */
+  api?: Win32HotkeyApi | (() => Win32HotkeyApi);
+  /** Message-queue polling interval. Default 25 ms. */
+  pollIntervalMs?: number;
+  /** Upper bound of messages drained per tick (protects against a misbehaving backend). Default 64. */
+  maxMessagesPerPoll?: number;
+  /** Extra modifiers for every hotkey. Default `MOD.NOREPEAT` (no auto-repeat while held). */
+  modifiers?: number;
+}
+
+const VK_NAMES: ReadonlyMap<number, string> = new Map(Object.entries(VK).map(([name, code]) => [code, name]));
+const vkName = (vk: number): string => VK_NAMES.get(vk) ?? `0x${vk.toString(16).padStart(2, "0")}`;
+
+/**
+ * Registers every intercepted `VK_*` key of a {@link GlobalHotkeyListener} as a system-wide hotkey (e.g. the HOME
+ * button of a Bluetooth remote = VK_BROWSER_HOME) and feeds incoming WM_HOTKEY messages into
+ * `listener.handleKeyEvent()`. WM_HOTKEY only reports key presses, so each message becomes a down + up pair.
+ */
+export class Win32GlobalHotkeyAdapter extends EventEmitter<Win32HotkeyAdapterEvents> {
+  private readonly pollIntervalMs: number;
+  private readonly maxMessagesPerPoll: number;
+  private readonly modifiers: number;
+  private readonly byId = new Map<number, HotkeyRegistration>();
+  private api: Win32HotkeyApi | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private pollFailing = false;
+
+  constructor(
+    private readonly listener: GlobalHotkeyListener,
+    private readonly options: Win32HotkeyAdapterOptions = {},
+  ) {
+    super();
+    this.pollIntervalMs = Math.max(1, options.pollIntervalMs ?? 25);
+    this.maxMessagesPerPoll = Math.max(1, options.maxMessagesPerPoll ?? 64);
+    this.modifiers = options.modifiers ?? MOD.NOREPEAT;
+  }
+
+  get running(): boolean {
+    return this.timer !== null;
+  }
+
+  get registrations(): HotkeyRegistration[] {
+    return [...this.byId.values()];
+  }
+
+  /**
+   * Registers the hotkeys and starts polling. Idempotent. Throws if the backend cannot be created
+   * (e.g. koffi missing); individual keys Windows refuses are reported in `failed`, not thrown.
+   */
+  start(): HotkeyStartResult {
+    if (this.running) return { registered: this.registrations, failed: [] };
+    const api = this.resolveApi();
+    const result: HotkeyStartResult = { registered: [], failed: [] };
+    this.listener.interceptedKeys.forEach((vk, i) => {
+      const reg: HotkeyRegistration = { id: HOTKEY_ID_BASE + i, vk, name: vkName(vk) };
+      let ok = false;
+      try {
+        ok = api.RegisterHotKey(reg.id, this.modifiers, vk);
+      } catch (err) {
+        this.emitError(err);
+      }
+      if (ok) {
+        this.byId.set(reg.id, reg);
+        result.registered.push(reg);
+      } else {
+        result.failed.push({ vk, name: reg.name });
+      }
+    });
+    this.timer = setInterval(() => this.poll(), this.pollIntervalMs);
+    this.timer.unref?.();
+    return result;
+  }
+
+  /** Drains pending WM_HOTKEY messages (called by the interval; public for tests). Returns the number handled. */
+  poll(): number {
+    const api = this.api;
+    if (!api) return 0;
+    let handled = 0;
+    for (let i = 0; i < this.maxMessagesPerPoll; i++) {
+      let msg: HotkeyMessage | null;
+      try {
+        msg = api.PeekHotkeyMessage();
+      } catch (err) {
+        // Report once per failure streak instead of every tick.
+        if (!this.pollFailing) this.emitError(err);
+        this.pollFailing = true;
+        return handled;
+      }
+      this.pollFailing = false;
+      if (msg === null) break;
+      const reg = this.byId.get(msg.id);
+      if (!reg) continue; // not ours (e.g. stale id after a restart)
+      handled++;
+      this.dispatch(reg);
+    }
+    return handled;
+  }
+
+  /** Unregisters all hotkeys and stops polling. Idempotent. */
+  stop(): void {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    const api = this.api;
+    for (const reg of this.byId.values()) {
+      try {
+        api?.UnregisterHotKey(reg.id);
+      } catch (err) {
+        this.emitError(err);
+      }
+    }
+    this.byId.clear();
+    this.pollFailing = false;
+  }
+
+  private resolveApi(): Win32HotkeyApi {
+    if (this.api) return this.api;
+    const source = this.options.api ?? (() => createKoffiWin32HotkeyApi());
+    this.api = typeof source === "function" ? source() : source;
+    return this.api;
+  }
+
+  private dispatch(reg: HotkeyRegistration): void {
+    try {
+      const { action } = this.listener.handleKeyEvent({ vk: reg.vk, down: true });
+      this.listener.handleKeyEvent({ vk: reg.vk, down: false });
+      this.emit("hotkey", { vk: reg.vk, name: reg.name, action });
+    } catch (err) {
+      this.emitError(err); // a throwing action handler must not kill the polling loop
+    }
+  }
+
+  private emitError(err: unknown): void {
+    const error = err instanceof Error ? err : new Error(String(err));
+    if (this.listenerCount("hotkey_error") > 0) this.emit("hotkey_error", error);
   }
 }
 

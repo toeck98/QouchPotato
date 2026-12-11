@@ -6,10 +6,28 @@ export const VPN_MODES = ["wireguard_service", "nordvpn_cli"] as const;
 const port = z.number().int().min(1).max(65535);
 const nonEmpty = z.string().min(1);
 
+/** `*` (any origin) or a browser origin such as `http://192.168.1.20:8080` (no path). */
+const corsOrigin = z
+  .string()
+  .trim()
+  .regex(/^(\*|https?:\/\/[^\s/?#]+\/?)$/i, 'must be "*" or an origin such as http://host:port');
+
 export const serverSchema = z
   .object({
     host: nonEmpty,
     port,
+    /** Shared API token for `/api/v1/*` and `/ws`. Empty = authentication disabled. Env: `QOUCHPOTATO_API_TOKEN`. */
+    auth_token: z.string().trim().default(""),
+    /** Allowed browser origins for CORS. Empty = any origin (`*`). */
+    cors_origins: z.array(corsOrigin).default([]),
+  })
+  .strict();
+
+export const launcherSchema = z
+  .object({
+    url: z.string().url(),
+    /** Start the 10-foot launcher automatically when the daemon starts. */
+    auto_launch: z.boolean().default(true),
   })
   .strict();
 
@@ -18,7 +36,7 @@ export const configSchema = z
     server: serverSchema,
     apps: z
       .object({
-        launcher: z.object({ url: z.string().url() }).strict(),
+        launcher: launcherSchema,
         youtube: z
           .object({
             executable: nonEmpty,
@@ -116,3 +134,24 @@ export const configSchema = z
   .strict();
 
 export type QouchPotatoConfig = z.infer<typeof configSchema>;
+export type ServerConfig = z.infer<typeof serverSchema>;
+/** `server` section as written by hand: the optional fields fall back to their schema defaults. */
+export type ServerConfigInput = z.input<typeof serverSchema>;
+
+/**
+ * A config object built in code (tests, embedders) that may omit fields added later with a schema default
+ * (`server.auth_token`, `server.cors_origins`, `apps.launcher.auto_launch`).
+ */
+export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps"> & {
+  server: ServerConfigInput;
+  apps: Omit<QouchPotatoConfig["apps"], "launcher"> & { launcher: z.input<typeof launcherSchema> };
+};
+
+/** Fills the schema defaults of {@link QouchPotatoConfigInput} without re-validating the rest. */
+export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotatoConfig {
+  return {
+    ...config,
+    server: { ...config.server, auth_token: config.server.auth_token ?? "", cors_origins: config.server.cors_origins ?? [] },
+    apps: { ...config.apps, launcher: { ...config.apps.launcher, auto_launch: config.apps.launcher.auto_launch ?? true } },
+  };
+}

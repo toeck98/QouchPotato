@@ -55,6 +55,15 @@ export interface AmbilightPatch {
 
 export const VPN_COUNTRIES = ["Germany", "United States", "Switzerland", "Netherlands", "United Kingdom", "Austria"] as const;
 
+/** Daemon → UI push commands, mirrors UI_COMMANDS in packages/daemon/src/api/server.ts. */
+export type UiCommand = "toggle_vpn_overlay";
+
+/** Daemon → UI WebSocket messages. */
+export type ServerMessage =
+  | { type: "STATE_UPDATED"; payload: SystemState }
+  | { type: "UI_COMMAND"; payload: { command: UiCommand } }
+  | { type: "ERROR"; payload: { message: string } };
+
 export type ClientMessage =
   | { type: "INPUT_KEY"; payload: { key: RemoteKey } }
   | { type: "INPUT_TEXT"; payload: { text: string; submit: boolean } }

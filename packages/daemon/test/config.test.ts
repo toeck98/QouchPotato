@@ -112,6 +112,53 @@ describe("Config loader", () => {
   });
 });
 
+describe("Config: auth token, CORS origins and launcher auto-launch", () => {
+  it("overrides auth_token, cors_origins and auto_launch (token is trimmed)", () => {
+    const file = write(
+      "appliance.yaml",
+      'server:\n  auth_token: "  secret  "\n  cors_origins: ["http://ha.local:8123", "https://dash.example/", "*"]\napps:\n  launcher:\n    auto_launch: false\n',
+    );
+    const cfg = loadConfig({ path: file });
+    expect(cfg.server.auth_token).toBe("secret");
+    expect(cfg.server.cors_origins).toEqual(["http://ha.local:8123", "https://dash.example/", "*"]);
+    expect(cfg.apps.launcher.auto_launch).toBe(false);
+    expect(cfg.apps.launcher.url).toBe("http://127.0.0.1:8080/");
+  });
+
+  it("fills the defaults when a (custom) base config predates the new fields", () => {
+    const raw = structuredClone(loadConfig()) as unknown as {
+      server: Record<string, unknown>;
+      apps: { launcher: Record<string, unknown> };
+    };
+    delete raw.server["auth_token"];
+    delete raw.server["cors_origins"];
+    delete raw.apps.launcher["auto_launch"];
+    const cfg = parseConfig(raw);
+    expect(cfg.server.auth_token).toBe("");
+    expect(cfg.server.cors_origins).toEqual([]);
+    expect(cfg.apps.launcher.auto_launch).toBe(true);
+  });
+
+  it.each([
+    ["a path", "http://ha.local:8123/lovelace"],
+    ["no scheme", "ha.local:8123"],
+    ["a non-http scheme", "ftp://ha.local"],
+    ["an empty string", ""],
+    ["a query", "http://ha.local?x=1"],
+  ])("rejects a CORS origin with %s", (_label, origin) => {
+    const file = write("cors-bad.yaml", `server:\n  cors_origins: [${JSON.stringify(origin)}]\n`);
+    expect(() => loadConfig({ path: file })).toThrowError(/server\.cors_origins\.0/);
+  });
+
+  it("rejects wrongly typed values", () => {
+    expect(() => loadConfig({ path: write("t1.yaml", "server:\n  auth_token: 1234\n") })).toThrowError(/server\.auth_token/);
+    expect(() => loadConfig({ path: write("t2.yaml", "server:\n  cors_origins: http://x\n") })).toThrowError(/server\.cors_origins/);
+    expect(() => loadConfig({ path: write("t3.yaml", "apps:\n  launcher:\n    auto_launch: yes please\n") })).toThrowError(
+      /apps\.launcher\.auto_launch/,
+    );
+  });
+});
+
 describe("deepMerge", () => {
   it("merges objects recursively and replaces scalars/arrays", () => {
     expect(deepMerge({ a: { b: 1, c: [1, 2] }, d: 1 }, { a: { c: [3] }, e: 2 })).toEqual({
