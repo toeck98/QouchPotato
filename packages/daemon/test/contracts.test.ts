@@ -94,8 +94,12 @@ describe("Contracts: config ↔ apps / deploy", () => {
     expect(ps1).toMatch(new RegExp(`\\[int\\]\\$DaemonPort = ${config.server.port}\\b`));
     expect(config.vpn.wireguard.config_dir).toBe("C:\\ProgramData\\QouchPotato\\vpn");
     expect(ps1).toContain("Join-Path $env:ProgramData 'QouchPotato\\vpn'");
-    const pkg = JSON.parse(read("packages/daemon/package.json")) as { main: string };
-    expect(ps1).toContain(`'packages\\daemon\\${pkg.main.replace(/\//g, "\\")}'`);
+    const pkg = JSON.parse(read("packages/daemon/package.json")) as {
+      main: string;
+      bin?: Record<string, string>;
+    };
+    const entrypoint = pkg.bin?.["qouchpotato-daemon"] ?? pkg.main;
+    expect(ps1).toContain(`'packages\\daemon\\${entrypoint.replace(/\//g, "\\")}'`);
     for (const file of ["config\\mpv.conf", "config\\jellyfinMediaPlayer.conf"]) {
       expect(ps1).toContain(file);
       expect(() => read(file.replace("\\", "/"))).not.toThrow();

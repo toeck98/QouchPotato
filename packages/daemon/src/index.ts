@@ -9,3 +9,4 @@ export * from "./services/vpn-nordvpn.js";
 export * from "./services/hyperion-ambilight.js";
 export * from "./services/ha-mqtt.js";
 export * from "./api/server.js";
+export * from "./bootstrap.js";

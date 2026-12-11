@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
+import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
@@ -103,6 +106,30 @@ export class WindowsSystemPowerController implements SystemPowerController {
   }
 }
 
+/** Directories with the built UIs. A missing directory (or one without index.html) is skipped silently. */
+export interface StaticUiOptions {
+  /** `packages/ui-launcher/dist`, served at `/`. */
+  launcherDistDir?: string;
+  /** `packages/ui-remote/dist`, served at `/remote/`. */
+  remoteDistDir?: string;
+}
+
+export const REMOTE_UI_PATH = "/remote";
+
+interface ResolvedUi {
+  launcher?: string;
+  remote?: string;
+}
+
+function resolveUiDir(dir: string | undefined): string | undefined {
+  if (!dir) return undefined;
+  try {
+    return statSync(dir).isDirectory() && existsSync(path.join(dir, "index.html")) ? path.resolve(dir) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface DaemonApiDeps {
   state: StateStore;
   apps: ApiAppManager;
@@ -114,7 +141,11 @@ export interface DaemonApiDeps {
   power?: SystemPowerController;
   /** Fastify logger (default off). */
   logger?: boolean;
+  /** Optional static delivery of the built Launcher (`/`) and Mobile Remote (`/remote/`) UIs. */
+  staticUi?: StaticUiOptions;
 }
+
+export type DaemonApiServerOptions = DaemonApiDeps;
 
 // ---------------------------------------------------------------------------
 // Validation schemas
@@ -235,8 +266,13 @@ export class DaemonApiServer {
     this.wss = new WebSocketServer({ noServer: true });
 
     this.registerCors();
-    this.registerErrorHandling();
+    const ui: ResolvedUi = {
+      ...(resolveUiDir(deps.staticUi?.launcherDistDir) ? { launcher: resolveUiDir(deps.staticUi?.launcherDistDir) } : {}),
+      ...(resolveUiDir(deps.staticUi?.remoteDistDir) ? { remote: resolveUiDir(deps.staticUi?.remoteDistDir) } : {}),
+    };
+    this.registerErrorHandling(ui);
     this.registerRoutes();
+    this.registerStaticUi(ui);
     this.attachWebSocket();
     this.unsubscribe = deps.state.subscribe((event) => this.broadcast({ type: "STATE_UPDATED", payload: event.state }));
   }
@@ -344,7 +380,39 @@ export class DaemonApiServer {
     });
   }
 
-  private registerErrorHandling(): void {
+  /** Mounts the UI bundles. Real files via @fastify/static, SPA routes via the not-found handler. */
+  private registerStaticUi(ui: ResolvedUi): void {
+    let first = true;
+    const mount = (root: string, prefix: string): void => {
+      void this.app.register(fastifyStatic, { root, prefix, wildcard: false, index: ["index.html"], decorateReply: first });
+      first = false;
+    };
+    if (ui.remote) {
+      mount(ui.remote, `${REMOTE_UI_PATH}/`);
+      this.app.get(REMOTE_UI_PATH, async (req, reply) => {
+        const q = req.url.indexOf("?");
+        return reply.redirect(`${REMOTE_UI_PATH}/${q >= 0 ? req.url.slice(q) : ""}`, 301);
+      });
+    }
+    if (ui.launcher) mount(ui.launcher, "/");
+  }
+
+  /** SPA fallback root for a request, or `undefined` (API, WebSocket, asset-like paths, unmounted UIs). */
+  private spaRootFor(method: string, url: string, ui: ResolvedUi): string | undefined {
+    if (method !== "GET" && method !== "HEAD") return undefined;
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(new URL(url, "http://localhost").pathname);
+    } catch {
+      return undefined;
+    }
+    const under = (p: string): boolean => pathname === p || pathname.startsWith(`${p}/`);
+    if (under("/api") || under(API_WS_PATH)) return undefined;
+    if (path.posix.extname(pathname) !== "") return undefined; // missing asset -> real 404
+    return under(REMOTE_UI_PATH) ? ui.remote : ui.launcher;
+  }
+
+  private registerErrorHandling(ui: ResolvedUi): void {
     const send = (reply: FastifyReply, m: MappedError): FastifyReply =>
       reply
         .code(m.status)
@@ -357,9 +425,11 @@ export class DaemonApiServer {
       }
       return send(reply, mapError(err));
     });
-    this.app.setNotFoundHandler((req, reply) =>
-      send(reply, { status: 404, code: "not_found", message: `Route ${req.method} ${req.url} not found` }),
-    );
+    this.app.setNotFoundHandler((req, reply) => {
+      const root = this.spaRootFor(req.method, req.url, ui);
+      if (root) return reply.type("text/html; charset=utf-8").sendFile("index.html", root);
+      return send(reply, { status: 404, code: "not_found", message: `Route ${req.method} ${req.url} not found` });
+    });
   }
 
   private registerRoutes(): void {
