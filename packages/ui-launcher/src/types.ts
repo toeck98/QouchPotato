@@ -1,0 +1,63 @@
+/** Mirrors packages/daemon/src/state/types.ts (GET /api/v1/state & WS STATE_UPDATED). */
+export type AppId = "launcher" | "youtube" | "jellyfin";
+export type MediaPlaybackState = "idle" | "playing" | "paused";
+export type VpnMode = "wireguard_service" | "nordvpn_cli";
+export type AmbilightMode = "ambilight" | "bias_light" | "effect" | "off";
+export type RgbColor = readonly [number, number, number];
+
+export interface MediaState {
+  state: MediaPlaybackState;
+  title: string | null;
+  artist_or_series: string | null;
+  position_sec: number;
+  duration_sec: number;
+}
+export interface VpnState {
+  connected: boolean;
+  provider: "nordvpn";
+  mode: VpnMode;
+  country: string | null;
+  city: string | null;
+  ip: string | null;
+  isp: string | null;
+}
+export interface AmbilightState {
+  reachable: boolean;
+  enabled: boolean;
+  grabber_active: boolean;
+  brightness: number;
+  mode: AmbilightMode;
+  active_effect: string | null;
+  color_rgb: RgbColor | null;
+}
+export interface SystemState {
+  active_app: AppId;
+  tv_cec_connected: boolean;
+  media: MediaState;
+  vpn: VpnState;
+  ambilight: AmbilightState;
+}
+
+export type RemoteKey =
+  | "UP" | "DOWN" | "LEFT" | "RIGHT" | "ENTER" | "BACK" | "HOME"
+  | "PLAY_PAUSE" | "STOP" | "NEXT" | "PREV" | "VOL_UP" | "VOL_DOWN" | "MUTE"
+  | "RED" | "GREEN" | "YELLOW" | "BLUE";
+
+export type PowerAction = "suspend" | "reboot" | "poweroff" | "tv_on" | "tv_standby";
+
+export interface AmbilightPatch {
+  enabled?: boolean;
+  brightness?: number;
+  mode?: AmbilightMode;
+  effect?: string;
+  color_rgb?: [number, number, number];
+}
+
+export const VPN_COUNTRIES = ["Germany", "United States", "Switzerland", "Netherlands", "United Kingdom", "Austria"] as const;
+
+export type ClientMessage =
+  | { type: "INPUT_KEY"; payload: { key: RemoteKey } }
+  | { type: "INPUT_TEXT"; payload: { text: string; submit: boolean } }
+  | { type: "LAUNCH_APP"; payload: { app: AppId } }
+  | { type: "VPN_ACTION"; payload: { action: "connect" | "disconnect"; country?: string } }
+  | { type: "AMBILIGHT_ACTION"; payload: AmbilightPatch };

@@ -1,0 +1,442 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronLeft,
+  Gamepad2,
+  Globe,
+  Home,
+  Lightbulb,
+  LightbulbOff,
+  Moon,
+  Pause,
+  Play,
+  Power,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  ShieldOff,
+  SkipBack,
+  SkipForward,
+  Square,
+  Tv,
+  Type,
+  Volume1,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
+  Hand,
+} from "lucide-react";
+import { haptic, useDaemon } from "./useDaemon";
+import { VPN_COUNTRIES, type AmbilightMode, type AppId, type RemoteKey } from "./types";
+
+// ---------------------------------------------------------------------------
+// Small building blocks
+// ---------------------------------------------------------------------------
+
+function Btn({
+  onPress,
+  children,
+  className = "",
+  label,
+  disabled,
+}: {
+  onPress: () => void;
+  children: ReactNode;
+  className?: string;
+  label?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => {
+        haptic();
+        onPress();
+      }}
+      className={`flex items-center justify-center gap-2 rounded-2xl bg-white/10 px-3 py-3 text-base font-semibold transition-colors active:bg-white/25 disabled:opacity-40 ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Section({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-3xl bg-white/5 p-4 ring-1 ring-white/10">
+      <h2 className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
+        {icon} {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+const ICON = "h-6 w-6";
+
+// ---------------------------------------------------------------------------
+// Touchpad & D-Pad
+// ---------------------------------------------------------------------------
+
+function Touchpad({ onKey }: { onKey: (k: RemoteKey) => void }) {
+  const anchor = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const STEP = 44; // px per swipe step; holding and dragging repeats
+
+  return (
+    <div
+      className="flex h-64 touch-none items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-900/40 to-slate-900 text-sm text-slate-400 ring-1 ring-white/10"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        anchor.current = { x: e.clientX, y: e.clientY, moved: false };
+      }}
+      onPointerMove={(e) => {
+        const a = anchor.current;
+        if (!a) return;
+        const dx = e.clientX - a.x;
+        const dy = e.clientY - a.y;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < STEP) return;
+        const key: RemoteKey = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "RIGHT" : "LEFT") : dy > 0 ? "DOWN" : "UP";
+        haptic();
+        onKey(key);
+        a.x = e.clientX;
+        a.y = e.clientY;
+        a.moved = true;
+      }}
+      onPointerUp={() => {
+        const a = anchor.current;
+        anchor.current = null;
+        if (a && !a.moved) {
+          haptic(15);
+          onKey("ENTER");
+        }
+      }}
+      onPointerCancel={() => {
+        anchor.current = null;
+      }}
+    >
+      Wischen = Pfeiltasten · Tippen = OK
+    </div>
+  );
+}
+
+function DPad({ onKey }: { onKey: (k: RemoteKey) => void }) {
+  const cell = "h-20 rounded-2xl bg-white/10 active:bg-white/25 flex items-center justify-center";
+  const press = (k: RemoteKey) => () => {
+    haptic();
+    onKey(k);
+  };
+  return (
+    <div className="mx-auto grid w-72 grid-cols-3 gap-2">
+      <span />
+      <button type="button" aria-label="Hoch" className={cell} onClick={press("UP")}>
+        <ArrowUp className={ICON} />
+      </button>
+      <span />
+      <button type="button" aria-label="Links" className={cell} onClick={press("LEFT")}>
+        <ArrowLeft className={ICON} />
+      </button>
+      <button type="button" aria-label="OK" className={`${cell} !bg-indigo-600 text-lg font-bold active:!bg-indigo-400`} onClick={press("ENTER")}>
+        OK
+      </button>
+      <button type="button" aria-label="Rechts" className={cell} onClick={press("RIGHT")}>
+        <ArrowRight className={ICON} />
+      </button>
+      <span />
+      <button type="button" aria-label="Runter" className={cell} onClick={press("DOWN")}>
+        <ArrowDown className={ICON} />
+      </button>
+      <span />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Ambilight
+// ---------------------------------------------------------------------------
+
+const MODES: { id: AmbilightMode; label: string }[] = [
+  { id: "ambilight", label: "Ambilight" },
+  { id: "bias_light", label: "Cinema Bias Light" },
+  { id: "effect", label: "Effect" },
+  { id: "off", label: "Off" },
+];
+const EFFECTS = ["Knight Rider", "Rainbow Swirl"];
+const COLOR_PRESETS: { label: string; rgb: [number, number, number]; css: string }[] = [
+  { label: "Warmweiß", rgb: [255, 147, 41], css: "rgb(255,147,41)" },
+  { label: "Neutralweiß", rgb: [255, 214, 170], css: "rgb(255,214,170)" },
+  { label: "Rot", rgb: [255, 0, 0], css: "rgb(255,0,0)" },
+  { label: "Grün", rgb: [0, 255, 0], css: "rgb(0,255,0)" },
+  { label: "Blau", rgb: [0, 0, 255], css: "rgb(0,0,255)" },
+  { label: "Violett", rgb: [140, 0, 255], css: "rgb(140,0,255)" },
+];
+
+// ---------------------------------------------------------------------------
+// App
+// ---------------------------------------------------------------------------
+
+export default function App() {
+  const d = useDaemon();
+  const { state, connected } = d;
+  const [padMode, setPadMode] = useState<"dpad" | "touch">("dpad");
+  const [text, setText] = useState("");
+  const [sliderValue, setSliderValue] = useState<number | null>(null);
+  const debounce = useRef<number | undefined>(undefined);
+
+  const key = (k: RemoteKey) => () => d.sendKey(k);
+  const amb = state?.ambilight;
+  const vpn = state?.vpn;
+  const brightness = sliderValue ?? amb?.brightness ?? 0;
+
+  useEffect(() => () => window.clearTimeout(debounce.current), []);
+
+  const onSlider = (v: number): void => {
+    setSliderValue(v);
+    window.clearTimeout(debounce.current);
+    debounce.current = window.setTimeout(() => {
+      d.ambilight({ brightness: v });
+      setSliderValue(null);
+    }, 250);
+  };
+
+  const sendText = (submit: boolean): void => {
+    if (!text && !submit) return;
+    haptic();
+    d.sendText(text, submit);
+    if (submit) setText("");
+  };
+
+  const confirmPower = (action: "reboot" | "poweroff", label: string): void => {
+    if (window.confirm(`${label} wirklich ausführen?`)) d.power(action);
+  };
+
+  const apps: { id: AppId; label: string }[] = [
+    { id: "launcher", label: "Launcher" },
+    { id: "youtube", label: "YouTube" },
+    { id: "jellyfin", label: "Jellyfin" },
+  ];
+
+  return (
+    <div className="mx-auto flex min-h-screen max-w-md flex-col gap-4 px-4 pb-10 pt-4">
+      {/* Header */}
+      <header className="flex items-center justify-between">
+        <div className="text-xl font-black tracking-tight">
+          Qouch<span className="text-indigo-400">Potato</span>
+        </div>
+        <span
+          className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${connected ? "bg-emerald-500/20 text-emerald-200 ring-emerald-400/40" : "bg-amber-500/20 text-amber-200 ring-amber-400/40"}`}
+        >
+          {connected ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
+          {connected ? "Verbunden" : "Getrennt"}
+        </span>
+      </header>
+
+      {/* App switcher */}
+      <div className="grid grid-cols-3 gap-2">
+        {apps.map((a) => (
+          <Btn
+            key={a.id}
+            onPress={() => d.launchApp(a.id)}
+            className={state?.active_app === a.id ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
+          >
+            {a.label}
+          </Btn>
+        ))}
+      </div>
+
+      {/* Remote */}
+      <Section title="Fernbedienung" icon={<Gamepad2 className="h-4 w-4" />}>
+        <div className="mb-3 grid grid-cols-2 gap-2">
+          <Btn onPress={() => setPadMode("dpad")} className={padMode === "dpad" ? "!bg-indigo-600" : ""}>
+            <Gamepad2 className="h-5 w-5" /> D-Pad
+          </Btn>
+          <Btn onPress={() => setPadMode("touch")} className={padMode === "touch" ? "!bg-indigo-600" : ""}>
+            <Hand className="h-5 w-5" /> Touchpad
+          </Btn>
+        </div>
+        {padMode === "dpad" ? <DPad onKey={(k) => d.sendKey(k)} /> : <Touchpad onKey={(k) => d.sendKey(k)} />}
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Btn onPress={key("BACK")} label="Zurück">
+            <ChevronLeft className="h-5 w-5" /> Back
+          </Btn>
+          <Btn onPress={key("HOME")} label="Home">
+            <Home className="h-5 w-5" /> Home
+          </Btn>
+        </div>
+
+        <div className="mt-2 grid grid-cols-4 gap-2">
+          <Btn onPress={key("PREV")} label="Zurück-Titel">
+            <SkipBack className="h-5 w-5" />
+          </Btn>
+          <Btn onPress={key("PLAY_PAUSE")} label="Play/Pause">
+            <Play className="h-5 w-5" />
+            <Pause className="h-5 w-5" />
+          </Btn>
+          <Btn onPress={key("STOP")} label="Stop">
+            <Square className="h-5 w-5" />
+          </Btn>
+          <Btn onPress={key("NEXT")} label="Nächster Titel">
+            <SkipForward className="h-5 w-5" />
+          </Btn>
+        </div>
+
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          <Btn onPress={key("VOL_DOWN")} label="Leiser">
+            <Volume1 className="h-5 w-5" /> Vol−
+          </Btn>
+          <Btn onPress={key("MUTE")} label="Stumm">
+            <VolumeX className="h-5 w-5" /> Mute
+          </Btn>
+          <Btn onPress={key("VOL_UP")} label="Lauter">
+            <Volume2 className="h-5 w-5" /> Vol+
+          </Btn>
+        </div>
+
+        <div className="mt-2 grid grid-cols-4 gap-2">
+          <Btn onPress={key("RED")} label="Rot" className="!bg-red-600 active:!bg-red-400">
+            &nbsp;
+          </Btn>
+          <Btn onPress={key("GREEN")} label="Grün" className="!bg-green-600 active:!bg-green-400">
+            &nbsp;
+          </Btn>
+          <Btn onPress={key("YELLOW")} label="Gelb" className="!bg-yellow-500 active:!bg-yellow-300">
+            &nbsp;
+          </Btn>
+          <Btn onPress={key("BLUE")} label="Blau" className="!bg-blue-600 active:!bg-blue-400">
+            &nbsp;
+          </Btn>
+        </div>
+      </Section>
+
+      {/* Text sender */}
+      <Section title="Tastatur" icon={<Type className="h-4 w-4" />}>
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") sendText(true);
+          }}
+          placeholder="Text für Suchfeld …"
+          autoCapitalize="off"
+          autoCorrect="off"
+          enterKeyHint="search"
+          className="w-full rounded-2xl bg-black/40 px-4 py-3 text-base outline-none ring-1 ring-white/15 focus:ring-indigo-400"
+        />
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <Btn onPress={() => sendText(false)}>
+            <Type className="h-5 w-5" /> Tippen
+          </Btn>
+          <Btn onPress={() => sendText(true)} className="!bg-indigo-600">
+            <Search className="h-5 w-5" /> Suchen / Enter
+          </Btn>
+        </div>
+      </Section>
+
+      {/* NordVPN */}
+      <Section title="NordVPN" icon={vpn?.connected ? <ShieldCheck className="h-4 w-4" /> : <ShieldOff className="h-4 w-4" />}>
+        <div className="mb-3 rounded-2xl bg-black/30 p-3 text-sm leading-relaxed">
+          {vpn?.connected ? (
+            <>
+              <div className="font-bold text-emerald-300">Verbunden</div>
+              <div>Land: {vpn.country ?? "–"}</div>
+              <div>Stadt: {vpn.city ?? "–"}</div>
+              <div>IP: {vpn.ip ?? "–"}</div>
+              <div>ISP: {vpn.isp ?? "–"}</div>
+            </>
+          ) : (
+            <div className="font-bold text-slate-300">Nicht verbunden</div>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {VPN_COUNTRIES.map((c) => (
+            <Btn key={c} onPress={() => d.vpnConnect(c)} className={vpn?.connected && vpn.country === c ? "!bg-emerald-600/60 ring-2 ring-emerald-300" : ""}>
+              <Globe className="h-4 w-4" /> {c}
+            </Btn>
+          ))}
+        </div>
+        <Btn onPress={d.vpnDisconnect} className="mt-2 w-full !bg-rose-600/50">
+          <ShieldOff className="h-5 w-5" /> Trennen
+        </Btn>
+      </Section>
+
+      {/* Ambilight */}
+      <Section title="Ambilight" icon={amb?.enabled ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}>
+        {amb?.reachable === false && <div className="mb-2 text-xs text-amber-300">Hyperion nicht erreichbar</div>}
+        <Btn onPress={() => d.ambilight({ enabled: !amb?.enabled })} className={`w-full ${amb?.enabled ? "!bg-emerald-600/60" : ""}`}>
+          {amb?.enabled ? <Lightbulb className="h-5 w-5" /> : <LightbulbOff className="h-5 w-5" />}
+          {amb?.enabled ? "Ambilight An" : "Ambilight Aus"}
+        </Btn>
+
+        <label className="mt-4 block text-sm text-slate-300">
+          Helligkeit: <b className="tabular-nums text-white">{brightness}%</b>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={brightness}
+            onChange={(e) => onSlider(Number(e.target.value))}
+            className="mt-2 w-full accent-indigo-400"
+          />
+        </label>
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {MODES.map((m) => (
+            <Btn
+              key={m.id}
+              onPress={() => d.ambilight(m.id === "effect" ? { mode: "effect", effect: amb?.active_effect ?? EFFECTS[0] ?? "Rainbow Swirl" } : { mode: m.id })}
+              className={amb?.mode === m.id ? "!bg-indigo-600" : ""}
+            >
+              {m.label}
+            </Btn>
+          ))}
+        </div>
+
+        <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Effekte</div>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {EFFECTS.map((e) => (
+            <Btn key={e} onPress={() => d.ambilight({ mode: "effect", effect: e })} className={amb?.mode === "effect" && amb.active_effect === e ? "!bg-indigo-600" : ""}>
+              {e}
+            </Btn>
+          ))}
+        </div>
+
+        <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Bias Light Farben</div>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {COLOR_PRESETS.map((c) => (
+            <Btn key={c.label} onPress={() => d.ambilight({ mode: "bias_light", color_rgb: c.rgb })} className="text-sm">
+              <span className="h-4 w-4 rounded-full ring-1 ring-white/40" style={{ background: c.css }} />
+              {c.label}
+            </Btn>
+          ))}
+        </div>
+      </Section>
+
+      {/* Power */}
+      <Section title="Power" icon={<Power className="h-4 w-4" />}>
+        <div className="grid grid-cols-2 gap-2">
+          <Btn onPress={() => d.power("tv_on")}>
+            <Tv className="h-5 w-5" /> TV On
+          </Btn>
+          <Btn onPress={() => d.power("tv_standby")}>
+            <Moon className="h-5 w-5" /> TV Standby
+          </Btn>
+          <Btn onPress={() => d.power("suspend")}>
+            <Moon className="h-5 w-5" /> PC Suspend
+          </Btn>
+          <Btn onPress={() => confirmPower("reboot", "PC Neustart")} className="!bg-amber-600/50">
+            <RotateCcw className="h-5 w-5" /> PC Reboot
+          </Btn>
+          <Btn onPress={() => confirmPower("poweroff", "PC Herunterfahren")} className="col-span-2 !bg-rose-600/50">
+            <Power className="h-5 w-5" /> PC Poweroff
+          </Btn>
+        </div>
+      </Section>
+    </div>
+  );
+}
