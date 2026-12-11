@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/toeck98/QouchPotato/compare/v0.1.2...v0.1.3) (2026-12-11)
+
+
+### Features
+
+* launcher auto-launch, API token auth/CORS, Win32 global hotkeys & VPN overlay command ([62bf90f](https://github.com/toeck98/QouchPotato/commit/62bf90fcb237dfa84f4f028a846d04a8eeb66b04))
+
 ## [0.1.2](https://github.com/toeck98/QouchPotato/compare/v0.1.1...v0.1.2) (2026-12-11)
 
 
