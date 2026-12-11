@@ -55,7 +55,14 @@ export function deepMerge(base: unknown, override: unknown): unknown {
   if (isPlainObject(base) && isPlainObject(override)) {
     const out: Record<string, unknown> = { ...base };
     for (const [k, v] of Object.entries(override)) {
-      out[k] = k in base ? deepMerge(base[k], v) : v;
+      // defineProperty: a YAML key "__proto__" must stay a normal (and thus schema-rejected) key instead of
+      // silently replacing the prototype; Object.hasOwn ignores inherited keys.
+      Object.defineProperty(out, k, {
+        value: Object.hasOwn(base, k) ? deepMerge(base[k], v) : v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   }

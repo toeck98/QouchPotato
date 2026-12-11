@@ -446,12 +446,23 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
       const confPath = buildWireguardConfigPath(this.vpn.wireguard, country);
       const tunnel = tunnelNameFromConfigPath(confPath);
       if (this.ensureLan) await this.inspectLanBypass(country, true);
+      let previousRemoved = false;
       if (this.activeTunnel !== null && this.activeTunnel !== tunnel) {
         await this.exec(wg, ["/uninstalltunnelservice", this.activeTunnel]);
         this.activeTunnel = null;
+        previousRemoved = true;
       }
       if (this.activeTunnel !== tunnel) {
-        await this.exec(wg, ["/installtunnelservice", confPath]);
+        try {
+          await this.exec(wg, ["/installtunnelservice", confPath]);
+        } catch (err) {
+          // The old tunnel is already gone: do not keep reporting it as connected.
+          if (previousRemoved) {
+            this.state.updateVpn({ connected: false, country: null, city: null, ip: null, isp: null });
+            this.publish();
+          }
+          throw err;
+        }
         this.activeTunnel = tunnel;
       }
     } else {

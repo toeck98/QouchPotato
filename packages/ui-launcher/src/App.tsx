@@ -227,7 +227,11 @@ export default function App() {
   const vpn = state?.vpn;
   const media = state?.media;
   const brightness = amb?.brightness ?? 0;
-  const setBrightness = (delta: number): void => daemon.ambilight({ brightness: Math.min(100, Math.max(0, Math.round(brightness / 10) * 10 + delta)) });
+  // Step to the next multiple of 10 in the pressed direction (45 → 50 / 40), never by 15 or 20 points.
+  const setBrightness = (delta: number): void => {
+    const snapped = delta > 0 ? Math.floor(brightness / 10) * 10 : Math.ceil(brightness / 10) * 10;
+    daemon.ambilight({ brightness: Math.min(100, Math.max(0, snapped + delta)) });
+  };
   const setMode = (m: AmbilightMode): void =>
     daemon.ambilight(m === "effect" ? { mode: "effect", effect: amb?.active_effect ?? "Rainbow Swirl" } : { mode: m });
 
