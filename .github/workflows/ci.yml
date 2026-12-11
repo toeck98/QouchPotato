@@ -104,7 +104,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Run pnpm audit (high/critical)
         continue-on-error: true
