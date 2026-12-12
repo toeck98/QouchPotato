@@ -39,9 +39,13 @@ describe("Remote App: header & app switcher", () => {
     expect(button("Jellyfin").className).not.toContain("!bg-indigo-600");
     fireEvent.click(button("Launcher"));
     fireEvent.click(button("Jellyfin"));
+    fireEvent.click(button("Steam"));
+    fireEvent.click(button("ES-DE"));
     expect(sent()).toEqual([
       { type: "LAUNCH_APP", payload: { app: "launcher" } },
       { type: "LAUNCH_APP", payload: { app: "jellyfin" } },
+      { type: "LAUNCH_APP", payload: { app: "steam" } },
+      { type: "LAUNCH_APP", payload: { app: "emulationstation" } },
     ]);
   });
 });

@@ -1,5 +1,5 @@
 /** Schema of GET /api/v1/state (see AGENT_PLAN.yaml → api_contracts). */
-export type AppId = "launcher" | "youtube" | "jellyfin";
+export type AppId = "launcher" | "youtube" | "jellyfin" | "steam" | "emulationstation";
 export type MediaPlaybackState = "idle" | "playing" | "paused";
 export type VpnMode = "wireguard_service" | "nordvpn_cli";
 export type AmbilightMode = "ambilight" | "bias_light" | "effect" | "off";

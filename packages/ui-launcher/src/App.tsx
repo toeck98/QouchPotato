@@ -174,6 +174,8 @@ function VpnDrawer({
 const APP_TILES: { id: Exclude<AppId, "launcher">; name: string; sub: string; gradient: string; key: string }[] = [
   { id: "youtube", name: "YouTube TV", sub: "Rot · F2", gradient: "from-red-600 to-rose-900", key: "TILE_YOUTUBE" },
   { id: "jellyfin", name: "Jellyfin", sub: "Grün · F3", gradient: "from-fuchsia-600 to-indigo-900", key: "TILE_JELLYFIN" },
+  { id: "steam", name: "Steam", sub: "Big Picture", gradient: "from-sky-700 to-slate-900", key: "TILE_STEAM" },
+  { id: "emulationstation", name: "EmulationStation", sub: "ES-DE · Retro Gaming", gradient: "from-emerald-600 to-teal-950", key: "TILE_EMULATIONSTATION" },
 ];
 
 export default function App() {
@@ -298,26 +300,28 @@ export default function App() {
 
         {/* Main */}
         <main className="grid min-h-0 flex-1 grid-cols-[1fr_1fr_24rem] grid-rows-[1fr_auto] gap-[2rem]">
-          {APP_TILES.map((t) => {
-            const active = state?.active_app === t.id;
-            return (
-              <Focusable
-                key={t.id}
-                focusKey={t.key}
-                onPress={() => daemon.launchApp(t.id)}
-                label={t.name}
-                className={`relative flex flex-col justify-end overflow-hidden rounded-[2.4rem] bg-gradient-to-br ${t.gradient} p-[2.6rem]`}
-              >
-                {active && (
-                  <span className="absolute right-[1.6rem] top-[1.6rem] flex items-center gap-[0.6rem] rounded-full bg-black/50 px-[1.2rem] py-[0.5rem] text-[1.2rem] font-bold">
-                    <span className="h-[0.8rem] w-[0.8rem] rounded-full bg-emerald-400" /> AKTIV
-                  </span>
-                )}
-                <div className="text-[4.2rem] font-black leading-none">{t.name}</div>
-                <div className="mt-[0.6rem] text-[1.5rem] text-white/80">{t.sub}</div>
-              </Focusable>
-            );
-          })}
+          <div className="col-span-2 grid min-h-0 grid-cols-2 grid-rows-2 gap-[1.8rem]">
+            {APP_TILES.map((t) => {
+              const active = state?.active_app === t.id;
+              return (
+                <Focusable
+                  key={t.id}
+                  focusKey={t.key}
+                  onPress={() => daemon.launchApp(t.id)}
+                  label={t.name}
+                  className={`relative flex flex-col justify-end overflow-hidden rounded-[2.4rem] bg-gradient-to-br ${t.gradient} p-[2.2rem]`}
+                >
+                  {active && (
+                    <span className="absolute right-[1.6rem] top-[1.6rem] flex items-center gap-[0.6rem] rounded-full bg-black/50 px-[1.2rem] py-[0.5rem] text-[1.2rem] font-bold">
+                      <span className="h-[0.8rem] w-[0.8rem] rounded-full bg-emerald-400" /> AKTIV
+                    </span>
+                  )}
+                  <div className="text-[3.4rem] font-black leading-none">{t.name}</div>
+                  <div className="mt-[0.5rem] text-[1.4rem] text-white/80">{t.sub}</div>
+                </Focusable>
+              );
+            })}
+          </div>
           <div className="row-span-2 flex flex-col gap-[1.6rem]">
             <QrWidget token={daemon.token} />
             {media && media.state !== "idle" && (

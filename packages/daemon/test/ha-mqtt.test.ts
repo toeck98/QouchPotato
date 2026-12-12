@@ -223,7 +223,7 @@ describe("Mqtt auto-discovery", () => {
   it("media_player", () => {
     const p = cfg("media_player", "player");
     expect(p.name).toBe("QouchPotato");
-    expect(p.source_list).toEqual(["Launcher", "YouTube", "Jellyfin"]);
+    expect(p.source_list).toEqual(["Launcher", "YouTube", "Jellyfin", "Steam", "EmulationStation"]);
     expect(p.supported_features).toEqual(
       expect.arrayContaining(["play", "pause", "stop", "next_track", "previous_track", "volume_set", "volume_mute", "select_source", "turn_off"]),
     );
@@ -232,7 +232,7 @@ describe("Mqtt auto-discovery", () => {
   it("active_app select", () => {
     expect(cfg("select", "active_app")).toMatchObject({
       name: "QouchPotato Active App",
-      options: ["launcher", "youtube", "jellyfin"],
+      options: ["launcher", "youtube", "jellyfin", "steam", "emulationstation"],
       state_topic: "qouchpotato/app/state",
       command_topic: "qouchpotato/app/set",
     });

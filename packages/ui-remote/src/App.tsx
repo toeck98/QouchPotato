@@ -218,6 +218,8 @@ export default function App() {
     { id: "launcher", label: "Launcher" },
     { id: "youtube", label: "YouTube" },
     { id: "jellyfin", label: "Jellyfin" },
+    { id: "steam", label: "Steam" },
+    { id: "emulationstation", label: "ES-DE" },
   ];
 
   return (

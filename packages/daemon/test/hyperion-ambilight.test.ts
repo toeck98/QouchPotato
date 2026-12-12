@@ -461,6 +461,39 @@ describe("HyperionAmbilightService auto-sync", () => {
     cec.emit("tv_standby");
     await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0));
   });
+
+  it("applies configured gaming_mode default on entering Steam/ES-DE without overriding manual changes", async () => {
+    // 1. Default gaming_mode = "ambilight": turns Ambilight on when entering Steam
+    const s1 = setup();
+    s1.server.components.LEDDEVICE = false;
+    await s1.service.refreshStatus();
+    s1.service.attachStateStore();
+    s1.state.setActiveApp("steam");
+    await vi.waitFor(() => expect(s1.state.getState().ambilight).toMatchObject({ enabled: true, mode: "ambilight" }));
+
+    // Manual user override during gaming stays respected
+    await s1.service.setEnabled(false);
+    expect(s1.state.getState().ambilight.enabled).toBe(false);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(s1.state.getState().ambilight.enabled).toBe(false);
+    s1.service.dispose();
+
+    // 2. gaming_mode = "off": turns Ambilight off when entering EmulationStation
+    const s2 = setup({}, { gaming_mode: "off" });
+    await s2.service.refreshStatus();
+    s2.service.attachStateStore();
+    s2.state.setActiveApp("emulationstation");
+    await vi.waitFor(() => expect(s2.state.getState().ambilight.enabled).toBe(false));
+    s2.service.dispose();
+
+    // 3. gaming_mode = "keep": does not send any Hyperion commands
+    const s3 = setup({}, { gaming_mode: "keep" });
+    s3.service.attachStateStore();
+    s3.state.setActiveApp("steam");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(s3.server.requests).toHaveLength(0);
+    s3.service.dispose();
+  });
 });
 
 describe("HyperionAmbilightService disabled mode", () => {

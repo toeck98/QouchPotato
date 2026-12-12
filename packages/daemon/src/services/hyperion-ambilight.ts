@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { QouchPotatoConfig } from "../config/index.js";
 import type { StateStore } from "../state/state-store.js";
-import type { AmbilightMode, AmbilightState, MediaPlaybackState, RgbColor } from "../state/types.js";
+import type { AmbilightMode, AmbilightState, AppId, MediaPlaybackState, RgbColor } from "../state/types.js";
 import type { FetchLike } from "./vpn-nordvpn.js";
 
 /**
@@ -155,6 +155,7 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
   private instanceSelected = false;
   private saved: SavedLighting | null = null;
   private lastMedia: MediaPlaybackState;
+  private lastApp: AppId;
   private cleanups: (() => void)[] = [];
 
   constructor(config: Pick<QouchPotatoConfig, "hyperion">, deps: HyperionDeps) {
@@ -165,6 +166,7 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     this.authScheme = deps.authScheme ?? "token";
     this.requestTimeoutMs = deps.requestTimeoutMs ?? 3000;
     this.lastMedia = this.state.getState().media.state;
+    this.lastApp = this.state.getState().active_app;
   }
 
   get enabled(): boolean {
@@ -421,6 +423,26 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     return true;
   }
 
+  /**
+   * Applies the configured `gaming_mode` default when entering a gaming app (`steam` or `emulationstation`).
+   * Only acts on the transition into the gaming app so manual user overrides during gaming are never overwritten.
+   */
+  async handleActiveAppChange(app: AppId): Promise<boolean> {
+    const previous = this.lastApp;
+    this.lastApp = app;
+    const isGaming = app === "steam" || app === "emulationstation";
+    if (!isGaming || previous === app) return false;
+    if (!this.cfg.enabled || this.disposed || !this.cfg.auto_sync.enabled) return false;
+    const mode = this.cfg.auto_sync.gaming_mode;
+    if (mode === "keep") return false;
+    if (mode === "ambilight") {
+      await this.setMode("ambilight");
+      return true;
+    }
+    await this.setEnabled(false);
+    return true;
+  }
+
   /** Binds `tv_standby` / `tv_wake` of the CEC service. Returns the unsubscribe (also run by stop()). */
   attachCec(cec: TvPowerEmitter): () => void {
     const onStandby = (): void => void this.handleTvStandby().catch((e) => this.emit("hyperion_error", e as Error));
@@ -433,13 +455,19 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     });
   }
 
-  /** Reacts to `media.state` changes of the StateStore. Returns the unsubscribe (also run by stop()). */
+  /** Reacts to `media.state` and `active_app` changes of the StateStore. Returns the unsubscribe (also run by stop()). */
   attachStateStore(): () => void {
     this.lastMedia = this.state.getState().media.state;
+    this.lastApp = this.state.getState().active_app;
     const unsubscribe = this.state.subscribe((event) => {
-      const next = event.diff.media?.state;
-      if (next === undefined) return;
-      void this.handleMediaStateChange(next).catch((e) => this.emit("hyperion_error", e as Error));
+      const nextMedia = event.diff.media?.state;
+      if (nextMedia !== undefined) {
+        void this.handleMediaStateChange(nextMedia).catch((e) => this.emit("hyperion_error", e as Error));
+      }
+      const nextApp = event.diff.active_app;
+      if (nextApp !== undefined) {
+        void this.handleActiveAppChange(nextApp).catch((e) => this.emit("hyperion_error", e as Error));
+      }
     });
     return this.track(unsubscribe);
   }

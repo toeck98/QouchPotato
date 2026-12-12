@@ -35,7 +35,7 @@ export const MQTT_TOPICS = {
   mediaSourceSet: "qouchpotato/media/source/set",
 } as const;
 
-export const SOURCE_LIST = ["Launcher", "YouTube", "Jellyfin"] as const;
+export const SOURCE_LIST = ["Launcher", "YouTube", "Jellyfin", "Steam", "EmulationStation"] as const;
 export const EFFECT_AMBILIGHT = "Ambilight (Screen Grabber)";
 export const EFFECT_BIAS_LIGHT = "Cinema Bias Light";
 export const AMBILIGHT_EFFECT_LIST = [EFFECT_AMBILIGHT, EFFECT_BIAS_LIGHT, "Knight Rider", "Rainbow Swirl"] as const;
@@ -461,7 +461,14 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
   }
 
   private publishMedia(s: StateSnapshot): void {
-    const source = s.active_app.charAt(0).toUpperCase() + s.active_app.slice(1);
+    const sourceMap: Record<AppId, string> = {
+      launcher: "Launcher",
+      youtube: "YouTube",
+      jellyfin: "Jellyfin",
+      steam: "Steam",
+      emulationstation: "EmulationStation",
+    };
+    const source = sourceMap[s.active_app];
     this.publish(
       MQTT_TOPICS.mediaState,
       JSON.stringify({
