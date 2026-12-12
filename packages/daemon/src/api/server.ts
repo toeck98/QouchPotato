@@ -12,10 +12,11 @@ import { z } from "zod";
 import { APP_IDS, type ServerConfigInput } from "../config/index.js";
 import { REMOTE_KEYS, type RemoteKey } from "../platform/win32-input.js";
 import type { AppLaunchResult } from "../services/app-manager.js";
+import { BluetoothError } from "../services/bluetooth.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { NordVpnError } from "../services/vpn-nordvpn.js";
 import type { StateStore } from "../state/state-store.js";
-import type { AmbilightState, AppId, VpnState } from "../state/types.js";
+import type { AmbilightState, AppId, BluetoothState, VpnState } from "../state/types.js";
 
 /**
  * Fastify REST API (`/api/v1/*`) and WebSocket (`/ws`) for Launcher, Mobile PWA and Home Assistant.
@@ -59,6 +60,17 @@ export interface ApiAmbilight {
 export interface ApiCec {
   powerOnTv(): boolean;
   standbyTv(): boolean;
+}
+
+export interface ApiBluetooth {
+  readonly enabled?: boolean;
+  refresh(): Promise<BluetoothState>;
+  startScan(durationMs?: number): Promise<BluetoothState>;
+  stopScan(): Promise<BluetoothState>;
+  pair(deviceId: string): Promise<BluetoothState>;
+  connect(deviceId: string): Promise<BluetoothState>;
+  disconnect(deviceId: string): Promise<BluetoothState>;
+  remove(deviceId: string): Promise<BluetoothState>;
 }
 
 export interface SystemPowerController {
@@ -140,6 +152,7 @@ export interface DaemonApiDeps {
   vpn: ApiVpn;
   ambilight: ApiAmbilight;
   cec: ApiCec;
+  bluetooth?: ApiBluetooth;
   /** Default: `WindowsSystemPowerController`. */
   power?: SystemPowerController;
   /** Fastify logger (default off). */
@@ -172,6 +185,13 @@ export const ambilightBodySchema = z
   .strict()
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: "at least one field is required" });
 export const powerBodySchema = z.object({ action: z.enum(SYSTEM_POWER_ACTIONS) }).strict();
+export const bluetoothScanBodySchema = z
+  .object({
+    action: z.enum(["start", "stop"]),
+    duration_ms: z.number().int().min(1000).max(120_000).optional(),
+  })
+  .strict();
+export const bluetoothDeviceBodySchema = z.object({ id: z.string().trim().min(1).max(256) }).strict();
 
 const vpnActionSchema = z
   .object({ action: z.enum(["connect", "disconnect"]), country: z.string().trim().min(1).optional() })
@@ -234,6 +254,17 @@ export function mapError(err: unknown): MappedError {
   }
   if (err instanceof HyperionError) {
     const status = err.code === "invalid_argument" ? 400 : err.code === "rpc_error" ? 502 : 503;
+    return { status, code: err.code, message: err.message };
+  }
+  if (err instanceof BluetoothError) {
+    const status =
+      err.code === "invalid_argument"
+        ? 400
+        : err.code === "not_found"
+          ? 404
+          : err.code === "operation_failed"
+            ? 502
+            : 503;
     return { status, code: err.code, message: err.message };
   }
   if (err instanceof SystemPowerError) return { status: 501, code: "unsupported", message: err.message };
@@ -449,6 +480,14 @@ export class DaemonApiServer {
     await this.deps.ambilight.applyState(patch);
   }
 
+  private requireBluetooth(): ApiBluetooth {
+    const bt = this.deps.bluetooth;
+    if (!bt || bt.enabled === false) {
+      throw new ApiError(503, "bluetooth_disabled", "Bluetooth service is not available");
+    }
+    return bt;
+  }
+
   private async powerAction(action: SystemPowerAction): Promise<Record<string, unknown>> {
     switch (action) {
       case "suspend":
@@ -606,6 +645,42 @@ export class DaemonApiServer {
     app.post("/api/v1/system/power", async (req) => {
       const { action } = parse(powerBodySchema, req.body);
       return { ok: true, action, ...(await this.powerAction(action)) };
+    });
+
+    app.get("/api/v1/bluetooth/devices", async () => {
+      const bt = this.requireBluetooth();
+      return { ok: true, bluetooth: await bt.refresh() };
+    });
+
+    app.post("/api/v1/bluetooth/scan", async (req) => {
+      const bt = this.requireBluetooth();
+      const { action, duration_ms } = parse(bluetoothScanBodySchema, req.body);
+      const bluetooth = action === "start" ? await bt.startScan(duration_ms) : await bt.stopScan();
+      return { ok: true, bluetooth };
+    });
+
+    app.post("/api/v1/bluetooth/pair", async (req) => {
+      const bt = this.requireBluetooth();
+      const { id } = parse(bluetoothDeviceBodySchema, req.body);
+      return { ok: true, bluetooth: await bt.pair(id) };
+    });
+
+    app.post("/api/v1/bluetooth/connect", async (req) => {
+      const bt = this.requireBluetooth();
+      const { id } = parse(bluetoothDeviceBodySchema, req.body);
+      return { ok: true, bluetooth: await bt.connect(id) };
+    });
+
+    app.post("/api/v1/bluetooth/disconnect", async (req) => {
+      const bt = this.requireBluetooth();
+      const { id } = parse(bluetoothDeviceBodySchema, req.body);
+      return { ok: true, bluetooth: await bt.disconnect(id) };
+    });
+
+    app.post("/api/v1/bluetooth/remove", async (req) => {
+      const bt = this.requireBluetooth();
+      const { id } = parse(bluetoothDeviceBodySchema, req.body);
+      return { ok: true, bluetooth: await bt.remove(id) };
     });
   }
 

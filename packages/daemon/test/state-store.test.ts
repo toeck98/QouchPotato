@@ -4,7 +4,7 @@ import { StateStore, type StateChangeEvent } from "../src/index.js";
 describe("StateStore", () => {
   it("starts with the /api/v1/state schema defaults", () => {
     const s = new StateStore().getState();
-    expect(Object.keys(s).sort()).toEqual(["active_app", "ambilight", "media", "tv_cec_connected", "vpn"]);
+    expect(Object.keys(s).sort()).toEqual(["active_app", "ambilight", "bluetooth", "media", "tv_cec_connected", "vpn"]);
     expect(s.active_app).toBe("launcher");
     expect(s.tv_cec_connected).toBe(false);
     expect(s.media).toEqual({

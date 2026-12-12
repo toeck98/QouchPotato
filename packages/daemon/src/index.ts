@@ -7,6 +7,7 @@ export * from "./platform/win32-input.js";
 export * from "./services/cec-simplink.js";
 export * from "./services/vpn-nordvpn.js";
 export * from "./services/hyperion-ambilight.js";
+export * from "./services/bluetooth.js";
 export * from "./services/ha-mqtt.js";
 export * from "./api/server.js";
 export * from "./bootstrap.js";

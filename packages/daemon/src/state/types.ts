@@ -4,6 +4,24 @@ export type MediaPlaybackState = "idle" | "playing" | "paused";
 export type VpnMode = "wireguard_service" | "nordvpn_cli";
 export type AmbilightMode = "ambilight" | "bias_light" | "effect" | "off";
 export type RgbColor = readonly [number, number, number];
+export type BluetoothDeviceCategory = "gamepad" | "audio" | "remote" | "keyboard" | "mouse" | "other";
+
+export interface BluetoothDevice {
+  id: string;
+  name: string;
+  category: BluetoothDeviceCategory;
+  paired: boolean;
+  connected: boolean;
+  battery_percent: number | null;
+  rssi: number | null;
+}
+
+export interface BluetoothState {
+  available: boolean;
+  powered: boolean;
+  scanning: boolean;
+  devices: readonly BluetoothDevice[];
+}
 
 export interface MediaState {
   state: MediaPlaybackState;
@@ -40,6 +58,7 @@ export interface SystemState {
   media: MediaState;
   vpn: VpnState;
   ambilight: AmbilightState;
+  bluetooth: BluetoothState;
 }
 
 export type DeepReadonly<T> = T extends readonly unknown[]
