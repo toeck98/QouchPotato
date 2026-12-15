@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.4](https://github.com/toeck98/QouchPotato/compare/v0.1.3...v0.1.4) (2026-12-15)
+
+
+### Features
+
+* **apps:** add Steam Big Picture and EmulationStation (ES-DE) support ([4b64949](https://github.com/toeck98/QouchPotato/commit/4b649493bbe44f0b30199b7f768f9bc8d5b5501a))
+* **apps:** Steam Big Picture & EmulationStation (ES-DE) ([9447bb5](https://github.com/toeck98/QouchPotato/commit/9447bb52691bc810e200b7d5c295db087b2368fa))
+* **bluetooth:** add controller & Bluetooth management and gamepad launcher navigation ([b737058](https://github.com/toeck98/QouchPotato/commit/b737058e38fc8385adfd96fa3ae3a92d81e5b21f))
+* **bluetooth:** Controller & Bluetooth management + Gamepad launcher navigation ([399b88a](https://github.com/toeck98/QouchPotato/commit/399b88a2e69733b126d44c0525084093ae9ad922))
+
 ## [0.1.3](https://github.com/toeck98/QouchPotato/compare/v0.1.2...v0.1.3) (2026-12-11)
 
 
