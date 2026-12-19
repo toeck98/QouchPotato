@@ -17,7 +17,10 @@ permissions:
 jobs:
   quality-linux:
     name: Quality (Linux / Node ${{ matrix.node-version }})
-    runs-on: [self-hosted, linux, x64, proxmox]
+    runs-on: >-
+      ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && fromJSON('["self-hosted", "linux", "x64", "proxmox"]')
+      || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
