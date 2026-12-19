@@ -17,7 +17,7 @@ permissions:
 jobs:
   quality-linux:
     name: Quality (Linux / Node ${{ matrix.node-version }})
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, proxmox]
     strategy:
       fail-fast: false
       matrix:
