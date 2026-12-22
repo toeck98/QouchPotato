@@ -1,6 +1,6 @@
 {
   "name": "qouchpotato",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "Modular x86 Windows 11 HomeTheater Appliance",
   "packageManager": "pnpm@10.0.0",
