@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.5](https://github.com/toeck98/QouchPotato/compare/v0.1.4...v0.1.5) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ci:** run setup-node before pnpm/action-setup on self-hosted runner ([a7af9b5](https://github.com/toeck98/QouchPotato/commit/a7af9b5d4c9bf0d17149635e81afb96837ffbb2c))
+* **ci:** use standalone pnpm installer on self-hosted runner ([aaa8466](https://github.com/toeck98/QouchPotato/commit/aaa8466e402aa94ee8551d377b1663d2c53aca67))
+
+
+### CI/CD
+
+* fall back to ubuntu-latest for external fork PRs ([eebdf97](https://github.com/toeck98/QouchPotato/commit/eebdf97d66c647f7ae85c3acde4b296149247445))
+* use self-hosted Proxmox runner for Linux CI and release bundle ([b860126](https://github.com/toeck98/QouchPotato/commit/b8601261a510bf9df2f497b45f16e3c19e788910))
+* use self-hosted Proxmox runner for Linux CI and release bundle ([089ab99](https://github.com/toeck98/QouchPotato/commit/089ab996ea76c1d4fea0a94da57cd76b7da9ca59))
+
 ## [0.1.4](https://github.com/toeck98/QouchPotato/compare/v0.1.3...v0.1.4) (2026-12-15)
 
 
