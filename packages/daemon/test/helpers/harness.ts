@@ -11,6 +11,7 @@
  * Note: `src/index.ts` currently only re-exports modules – there is no production bootstrap yet. This
  * harness documents the intended wiring and is the reference for such an entrypoint.
  */
+import type { LightMyRequestResponse } from "fastify";
 import { WebSocket } from "ws";
 import {
   ACTION_LAUNCH_JELLYFIN,
@@ -217,7 +218,7 @@ export async function createHarness(opts: HarnessOptions = {}) {
       return mqttClient;
     },
 
-    post(url: string, payload?: unknown) {
+    post(url: string, payload?: unknown): Promise<LightMyRequestResponse> {
       return api.app.inject({ method: "POST", url, payload: payload as object });
     },
 
