@@ -25,6 +25,7 @@ import { type SystemState, systemStateSchema } from "./state.js";
  *   client → `REQUEST { id, method, params? }`       daemon → `RESPONSE { id, ok, result? | error? }`
  *                                                    daemon → `EVENT { name, payload, ts }` (e.g. `ui_command`)
  *                                                    daemon → `BYE { reason }` before it closes the socket
+ *   client → `UI_ACK { request_id }`                 (answers a UI command with `request_id`, e.g. PREVIEW_RELEASE)
  *
  * `seq` grows by one per state change; a PATCH whose `base_seq` differs from the client's last `seq` means a
  * message was lost: the client re-sends `SUBSCRIBE` (every SUBSCRIBE that includes `state` answers with a fresh
@@ -74,6 +75,19 @@ export const uiActivityMessageSchema = z.object({
   type: z.literal("UI_ACTIVITY"),
 });
 
+/** Correlates a UI command that expects an acknowledgement (`PREVIEW_RELEASE`) with its `UI_ACK`. */
+export const uiCommandRequestIdSchema = shortString(64);
+
+/**
+ * Acknowledges a UI command that carried a `request_id` (e.g. `PREVIEW_RELEASE`: previews are stopped). Accepted
+ * on v1 and v2 connections; unknown / expired request ids are ignored silently. No reply.
+ */
+export const uiAckMessageSchema = z.object({
+  type: z.literal("UI_ACK"),
+  request_id: uiCommandRequestIdSchema,
+  command: z.enum(UI_COMMANDS).optional(),
+});
+
 /** v2 control messages (client → daemon). */
 export const clientControlMessageSchema = z.discriminatedUnion("type", [
   helloMessageSchema,
@@ -81,6 +95,7 @@ export const clientControlMessageSchema = z.discriminatedUnion("type", [
   requestMessageSchema,
   pingMessageSchema,
   uiActivityMessageSchema,
+  uiAckMessageSchema,
 ]);
 
 /** Every message a client may send (v2 control messages + the v1 command messages). */
@@ -110,9 +125,15 @@ export interface PingMessage {
 export interface UiActivityMessage {
   type: "UI_ACTIVITY";
 }
-export type ClientControlMessage = HelloMessage | SubscribeMessage | RequestMessage | PingMessage | UiActivityMessage;
+export interface UiAckMessage {
+  type: "UI_ACK";
+  request_id: string;
+  command?: UiCommand;
+}
+export type ClientControlMessage =
+  HelloMessage | SubscribeMessage | RequestMessage | PingMessage | UiActivityMessage | UiAckMessage;
 export type ClientMessage = ClientControlMessage | CommandMessage;
-export const CLIENT_CONTROL_MESSAGE_TYPES = ["HELLO", "SUBSCRIBE", "REQUEST", "PING", "UI_ACTIVITY"] as const;
+export const CLIENT_CONTROL_MESSAGE_TYPES = ["HELLO", "SUBSCRIBE", "REQUEST", "PING", "UI_ACTIVITY", "UI_ACK"] as const;
 
 /**
  * Methods of `REQUEST` (v2 RPC). Params mirror the REST bodies; results mirror the REST responses.
@@ -198,9 +219,16 @@ export const stateUpdatedMessageSchema = z.object({
   payload: systemStateSchema,
 });
 
+/** Payload of a UI command push (`UI_COMMAND.payload` in v1, `EVENT { name: "ui_command" }.payload` in v2). */
+export const uiCommandPayloadSchema = z.object({
+  command: z.enum(UI_COMMANDS),
+  /** Present when the daemon expects a `UI_ACK { request_id }` (see `ACKED_UI_COMMANDS`). */
+  request_id: uiCommandRequestIdSchema.optional(),
+});
+
 export const uiCommandMessageSchema = z.object({
   type: z.literal("UI_COMMAND"),
-  payload: z.object({ command: z.enum(UI_COMMANDS) }),
+  payload: uiCommandPayloadSchema,
 });
 
 /** Error reply to an invalid or failed message (same shape as the REST error body). */
@@ -270,9 +298,13 @@ export interface StateUpdatedMessage<S = SystemState> {
   type: "STATE_UPDATED";
   payload: S;
 }
+export interface UiCommandPayload {
+  command: UiCommand;
+  request_id?: string;
+}
 export interface UiCommandMessage {
   type: "UI_COMMAND";
-  payload: { command: UiCommand };
+  payload: UiCommandPayload;
 }
 export interface ErrorMessage {
   type: "ERROR";

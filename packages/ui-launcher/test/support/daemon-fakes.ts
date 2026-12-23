@@ -1,6 +1,44 @@
 import { act } from "@testing-library/react";
+import type { CapabilitiesResponse } from "@qouchpotato/ui-core";
 import { vi } from "vitest";
 import type { SystemState } from "../../src/types";
+
+/** Capabilities of a system install with broker, without the native helper (PR 12 `CapabilityProbe`). */
+export function makeCapabilities(patch: Partial<CapabilitiesResponse> = {}): CapabilitiesResponse {
+  return {
+    protocol_version: 2,
+    instance_id: "11111111-1111-4111-8111-111111111111",
+    version: "0.3.0",
+    install_mode: "system",
+    platform: "win32",
+    auth_required: true,
+    features: {
+      pairing: true,
+      self_update: true,
+      broker: true,
+      trailers: false,
+      immich: false,
+      ytmusic: false,
+      twitch: false,
+    },
+    capabilities: {
+      pairing: { available: true, source: "daemon" },
+      vpn: {
+        available: true,
+        degraded: true,
+        reason: "QouchPotatoBroker nicht erreichbar – VPN über die NordVPN-App",
+        source: "nordvpn_cli",
+      },
+      self_update: { available: true, source: "broker" },
+      smtc: {
+        available: false,
+        reason: "Windows-Hilfsprogramm (qp-winhelper) nicht erreichbar",
+        source: "win_helper",
+      },
+    },
+    ...patch,
+  };
+}
 
 /** Protocol v2 control frames the shared client sends on its own (handshake/resync), not UI commands. */
 const PROTOCOL_FRAMES = new Set(["HELLO", "SUBSCRIBE", "PING"]);
@@ -122,6 +160,8 @@ export function installDaemonFakes(initial: SystemState = makeState()) {
   FakeWebSocket.instances = [];
   const ctx = {
     state: initial,
+    /** Served by GET /api/v1/capabilities when set (otherwise `{ ok: true }` like every other route). */
+    capabilities: null as CapabilitiesResponse | null,
     offline: false,
     calls: [] as FetchCall[],
     get posts(): FetchCall[] {
@@ -133,7 +173,12 @@ export function installDaemonFakes(initial: SystemState = makeState()) {
     const method = init?.method ?? "GET";
     ctx.calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (ctx.offline) throw new TypeError("Failed to fetch");
-    const body = method === "GET" && url.endsWith("/api/v1/state") ? ctx.state : { ok: true };
+    const body =
+      method === "GET" && url.endsWith("/api/v1/state")
+        ? ctx.state
+        : method === "GET" && url.endsWith("/api/v1/capabilities") && ctx.capabilities
+          ? ctx.capabilities
+          : { ok: true };
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { "Content-Type": "application/json" },

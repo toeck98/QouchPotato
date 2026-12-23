@@ -1,11 +1,222 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { APP_IDS } from "@qouchpotato/protocol";
+import { z } from "zod";
 import type { QouchPotatoConfig } from "../config/index.js";
+import { defaultDataDir } from "../core/install-context.js";
 import { FocusGuard, type WindowController, type WindowHandle } from "../platform/win32-window.js";
 import type { AppId } from "../state/types.js";
 import type { StateStore } from "../state/state-store.js";
+
+// ---------------------------------------------------------------------------
+// App types, launch parameters, browser profiles
+// ---------------------------------------------------------------------------
+
+/**
+ * How an app is started and tracked:
+ * - `exe`: native executable (Steam, ES-DE), focused via PID / window matcher
+ * - `uri`: deep link handed to the OS URI handler (e.g. `steam://…`); the opener exits right away, the app
+ *   window is found via the window matcher
+ * - `kiosk`: Edge/Chromium kiosk with a persistent per-app profile (launcher, YouTube, Twitch)
+ * - `mpv`: mpv-based media player (Jellyfin Media Player, mpv) in fullscreen; accepts a media URL
+ * - `background`: helper process without a window; never becomes the active app and is never focused
+ */
+export const APP_TYPES = ["exe", "uri", "kiosk", "mpv", "background"] as const;
+export type AppType = (typeof APP_TYPES)[number];
+
+/** Persistent Chromium profiles (`<profilesRoot>/<name>`), one per kiosk app so they never hand off to each other. */
+export const BROWSER_PROFILES = ["launcher", "youtube", "twitch"] as const;
+export type BrowserProfile = (typeof BROWSER_PROFILES)[number];
+
+/** Media keys go to the OS (SMTC / the daemon) instead of being swallowed by the launcher's kiosk Chromium. */
+export const LAUNCHER_MEDIA_KEY_FLAG = "--disable-features=HardwareMediaKeyHandling";
+
+/**
+ * Default root of the persistent browser profiles: `%LOCALAPPDATA%\QouchPotato\browser-profiles` on Windows
+ * (`$XDG_CONFIG_HOME/qouchpotato/browser-profiles` elsewhere). Per-user on purpose, also for system installs:
+ * the kiosk browser runs in the interactive user's session.
+ */
+export function defaultBrowserProfilesRoot(
+  options: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; homedir?: string } = {},
+): string {
+  const platform = options.platform ?? process.platform;
+  const p = platform === "win32" ? path.win32 : path.posix;
+  return p.join(defaultDataDir("user", { ...options, platform }), "browser-profiles");
+}
+
+/**
+ * Profile root for an install: `<dataDir>/browser-profiles` for `user` / `dev` installs (so `--data-dir` and test
+ * data dirs keep everything together), the per-user default for `system` installs (whose data dir is the shared
+ * `%ProgramData%\QouchPotato`).
+ */
+export function browserProfilesRootFor(
+  ctx: { mode: "system" | "user" | "dev"; dataDir: string; platform: NodeJS.Platform },
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (ctx.mode === "system") return defaultBrowserProfilesRoot({ platform: ctx.platform, env });
+  return (ctx.platform === "win32" ? path.win32 : path.posix).join(ctx.dataDir, "browser-profiles");
+}
+
+/** Directory of one persistent browser profile. */
+export function browserProfileDir(root: string, profile: BrowserProfile): string {
+  const p = root.includes("\\") || /^[A-Za-z]:/.test(root) ? path.win32 : path.posix;
+  return p.join(root, profile);
+}
+
+/** Optional per-launch parameters (validated strictly; never passed through a shell). */
+export interface AppLaunchParams {
+  /** `kiosk` (not the launcher) / `mpv`: http(s) URL to open instead of the default one. */
+  url?: string;
+  /** `uri`: deep link with one of the app's allowed schemes (e.g. `steam://rungameid/570`). */
+  deep_link?: string;
+  /** `exe` / `mpv` / `background`: extra command-line arguments (charset-restricted, dangerous flags rejected). */
+  extra_args?: string[];
+  /** App to return to when this app exits (default: `launcher`). */
+  return_to?: AppId;
+}
+
+const MAX_URL_LENGTH = 2048;
+const MAX_EXTRA_ARGS = 16;
+/** Plain argv tokens only: no whitespace, quotes or shell metacharacters (defence in depth – there is no shell). */
+const SAFE_ARG = /^[A-Za-z0-9_\-+.,:=/@]+$/;
+/** Flags that could take over the browser/player (remote debugging, extensions, sandbox, profile, launcher URL). */
+const FORBIDDEN_ARG_PREFIXES = [
+  "--user-data-dir",
+  "--profile-directory",
+  "--remote-debugging",
+  "--remote-allow-origins",
+  "--load-extension",
+  "--disable-extensions-except",
+  "--disable-web-security",
+  "--no-sandbox",
+  "--disable-features",
+  "--enable-features",
+  "--app",
+  "--kiosk",
+  "--user-agent",
+  "--gpu-launcher",
+  "--renderer-cmd-prefix",
+  "--utility-cmd-prefix",
+  "--browser-subprocess-path",
+  "--js-flags",
+  "--script",
+  "--scripts",
+  "--input-ipc-server",
+  "--include",
+  "--config-dir",
+  "--log-file",
+  "--dump-stats",
+];
+/** Whitespace, control characters (`\p{Cc}`), quotes and characters that never belong into a launch URL. */
+const UNSAFE_URL_CHARS = /[\s\p{Cc}"'`<>\\^{|}]/u;
+
+export const appLaunchParamsSchema = z
+  .object({
+    url: z.string().min(1).max(MAX_URL_LENGTH).optional(),
+    deep_link: z.string().min(1).max(MAX_URL_LENGTH).optional(),
+    extra_args: z.array(z.string().min(1).max(256)).max(MAX_EXTRA_ARGS).optional(),
+    return_to: z.enum(APP_IDS).optional(),
+  })
+  .strict();
+
+export type AppLaunchErrorCode = "invalid_params" | "unsupported";
+
+/** Rejected launch request (bad parameters); nothing was spawned. */
+export class AppLaunchError extends Error {
+  constructor(
+    readonly code: AppLaunchErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AppLaunchError";
+  }
+}
+
+/**
+ * Overrides the built-in definition of an app (e.g. Steam via `steam://open/bigpicture` as a `uri` app, or an
+ * `mpv` player instead of Jellyfin Media Player). Built-in apps without an override keep their PR 05 commands.
+ */
+export interface AppDefinition {
+  type: AppType;
+  /** `exe` / `mpv` / `background`: executable. `kiosk`: browser (default: the configured Edge/Chromium). */
+  command?: string;
+  args?: readonly string[];
+  /** `kiosk`: start URL. `uri`: default deep link. */
+  url?: string;
+  /** `kiosk`: persistent profile (default `launcher` for the launcher, else `youtube`). */
+  profile?: BrowserProfile;
+  /** `kiosk`: hosts `params.url` may point to (default: the host of `url`). */
+  allowedUrlHosts?: readonly string[];
+  /** `uri`: schemes `params.deep_link` may use (default: the scheme of `url`). */
+  allowedSchemes?: readonly string[];
+  /** `exe` / `mpv` / `background`: accept `params.extra_args` (default true). */
+  allowExtraArgs?: boolean;
+  /** Default return target when the app exits (default `launcher`). */
+  returnTo?: AppId;
+}
+
+const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
+  launcher: "kiosk",
+  youtube: "kiosk",
+  jellyfin: "mpv",
+  steam: "exe",
+  emulationstation: "exe",
+});
+
+/** Opens a URI with the OS handler, without a shell (`explorer.exe <uri>` / `open` / `xdg-open`). */
+export function defaultUriCommand(uri: string, platform: NodeJS.Platform = process.platform): LaunchCommand {
+  if (platform === "win32") return { command: "explorer.exe", args: [uri] };
+  if (platform === "darwin") return { command: "open", args: [uri] };
+  return { command: "xdg-open", args: [uri] };
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle hooks
+// ---------------------------------------------------------------------------
+
+export interface PreviewReleaseRequest {
+  app: AppId;
+  appType: AppType;
+  /** Correlation id for the launcher's `UI_ACK`. */
+  requestId: string;
+  /** How long the AppManager waits at most (default 300 ms). */
+  timeoutMs: number;
+}
+
+/**
+ * Asks the launcher to release its previews (`PREVIEW_RELEASE`) and resolves once it acknowledged. Resolving
+ * `false` means "not acknowledged" (no launcher connected, timeout); anything else counts as acknowledged.
+ */
+export type PreviewReleaseHook = (request: PreviewReleaseRequest) => Promise<boolean | unknown> | boolean | unknown;
+
+/** Integration point for the M4 `AudioArbiter` (default audio endpoint / exclusive mode per app). */
+export interface AudioArbiterHook {
+  beforeLaunch(appId: AppId, appType: AppType): Promise<void> | void;
+  afterExit?(appId: AppId, appType: AppType): Promise<void> | void;
+}
+
+export interface AppAfterExitInfo {
+  app: AppId;
+  type: AppType;
+  code: number | null;
+  signal: string | null;
+  /** True if the exit was not requested via stop()/dispose(). */
+  unexpected: boolean;
+  /** Exit code 0 without signal/error. */
+  clean: boolean;
+  /** Where the AppManager returns to if this was the active app. */
+  returnTo: AppId;
+}
+
+export interface AppLifecycleHooks {
+  onPreviewRelease?: PreviewReleaseHook;
+  audioArbiter?: AudioArbiterHook;
+  /** Called after a tracked process exited (cleanly, crashed, or stopped). Errors are reported, never thrown. */
+  afterExit?: (info: AppAfterExitInfo) => Promise<void> | void;
+}
 
 // ---------------------------------------------------------------------------
 // Process runner abstraction
@@ -129,6 +340,21 @@ export interface AppManagerOptions {
   browserExecutable?: string;
   /** Separate Chromium profile for the launcher so it never hands off to the YouTube instance. */
   launcherProfileDir?: string;
+  /**
+   * Root of the persistent browser profiles (`<root>/{launcher,youtube,twitch}`). Default:
+   * {@link defaultBrowserProfilesRoot} (`%LOCALAPPDATA%\QouchPotato\browser-profiles`).
+   */
+  profilesRoot?: string;
+  /** Overrides of the built-in app definitions (type, command, URL, profile, launch parameter policy). */
+  apps?: Partial<Record<AppId, AppDefinition>>;
+  /** Command used for `uri` apps. Default: {@link defaultUriCommand}. */
+  uriCommand?: (uri: string) => LaunchCommand;
+  /** Max wait for the launcher's `UI_ACK` to `PREVIEW_RELEASE`. Default 300 ms. */
+  previewReleaseTimeoutMs?: number;
+  /** Max wait for other lifecycle hooks (audio arbiter). Default 1000 ms. */
+  hookTimeoutMs?: number;
+  /** Creates profile directories before a kiosk app starts (default: `mkdir -p`; errors are ignored). */
+  ensureDir?: (dir: string) => void;
   /** Fallback window lookup if the PID has no window (e.g. Chromium process hand-off). */
   windowMatchers?: Partial<Record<AppId, WindowMatcher>>;
   /** Max time to wait for an app window to appear. Default 15000 ms. */
@@ -185,15 +411,23 @@ function setFlag(args: readonly string[], name: string, value: string): string[]
 
 /**
  * YouTube TV: Edge/Chromium kiosk with Smart-TV user agent and all configured flags. `apps.youtube.user_agent`
- * and `apps.youtube.url` always win over `--user-agent` / `--app` entries already present in `flags`.
+ * and `apps.youtube.url` always win over `--user-agent` / `--app` entries already present in `flags`. With
+ * `profileDir` the instance runs in its own persistent profile (normal media key handling, unlike the launcher);
+ * `url` replaces the start URL for this launch.
  */
-export function buildYoutubeCommand(config: QouchPotatoConfig, browser?: string): LaunchCommand {
+export function buildYoutubeCommand(
+  config: QouchPotatoConfig,
+  browser?: string,
+  profileDir?: string,
+  url: string = config.apps.youtube.url,
+): LaunchCommand {
   const yt = config.apps.youtube;
   let args = [...yt.flags];
   if (!hasFlag(args, "--kiosk")) args.unshift("--kiosk");
   args = setFlag(args, "--user-agent", yt.user_agent);
   // A bare positional copy of the URL is redundant once `--app=<url>` is set (it would open a second tab).
-  args = setFlag(args, "--app", yt.url).filter((a) => a !== yt.url);
+  args = setFlag(args, "--app", url).filter((a) => a !== yt.url && a !== url);
+  if (profileDir !== undefined) args = setFlag(args, "--user-data-dir", profileDir);
   return { command: browser ?? yt.executable, args };
 }
 
@@ -221,11 +455,15 @@ export function buildEmulationStationCommand(config: QouchPotatoConfig): LaunchC
   return { command: es.executable, args: [...es.args] };
 }
 
-/** 10-foot launcher: Chromium kiosk pointed at the daemon-served UI (own profile). */
+/**
+ * 10-foot launcher: Chromium kiosk pointed at the daemon-served UI, in its own persistent profile
+ * (`<profilesRoot>/launcher`). Only this kiosk disables Chromium's media key handling, so the remote's media keys
+ * reach the daemon while the launcher is in front; YouTube/Twitch keep the normal behaviour.
+ */
 export function buildLauncherCommand(
   config: QouchPotatoConfig,
   browser?: string,
-  profileDir: string = join(tmpdir(), "qouchpotato-launcher-profile"),
+  profileDir: string = browserProfileDir(defaultBrowserProfilesRoot(), "launcher"),
   url: string = config.apps.launcher.url,
 ): LaunchCommand {
   return {
@@ -238,8 +476,21 @@ export function buildLauncherCommand(
       "--disable-infobars",
       "--disable-session-crashed-bubble",
       "--autoplay-policy=no-user-gesture-required",
+      LAUNCHER_MEDIA_KEY_FLAG,
     ],
   };
+}
+
+/** Generic kiosk (e.g. Twitch): own persistent profile, normal media keys. */
+export function buildKioskCommand(browser: string, url: string, profileDir: string, extra: readonly string[] = []) {
+  let args = [...extra];
+  if (!hasFlag(args, "--kiosk")) args.unshift("--kiosk");
+  args = setFlag(args, "--app", url);
+  args = setFlag(args, "--user-data-dir", profileDir);
+  for (const flag of ["--no-first-run", "--disable-infobars", "--disable-session-crashed-bubble"]) {
+    if (!args.includes(flag)) args.push(flag);
+  }
+  return { command: browser, args } satisfies LaunchCommand;
 }
 
 // ---------------------------------------------------------------------------
@@ -264,16 +515,28 @@ export interface AppExitInfo {
   error?: Error;
 }
 
+export interface PreviewReleaseResult {
+  app: AppId;
+  requestId: string;
+  /** The launcher acknowledged in time. */
+  acked: boolean;
+  elapsedMs: number;
+}
+
 export interface AppManagerEvents {
   started: [info: { app: AppId; pid: number | undefined }];
   focused: [info: { app: AppId; handle: WindowHandle }];
   exited: [info: AppExitInfo];
   /** An app exited unexpectedly. */
   crashed: [info: AppExitInfo];
-  /** Active app was reset after a crash. */
+  /** Active app was reset after a crash (`fallback`: the `return_to` target, default the launcher). */
   recovered: [info: { crashed: AppId; fallback: AppId }];
   "focus-restored": [info: { from: WindowHandle | null; to: WindowHandle }];
   "launch-error": [info: { app: AppId; error: Error }];
+  /** `beforeLaunch`: the PREVIEW_RELEASE round trip finished (acked or timed out). */
+  "preview-release": [info: PreviewReleaseResult];
+  /** A lifecycle hook threw or timed out (the launch / exit handling continued). */
+  "hook-error": [info: { app: AppId; hook: "preview_release" | "audio_arbiter" | "after_exit"; error: Error }];
 }
 
 export interface AppManagerDeps {
@@ -283,17 +546,55 @@ export interface AppManagerDeps {
   runner?: ProcessRunner;
   focusGuard?: FocusGuard;
   options?: AppManagerOptions;
+  /** Lifecycle hooks (PREVIEW_RELEASE, audio arbiter, after-exit). */
+  hooks?: AppLifecycleHooks;
 }
 
 interface RunningApp {
   proc: ManagedProcess;
+  type: AppType;
   handle: WindowHandle | null;
   stopping: boolean;
   launching: boolean;
+  /** `return_to` of the latest launch request (default: the definition's / `launcher`). */
+  returnTo: AppId;
   unsubscribe: () => void;
 }
 
+/** A fully resolved app: its type, policy and how to build the command for given parameters. */
+interface ResolvedApp {
+  type: AppType;
+  definition: AppDefinition | undefined;
+  returnTo: AppId;
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
+
+/** Resolves with `onTimeout` after `ms` unless `promise` settles first (the timer never keeps the process alive). */
+function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(onTimeout()), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function hostOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url).hostname.toLowerCase() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function schemeOf(uri: string | undefined): string | undefined {
+  if (!uri) return undefined;
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(uri);
+  return m ? m[1]!.toLowerCase() : undefined;
+}
 
 export class AppManager extends EventEmitter<AppManagerEvents> {
   readonly focusGuard: FocusGuard;
@@ -302,6 +603,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private readonly windows: WindowController;
   private readonly runner: ProcessRunner;
   private readonly opts: AppManagerOptions;
+  private readonly hooks: AppLifecycleHooks;
   private readonly running = new Map<AppId, RunningApp>();
   private readonly launcherRestarts: number[] = [];
   private queue: Promise<unknown> = Promise.resolve();
@@ -314,18 +616,40 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     this.windows = deps.windows;
     this.runner = deps.runner ?? new ChildProcessRunner();
     this.opts = deps.options ?? {};
+    this.hooks = deps.hooks ?? {};
     this.focusGuard =
       deps.focusGuard ?? new FocusGuard(this.windows, {}, { onRestored: (info) => this.emit("focus-restored", info) });
   }
 
-  /** Launches the app, or brings the already running instance to the foreground. */
-  launch(app: AppId): Promise<AppLaunchResult> {
-    return this.enqueue(() => this.doLaunch(app));
+  /**
+   * Launches the app, or brings the already running instance to the foreground. `params` are validated before
+   * anything happens (invalid → {@link AppLaunchError} `invalid_params`); `url` / `deep_link` / `extra_args` only
+   * affect a newly spawned process (a `uri` app re-opens its deep link), `return_to` is always taken over.
+   */
+  launch(app: AppId, params?: AppLaunchParams): Promise<AppLaunchResult> {
+    let validated: AppLaunchParams;
+    try {
+      validated = this.validateParams(app, params);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return this.enqueue(() => this.doLaunch(app, validated));
+  }
+
+  /** Type of an app (built-in default or the configured override). */
+  getAppType(app: AppId): AppType {
+    return this.resolveApp(app).type;
+  }
+
+  /** Persistent profile directory of a browser profile (`<profilesRoot>/<profile>`). */
+  profileDir(profile: BrowserProfile): string {
+    if (profile === "launcher" && this.opts.launcherProfileDir) return this.opts.launcherProfileDir;
+    return browserProfileDir(this.opts.profilesRoot ?? defaultBrowserProfilesRoot(), profile);
   }
 
   /** Alias for {@link launch}: switches the TV to the given app. */
-  switchTo(app: AppId): Promise<AppLaunchResult> {
-    return this.launch(app);
+  switchTo(app: AppId, params?: AppLaunchParams): Promise<AppLaunchResult> {
+    return this.launch(app, params);
   }
 
   isRunning(app: AppId): boolean {
@@ -390,27 +714,231 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return result;
   }
 
-  private buildCommand(app: AppId): LaunchCommand {
+  private resolveApp(app: AppId): ResolvedApp {
+    const definition = this.opts.apps?.[app];
+    const returnTo = definition?.returnTo ?? "launcher";
+    return { type: definition?.type ?? BUILTIN_TYPES[app], definition, returnTo };
+  }
+
+  private browser(definition?: AppDefinition): string {
+    return definition?.command ?? this.opts.browserExecutable ?? this.config.apps.youtube.executable;
+  }
+
+  /** Default URL of a kiosk / uri app (for host / scheme allow-lists). */
+  private defaultUrlOf(app: AppId, definition: AppDefinition | undefined): string | undefined {
+    if (definition?.url) return definition.url;
+    if (app === "youtube") return this.config.apps.youtube.url;
+    if (app === "launcher") return this.opts.launcherUrl ?? this.config.apps.launcher.url;
+    if (app === "steam") return this.config.apps.steam.bigpicture_uri;
+    return undefined;
+  }
+
+  /** Strict validation of launch parameters against the app's type and policy. */
+  private validateParams(app: AppId, params: AppLaunchParams | undefined): AppLaunchParams {
+    if (params === undefined) return {};
+    const parsed = appLaunchParamsSchema.safeParse(params);
+    if (!parsed.success) {
+      const detail = parsed.error.issues.map((i) => `${i.path.join(".") || "params"}: ${i.message}`).join("; ");
+      throw new AppLaunchError("invalid_params", `Invalid launch parameters: ${detail}`);
+    }
+    const p = parsed.data;
+    const { type, definition } = this.resolveApp(app);
+    const reject = (message: string): never => {
+      throw new AppLaunchError("invalid_params", message);
+    };
+    const out: AppLaunchParams = {};
+
+    if (p.url !== undefined) {
+      if (app === "launcher") reject("The launcher URL is managed by the daemon");
+      if (type !== "kiosk" && type !== "mpv") reject(`'url' is not supported for ${type} apps`);
+      if (UNSAFE_URL_CHARS.test(p.url)) reject("'url' contains forbidden characters");
+      let u: URL;
+      try {
+        u = new URL(p.url);
+      } catch {
+        return reject("'url' is not a valid URL");
+      }
+      if (u.protocol !== "http:" && u.protocol !== "https:") reject("'url' must be an http(s) URL");
+      if (u.username || u.password) reject("'url' must not contain credentials");
+      if (type === "kiosk") {
+        const allowed = (definition?.allowedUrlHosts ?? [hostOf(this.defaultUrlOf(app, definition))])
+          .filter((h): h is string => typeof h === "string")
+          .map((h) => h.toLowerCase());
+        if (!allowed.includes(u.hostname.toLowerCase())) reject(`'url' host ${u.hostname} is not allowed for ${app}`);
+      }
+      out.url = u.href;
+    }
+
+    if (p.deep_link !== undefined) {
+      if (type !== "uri") reject(`'deep_link' is only supported for uri apps`);
+      if (UNSAFE_URL_CHARS.test(p.deep_link)) reject("'deep_link' contains forbidden characters");
+      const scheme = schemeOf(p.deep_link);
+      const allowed = (definition?.allowedSchemes ?? [schemeOf(this.defaultUrlOf(app, definition))])
+        .filter((s): s is string => typeof s === "string")
+        .map((s) => s.toLowerCase());
+      if (scheme === undefined || !allowed.includes(scheme)) reject(`'deep_link' scheme is not allowed for ${app}`);
+      out.deep_link = p.deep_link;
+    }
+
+    if (p.extra_args !== undefined) {
+      const extraAllowed =
+        (type === "exe" || type === "mpv" || type === "background") && definition?.allowExtraArgs !== false;
+      if (!extraAllowed) reject(`'extra_args' are not supported for ${app}`);
+      for (const arg of p.extra_args) {
+        if (!SAFE_ARG.test(arg)) reject(`'extra_args' entry "${arg.slice(0, 40)}" contains forbidden characters`);
+        const lower = arg.toLowerCase();
+        if (FORBIDDEN_ARG_PREFIXES.some((f) => lower === f || lower.startsWith(`${f}=`) || lower.startsWith(`${f}-`))) {
+          reject(`'extra_args' entry "${arg.slice(0, 40)}" is not allowed`);
+        }
+      }
+      out.extra_args = [...p.extra_args];
+    }
+
+    if (p.return_to !== undefined) out.return_to = p.return_to;
+    return out;
+  }
+
+  /** Command line for a (new) process of `app` with validated `params`. */
+  private buildCommand(app: AppId, params: AppLaunchParams = {}): LaunchCommand {
+    const { definition } = this.resolveApp(app);
+    const extra = params.extra_args ?? [];
+    if (definition) {
+      switch (definition.type) {
+        case "kiosk": {
+          const profile = definition.profile ?? (app === "launcher" ? "launcher" : "youtube");
+          const url = params.url ?? this.defaultUrlOf(app, definition);
+          if (!url) throw new AppLaunchError("unsupported", `No URL configured for kiosk app ${app}`);
+          const dir = this.prepareProfile(profile);
+          const cmd = buildKioskCommand(this.browser(definition), url, dir, definition.args ?? []);
+          // Media keys: only the launcher kiosk hands them to the OS/daemon.
+          if (profile === "launcher" && !cmd.args.includes(LAUNCHER_MEDIA_KEY_FLAG))
+            cmd.args.push(LAUNCHER_MEDIA_KEY_FLAG);
+          return cmd;
+        }
+        case "uri": {
+          const uri = params.deep_link ?? definition.url;
+          if (!uri) throw new AppLaunchError("unsupported", `No URI configured for ${app}`);
+          return (this.opts.uriCommand ?? defaultUriCommand)(uri);
+        }
+        case "mpv": {
+          if (!definition.command) throw new AppLaunchError("unsupported", `No executable configured for ${app}`);
+          const args = [...(definition.args ?? [])];
+          if (!args.includes("--fullscreen") && !args.includes("--fs")) args.push("--fullscreen");
+          return { command: definition.command, args: [...args, ...extra, ...(params.url ? [params.url] : [])] };
+        }
+        case "exe":
+        case "background": {
+          if (!definition.command) throw new AppLaunchError("unsupported", `No executable configured for ${app}`);
+          return { command: definition.command, args: [...(definition.args ?? []), ...extra] };
+        }
+      }
+    }
     switch (app) {
       case "youtube":
-        return buildYoutubeCommand(this.config, this.opts.browserExecutable);
-      case "jellyfin":
-        return buildJellyfinCommand(this.config);
-      case "steam":
-        return buildSteamCommand(this.config);
-      case "emulationstation":
-        return buildEmulationStationCommand(this.config);
+        return buildYoutubeCommand(
+          this.config,
+          this.opts.browserExecutable,
+          this.prepareProfile("youtube"),
+          params.url ?? this.config.apps.youtube.url,
+        );
+      case "jellyfin": {
+        const cmd = buildJellyfinCommand(this.config);
+        return { command: cmd.command, args: [...cmd.args, ...extra, ...(params.url ? [params.url] : [])] };
+      }
+      case "steam": {
+        const cmd = buildSteamCommand(this.config);
+        return { command: cmd.command, args: [...cmd.args, ...extra] };
+      }
+      case "emulationstation": {
+        const cmd = buildEmulationStationCommand(this.config);
+        return { command: cmd.command, args: [...cmd.args, ...extra] };
+      }
       case "launcher":
         return (
           this.opts.launcherCommand ??
           buildLauncherCommand(
             this.config,
             this.opts.browserExecutable,
-            this.opts.launcherProfileDir,
+            this.prepareProfile("launcher"),
             this.opts.launcherUrl,
           )
         );
     }
+  }
+
+  /** Profile directory, created on demand (best effort: Chromium creates it itself as well). */
+  private prepareProfile(profile: BrowserProfile): string {
+    const dir = this.profileDir(profile);
+    try {
+      (this.opts.ensureDir ?? ((d: string) => mkdirSync(d, { recursive: true })))(dir);
+    } catch {
+      /* Chromium creates the directory itself; a failing mkdir must not block the launch */
+    }
+    return dir;
+  }
+
+  /**
+   * `beforeLaunch`: asks the launcher to release its previews (≤ `previewReleaseTimeoutMs`, never blocks longer)
+   * and gives the audio arbiter a chance to prepare. Hook failures are reported via `hook-error`, never thrown.
+   */
+  private async beforeLaunch(app: AppId, type: AppType): Promise<void> {
+    const preview = this.hooks.onPreviewRelease;
+    if (preview && app !== "launcher" && type !== "background") {
+      const requestId = randomUUID();
+      const timeoutMs = this.opts.previewReleaseTimeoutMs ?? 300;
+      const startedAt = Date.now();
+      const acked = await withTimeout(
+        Promise.resolve()
+          .then(() => preview({ app, appType: type, requestId, timeoutMs }))
+          .then(
+            (r) => r !== false,
+            (err: unknown) => {
+              this.emit("hook-error", { app, hook: "preview_release", error: toError(err) });
+              return false;
+            },
+          ),
+        timeoutMs,
+        () => false,
+      );
+      this.emit("preview-release", { app, requestId, acked, elapsedMs: Date.now() - startedAt });
+    }
+    const arbiter = this.hooks.audioArbiter;
+    if (arbiter) {
+      await this.runHook(app, "audio_arbiter", () => arbiter.beforeLaunch(app, type));
+    }
+  }
+
+  /** Runs a hook with the hook timeout; errors / timeouts become `hook-error` events. */
+  private async runHook(
+    app: AppId,
+    hook: "audio_arbiter" | "after_exit",
+    fn: () => Promise<void> | void,
+  ): Promise<void> {
+    const timeoutMs = this.opts.hookTimeoutMs ?? 1000;
+    const ok = await withTimeout(
+      Promise.resolve()
+        .then(fn)
+        .then(
+          () => true,
+          (err: unknown) => {
+            this.emit("hook-error", { app, hook, error: toError(err) });
+            return true;
+          },
+        ),
+      timeoutMs,
+      () => false,
+    );
+    if (!ok) this.emit("hook-error", { app, hook, error: new Error(`${hook} hook timed out after ${timeoutMs} ms`) });
+  }
+
+  /** `afterExit`: notifies the hook and the audio arbiter (fire and forget, never throws). */
+  private afterExit(info: AppAfterExitInfo): void {
+    if (this.disposed) return;
+    const { afterExit } = this.hooks;
+    const arbiter = this.hooks.audioArbiter;
+    if (afterExit) void this.runHook(info.app, "after_exit", () => afterExit(info));
+    if (arbiter?.afterExit)
+      void this.runHook(info.app, "audio_arbiter", () => arbiter.afterExit?.(info.app, info.type));
   }
 
   private allowChildFocus(app: AppId): boolean {
@@ -419,13 +947,28 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return false;
   }
 
-  private async doLaunch(app: AppId): Promise<AppLaunchResult> {
+  private async doLaunch(app: AppId, params: AppLaunchParams = {}): Promise<AppLaunchResult> {
+    const resolved = this.resolveApp(app);
+    const returnTo = params.return_to !== undefined && params.return_to !== app ? params.return_to : resolved.returnTo;
+    await this.beforeLaunch(app, resolved.type);
+    if (this.disposed) throw new Error("AppManager is disposed");
+
     let started = false;
-    if (!this.running.has(app)) {
-      this.spawnApp(app);
+    const existing = this.running.get(app);
+    if (!existing) {
+      this.spawnApp(app, params, resolved.type, returnTo);
       started = true;
+    } else {
+      existing.returnTo = returnTo;
     }
     const entry = this.running.get(app)!;
+
+    if (resolved.type === "background") {
+      // Background helpers never take the screen: no active-app change, no focus handling.
+      entry.launching = false;
+      return { app, started, focused: false, pid: entry.proc.pid };
+    }
+
     entry.launching = true;
     this.state.setActiveApp(app);
     if (this.allowChildFocus(app)) {
@@ -446,21 +989,23 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return { app, started, focused, pid: entry.proc.pid };
   }
 
-  private spawnApp(app: AppId): void {
-    const { command, args } = this.buildCommand(app);
+  private spawnApp(app: AppId, params: AppLaunchParams, type: AppType, returnTo: AppId): void {
     let proc: ManagedProcess;
     try {
+      const { command, args } = this.buildCommand(app, params);
       proc = this.runner.spawn(command, args);
     } catch (err) {
-      const error = err instanceof Error ? err : new Error(String(err));
+      const error = toError(err);
       this.emit("launch-error", { app, error });
       throw error;
     }
     const entry: RunningApp = {
       proc,
+      type,
       handle: null,
       stopping: false,
       launching: true,
+      returnTo,
       unsubscribe: () => {},
     };
     entry.unsubscribe = proc.onExit((exit) => this.handleExit(app, entry, exit));
@@ -476,7 +1021,11 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     for (;;) {
       const stillTracked = this.running.has(app);
       // Steam tray hand-off: the spawned stub can exit cleanly (code 0) while Big Picture opens in the existing instance.
-      const allowHandOffLookup = app === "steam" && launchingEntry !== undefined && this.getActiveApp() === "steam";
+      // `uri` apps: the OS opener exits right away; the app window shows up on its own.
+      const allowHandOffLookup =
+        (app === "steam" || launchingEntry?.type === "uri") &&
+        launchingEntry !== undefined &&
+        this.getActiveApp() === app;
       if (!stillTracked && !allowHandOffLookup) return false;
       const handle = stillTracked ? this.resolveWindow(app) : this.findWindowByMatcher(app);
       if (handle !== null) {
@@ -528,23 +1077,44 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     this.running.delete(app);
     entry.proc.kill();
     this.emit("exited", { app, code: null, signal: "SIGTERM", unexpected: false });
+    this.afterExit({
+      app,
+      type: entry.type,
+      code: null,
+      signal: "SIGTERM",
+      unexpected: false,
+      clean: false,
+      returnTo: entry.returnTo,
+    });
     if (this.getActiveApp() === app && app !== "launcher" && !this.disposed) {
-      await this.doLaunch("launcher");
+      await this.returnAfterExit(entry.returnTo);
     }
+  }
+
+  /** Switches to the `return_to` target of an exited app; falls back to the launcher if that fails. */
+  private async returnAfterExit(target: AppId): Promise<AppId> {
+    if (target !== "launcher") {
+      try {
+        await this.doLaunch(target);
+        return target;
+      } catch (err) {
+        this.emit("launch-error", { app: target, error: toError(err) });
+      }
+    }
+    await this.doLaunch("launcher");
+    return "launcher";
   }
 
   private handleExit(app: AppId, entry: RunningApp, exit: ProcessExit): void {
     if (this.running.get(app) !== entry) return; // already replaced / stopped
     this.running.delete(app);
     entry.unsubscribe();
-    // Steam often hands off `-gamepadui` to an already-running tray instance and exits with code 0.
-    const isSteamHandOff =
-      app === "steam" &&
-      !entry.stopping &&
-      exit.code === 0 &&
-      !exit.error &&
-      (entry.launching || this.findWindowByMatcher("steam") !== null);
-    const unexpected = !entry.stopping && !isSteamHandOff;
+    // Steam often hands off `-gamepadui` to an already-running tray instance and exits with code 0. The OS opener
+    // of a `uri` app always exits right away (explorer.exe even with code 1 on success).
+    const steamHandOff =
+      app === "steam" && exit.code === 0 && (entry.launching || this.findWindowByMatcher("steam") !== null);
+    const isHandOff = !entry.stopping && !exit.error && (entry.type === "uri" || steamHandOff);
+    const unexpected = !entry.stopping && !isHandOff;
     const info: AppExitInfo = {
       app,
       code: exit.code,
@@ -553,33 +1123,45 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       ...(exit.error ? { error: exit.error } : {}),
     };
     this.emit("exited", info);
+    // A hand-off is not the end of the app (its window lives on in another process).
+    if (!isHandOff) {
+      this.afterExit({
+        app,
+        type: entry.type,
+        code: exit.code,
+        signal: exit.signal,
+        unexpected,
+        clean: exit.code === 0 && exit.signal === null && !exit.error,
+        returnTo: entry.returnTo,
+      });
+    }
     if (!unexpected || this.disposed) return;
     this.emit("crashed", info);
     if (this.getActiveApp() !== app) return;
-    void this.enqueue(() => this.recover(app)).catch((err) => {
-      this.emit("launch-error", {
-        app: "launcher",
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
+    void this.enqueue(() => this.recover(app, entry.returnTo)).catch((err) => {
+      this.emit("launch-error", { app: "launcher", error: toError(err) });
     });
   }
 
-  /** The active app died: fall back to the launcher and fix state/focus. */
-  private async recover(crashed: AppId): Promise<void> {
+  /** The active app exited: return to its `return_to` target (default the launcher) and fix state/focus. */
+  private async recover(crashed: AppId, returnTo: AppId = "launcher"): Promise<void> {
     if (this.getActiveApp() !== crashed || this.running.has(crashed)) return;
-    if (crashed === "launcher") {
-      if (this.opts.restartLauncherOnCrash === false) return;
-      const now = Date.now();
-      const windowMs = this.opts.launcherRestartWindowMs ?? 60_000;
-      while (this.launcherRestarts.length > 0 && now - this.launcherRestarts[0]! > windowMs) {
-        this.launcherRestarts.shift();
-      }
-      if (this.launcherRestarts.length >= (this.opts.maxLauncherRestarts ?? 3)) {
-        this.focusGuard.setTarget(null);
-        return;
-      }
-      this.launcherRestarts.push(now);
+    if (crashed !== "launcher") {
+      const fallback = await this.returnAfterExit(returnTo);
+      this.emit("recovered", { crashed, fallback });
+      return;
     }
+    if (this.opts.restartLauncherOnCrash === false) return;
+    const now = Date.now();
+    const windowMs = this.opts.launcherRestartWindowMs ?? 60_000;
+    while (this.launcherRestarts.length > 0 && now - this.launcherRestarts[0]! > windowMs) {
+      this.launcherRestarts.shift();
+    }
+    if (this.launcherRestarts.length >= (this.opts.maxLauncherRestarts ?? 3)) {
+      this.focusGuard.setTarget(null);
+      return;
+    }
+    this.launcherRestarts.push(now);
     await this.doLaunch("launcher");
     this.emit("recovered", { crashed, fallback: "launcher" });
   }

@@ -58,6 +58,9 @@ describe("createDaemon (simulate mode)", () => {
   it("reconciles the VPN state on start: tunnel still running, ip_insights_url unreachable", async () => {
     const config = testConfig();
     const d = make({
+      // "dev" honours the configured vpn.mode on every OS; the Windows default ("user") would route through
+      // the NordVPN CLI instead and make this test platform-dependent.
+      installMode: "dev",
       config: { ...config, vpn: { ...config.vpn, mode: "wireguard_service" as const } },
       vpnRunner: {
         run: async (command, args) =>

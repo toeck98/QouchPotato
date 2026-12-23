@@ -18,6 +18,7 @@ import {
   Power,
   RotateCcw,
   Search,
+  Settings2,
   ShieldCheck,
   ShieldOff,
   SkipBack,
@@ -44,6 +45,7 @@ import {
 } from "@qouchpotato/ui-core";
 import { BluetoothView } from "./BluetoothView";
 import { exchangePairingCode, PairingForm, pairingErrorMessage } from "./PairingForm";
+import { SystemView } from "./SystemView";
 import { haptic, useDaemon } from "./useDaemon";
 import type { AmbilightMode, AppId, RemoteKey } from "./types";
 
@@ -270,7 +272,7 @@ function RemoteApp({
 }) {
   const d = useDaemon();
   const { state, connected } = d;
-  const [page, setPage] = useState<"remote" | "bluetooth">("remote");
+  const [page, setPage] = useState<"remote" | "bluetooth" | "system">("remote");
   const [padMode, setPadMode] = useState<"dpad" | "touch">("dpad");
   const [text, setText] = useState("");
   const [sliderValue, setSliderValue] = useState<number | null>(null);
@@ -331,7 +333,7 @@ function RemoteApp({
       </header>
 
       {/* Page navigation */}
-      <nav aria-label="Ansicht wechseln" className={`grid grid-cols-2 gap-2 ${d.unauthorized ? "hidden" : ""}`}>
+      <nav aria-label="Ansicht wechseln" className={`grid grid-cols-3 gap-2 ${d.unauthorized ? "hidden" : ""}`}>
         <Btn
           onPress={() => setPage("remote")}
           className={page === "remote" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
@@ -343,6 +345,12 @@ function RemoteApp({
           className={page === "bluetooth" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
         >
           <Bluetooth className="h-5 w-5" /> Bluetooth
+        </Btn>
+        <Btn
+          onPress={() => setPage("system")}
+          className={page === "system" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
+        >
+          <Settings2 className="h-5 w-5" /> System
         </Btn>
       </nav>
 
@@ -359,6 +367,8 @@ function RemoteApp({
           onRemove={d.btRemove}
           onObserve={d.btObserve}
         />
+      ) : page === "system" ? (
+        <SystemView client={d.client} />
       ) : (
         <>
           {/* App switcher */}

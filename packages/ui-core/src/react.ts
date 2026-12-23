@@ -81,8 +81,12 @@ export interface UseDaemonOptions {
   token?: string | null;
   /** Text shown when the daemon rejects the token (401 / `BYE token_revoked`). */
   unauthorizedMessage?: string;
-  /** Daemon → UI commands (e.g. the blue remote key toggles the launcher's VPN overlay). */
-  onUiCommand?: (command: UiCommand) => void;
+  /**
+   * Daemon → UI commands (e.g. the blue remote key toggles the launcher's VPN overlay). Commands with a
+   * `request_id` (`PREVIEW_RELEASE`) are acknowledged with `UI_ACK` once the handler returned (or its promise
+   * settled) – only UIs that register a handler acknowledge.
+   */
+  onUiCommand?: (command: UiCommand) => void | Promise<void>;
   /** Reconnect immediately when the page becomes visible again (phones suspend background sockets). */
   reconnectOnVisible?: boolean;
   /** WebSocket protocol to negotiate (default 2). */
@@ -173,9 +177,25 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
     const unauthorized = () => optionsRef.current.unauthorizedMessage ?? DAEMON_UNAUTHORIZED;
     const off = client.onEvent((event) => {
       switch (event.type) {
-        case "ui_command":
-          optionsRef.current.onUiCommand?.(event.command);
+        case "ui_command": {
+          const handler = optionsRef.current.onUiCommand;
+          if (!handler) break;
+          // `null` (not `undefined`): the handler may return nothing; Promise.resolve() treats both alike.
+          let result: unknown = null;
+          try {
+            result = handler(event.command);
+          } catch (e) {
+            console.error("[useDaemon] onUiCommand threw:", e);
+          }
+          const { requestId, command } = event;
+          if (requestId) {
+            const ack = (): void => {
+              client.ackUiCommand(requestId, command);
+            };
+            Promise.resolve(result).then(ack, ack);
+          }
           break;
+        }
         case "error":
           reportError(event.message ?? event.error ?? UNKNOWN_ERROR);
           break;

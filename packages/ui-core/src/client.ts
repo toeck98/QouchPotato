@@ -61,7 +61,8 @@ export interface DaemonSnapshot {
 }
 
 export type DaemonEvent =
-  | { type: "ui_command"; command: UiCommand }
+  /** `requestId`: the daemon expects a `UI_ACK` (see {@link DaemonClient.ackUiCommand}). */
+  | { type: "ui_command"; command: UiCommand; requestId?: string }
   /** Daemon `ERROR` push; `message`/`error` are `null` when missing or blank. */
   | { type: "error"; error: string | null; message: string | null }
   /** `GET /api/v1/state` answered 401: the token is missing or wrong. */
@@ -263,9 +264,19 @@ export class DaemonClient {
   /** Capabilities from `HELLO_ACK`, else `GET /api/v1/capabilities` (cached in the snapshot). */
   async fetchCapabilities(): Promise<CapabilitiesResponse> {
     if (this.snapshot.capabilities) return this.snapshot.capabilities;
+    return this.refreshCapabilities();
+  }
+
+  /** Always re-reads `GET /api/v1/capabilities` (e.g. when the „Funktionen“ view opens) and updates the snapshot. */
+  async refreshCapabilities(): Promise<CapabilitiesResponse> {
     const caps = await this.http.get<CapabilitiesResponse>("/api/v1/capabilities");
     if (isObject(caps)) this.update({ capabilities: caps });
     return caps;
+  }
+
+  /** Acknowledges a UI command that carried a `request_id` (e.g. `PREVIEW_RELEASE`). `false` if not sent. */
+  ackUiCommand(requestId: string, command?: UiCommand): boolean {
+    return this.send({ type: "UI_ACK", request_id: requestId, ...(command ? { command } : {}) });
   }
 
   // ---- internals -------------------------------------------------------------------
@@ -437,11 +448,9 @@ export class DaemonClient {
         this.emit({ type: "error", error: nonBlank(p["error"]), message: nonBlank(p["message"]) });
         return;
       }
-      case "UI_COMMAND": {
-        const command = isObject(msg["payload"]) ? msg["payload"]["command"] : undefined;
-        if (isUiCommand(command)) this.emit({ type: "ui_command", command });
+      case "UI_COMMAND":
+        this.emitUiCommand(msg["payload"]);
         return;
-      }
       case "HELLO_ACK": {
         this.awaitingAck = false;
         const version = msg["protocol_version"] === 2 ? 2 : 1;
@@ -467,8 +476,7 @@ export class DaemonClient {
         const name = msg["name"];
         if (typeof name !== "string") return;
         if (name === UI_COMMAND_EVENT) {
-          const command = isObject(msg["payload"]) ? msg["payload"]["command"] : undefined;
-          if (isUiCommand(command)) this.emit({ type: "ui_command", command });
+          this.emitUiCommand(msg["payload"]);
           return;
         }
         this.emit({ type: "event", name, payload: msg["payload"] });
@@ -485,6 +493,13 @@ export class DaemonClient {
       default:
         return; /* PONG and unknown future messages */
     }
+  }
+
+  /** `UI_COMMAND.payload` (v1) / `EVENT ui_command` payload (v2); unknown commands are ignored. */
+  private emitUiCommand(payload: unknown): void {
+    if (!isObject(payload) || !isUiCommand(payload["command"])) return;
+    const requestId = nonBlank(payload["request_id"]);
+    this.emit({ type: "ui_command", command: payload["command"], ...(requestId ? { requestId } : {}) });
   }
 
   private onPatch(ws: WebSocketLike, msg: Obj): void {

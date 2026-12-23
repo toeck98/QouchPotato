@@ -17,8 +17,11 @@ export const DAEMON_URL: string =
   (import.meta.env.VITE_DAEMON_URL as string | undefined)?.replace(/\/+$/, "") || window.location.origin;
 
 export interface UseDaemonOptions {
-  /** Called for daemon → UI commands (e.g. the blue remote key toggles the VPN overlay). */
-  onUiCommand?: (command: UiCommand) => void;
+  /**
+   * Called for daemon → UI commands (e.g. the blue remote key toggles the VPN overlay). `PREVIEW_RELEASE` is
+   * acknowledged (`UI_ACK`) automatically once the handler returned / its promise settled.
+   */
+  onUiCommand?: (command: UiCommand) => void | Promise<void>;
 }
 
 /** Live daemon connection: WebSocket (/ws, protocol v2 with v1 fallback) + initial REST state. */

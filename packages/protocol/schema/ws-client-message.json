@@ -122,6 +122,31 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "command": {
+              "enum": [
+                "toggle_vpn_overlay",
+                "PREVIEW_RELEASE"
+              ],
+              "type": "string"
+            },
+            "request_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "UI_ACK",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
         }
       ]
     },

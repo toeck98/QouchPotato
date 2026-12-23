@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { QouchPotatoConfig } from "../config/index.js";
+import type { InstallMode } from "../core/install-context.js";
+import { type BrokerClient, BrokerError, isBrokerUnreachable } from "../platform/broker-client.js";
 import type { StateStore } from "../state/state-store.js";
 import type { VpnMode, VpnState } from "../state/types.js";
 
@@ -11,8 +14,37 @@ import type { VpnMode, VpnState } from "../state/types.js";
  * - `wireguard_service`: silent NordLynx tunnel via `wireguard.exe /installtunnelservice`
  * - `nordvpn_cli`      : fallback via `NordVPN.exe -c -g <Country>` (+ focus restore)
  *
- * Everything with side effects (subprocesses, HTTP, file access, sleeping) is injectable.
+ * Install-mode aware execution (PR 12, only when `installMode` is passed and `vpn.mode` is `wireguard_service`):
+ * - `system` + `BrokerClient`: the elevated tunnel service is driven by the QouchPotatoBroker
+ *   (`vpn_connect` / `vpn_disconnect` / `vpn_status`); an unreachable broker (or a broker build without VPN
+ *   support) falls back to the NordVPN CLI.
+ * - `user` (or `system` without broker): installing a tunnel service needs elevation, so the non-elevated NordVPN
+ *   CLI is used. Without the CLI the service reports `unavailable` with a reason – it never asks for elevation.
+ * - `dev` / no install mode: exactly the configured `vpn.mode` (PR 05 behaviour).
+ *
+ * Everything with side effects (subprocesses, HTTP, file access, sleeping, the broker) is injectable.
  */
+
+/** How VPN commands are executed right now. */
+export type VpnBackend = "broker" | "wireguard_service" | "nordvpn_cli" | "none";
+
+export interface VpnBackendInfo {
+  backend: VpnBackend;
+  available: boolean;
+  /** Works, but not the preferred way (CLI instead of the WireGuard service). */
+  degraded: boolean;
+  /** Human-readable explanation (German, shown in the UIs) for degraded / unavailable backends. */
+  reason?: string;
+}
+
+/** Execution plan derived from install mode, config and broker presence. */
+type VpnPlan = "legacy" | "broker" | "cli";
+
+export const VPN_REASON_USER_MODE =
+  "Benutzer-Modus: VPN über die NordVPN-App; WireGuard-Dienst nur im System-Modus mit QouchPotatoBroker";
+export const VPN_REASON_BROKER_DOWN = "QouchPotatoBroker nicht erreichbar – VPN über die NordVPN-App";
+export const VPN_REASON_NO_BACKEND =
+  "Weder QouchPotatoBroker noch die NordVPN-App verfügbar – VPN-Steuerung nicht möglich";
 
 // ---------------------------------------------------------------------------
 // Injectable abstractions
@@ -268,7 +300,7 @@ export function parseIpInsights(data: unknown): IpInsights {
 // Service
 // ---------------------------------------------------------------------------
 
-export type NordVpnErrorCode = "unknown_country" | "command_failed" | "disposed";
+export type NordVpnErrorCode = "unknown_country" | "command_failed" | "disposed" | "unavailable";
 
 export class NordVpnError extends Error {
   constructor(
@@ -306,6 +338,14 @@ export interface NordVpnDeps {
   commandTimeoutMs?: number;
   requestTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Install mode (`InstallContext.mode`). Absent: the configured `vpn.mode` is executed as is (PR 05 behaviour).
+   */
+  installMode?: InstallMode;
+  /** Privileged broker for `system` installs (`NamedPipeBrokerClient` / `SimulatedBrokerClient`). */
+  broker?: BrokerClient | null;
+  /** Is the NordVPN CLI installed? Default: `vpn.cli.executable` exists. */
+  cliAvailable?: () => boolean;
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -324,9 +364,14 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
   private readonly commandTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly installMode: InstallMode | undefined;
+  private readonly broker: BrokerClient | null;
+  private readonly cliAvailable: () => boolean;
 
   private queue: Promise<unknown> = Promise.resolve();
   private activeTunnel: string | null = null;
+  /** Backend that executed the last successful connect/disconnect/reconcile (`null`: none yet). */
+  private lastBackend: VpnBackend | null = null;
   private disposed = false;
 
   constructor(config: Pick<QouchPotatoConfig, "vpn">, deps: NordVpnDeps) {
@@ -344,11 +389,91 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
     this.commandTimeoutMs = deps.commandTimeoutMs ?? 60_000;
     this.requestTimeoutMs = deps.requestTimeoutMs ?? 8000;
     this.sleep = deps.sleep ?? defaultSleep;
+    this.installMode = deps.installMode;
+    this.broker = deps.broker ?? null;
+    this.cliAvailable = deps.cliAvailable ?? (() => existsSync(this.vpn.cli.executable));
     this.state.updateVpn({ provider: "nordvpn", mode: this.vpn.mode });
   }
 
   get mode(): VpnMode {
     return this.vpn.mode;
+  }
+
+  /** Backend that executed the last successful VPN command (`null` until the first one). */
+  get activeBackend(): VpnBackend | null {
+    return this.lastBackend;
+  }
+
+  /**
+   * Which backend VPN commands would use right now, and why (for capabilities / diagnostics). Asks the broker
+   * for its status (short timeout inside the client); never throws.
+   */
+  async describeBackend(): Promise<VpnBackendInfo> {
+    const plan = this.plan();
+    if (plan === "legacy") {
+      if (this.vpn.mode === "wireguard_service")
+        return { backend: "wireguard_service", available: true, degraded: false };
+      const cli = this.safeCliAvailable();
+      return cli
+        ? { backend: "nordvpn_cli", available: true, degraded: false }
+        : { backend: "none", available: false, degraded: false, reason: "NordVPN-App (CLI) nicht gefunden" };
+    }
+    if (plan === "broker" && (await this.brokerReachable())) {
+      return { backend: "broker", available: true, degraded: false };
+    }
+    if (this.safeCliAvailable()) {
+      return {
+        backend: "nordvpn_cli",
+        available: true,
+        degraded: true,
+        reason: plan === "broker" ? VPN_REASON_BROKER_DOWN : VPN_REASON_USER_MODE,
+      };
+    }
+    return { backend: "none", available: false, degraded: false, reason: VPN_REASON_NO_BACKEND };
+  }
+
+  private plan(): VpnPlan {
+    if (this.installMode === undefined || this.installMode === "dev" || this.vpn.mode !== "wireguard_service") {
+      return "legacy";
+    }
+    return this.installMode === "system" && this.broker ? "broker" : "cli";
+  }
+
+  private safeCliAvailable(): boolean {
+    try {
+      return this.cliAvailable();
+    } catch {
+      return false;
+    }
+  }
+
+  private async brokerReachable(): Promise<boolean> {
+    try {
+      return (await this.broker?.isAvailable()) ?? false;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Broker errors that mean "use the CLI instead" (not installed / not running / no VPN support in this build). */
+  private static brokerFallsBack(err: unknown): boolean {
+    return isBrokerUnreachable(err) || (err instanceof BrokerError && err.code === "not_supported");
+  }
+
+  /** Throws `unavailable` (with the reason) if the CLI fallback is not installed. */
+  private requireCli(plan: VpnPlan): void {
+    if (this.safeCliAvailable()) return;
+    const error = new NordVpnError(
+      "unavailable",
+      plan === "broker" ? VPN_REASON_NO_BACKEND : `${VPN_REASON_USER_MODE} – die NordVPN-App wurde nicht gefunden`,
+    );
+    this.emit("vpn_error", error);
+    throw error;
+  }
+
+  private warnFallback(err: unknown): void {
+    const msg = err instanceof Error ? err.message : String(err);
+    this.emit("vpn_error", new Error(`QouchPotatoBroker unusable (${msg}); falling back to the NordVPN CLI`));
   }
 
   get countries(): readonly string[] {
@@ -419,7 +544,10 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
   reconcile(): Promise<VpnState | null> {
     return this.enqueue(async () => {
       let tunnelCountry: string | null = null;
-      if (this.vpn.mode === "wireguard_service") {
+      const plan = this.plan();
+      if (plan === "broker") {
+        tunnelCountry = await this.findBrokerTunnelCountry();
+      } else if (this.vpn.mode === "wireguard_service" && plan === "legacy") {
         tunnelCountry = await this.findRunningTunnelCountry();
       }
       const insights = await this.fetchInsights();
@@ -437,6 +565,32 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
       }
       return insights ? this.applyInsights(insights) : null;
     });
+  }
+
+  /**
+   * Broker `vpn_status`: the configured country whose tunnel is up (adopted as `activeTunnel`). An unreachable
+   * broker falls back to the (non-elevated) service manager query.
+   */
+  private async findBrokerTunnelCountry(): Promise<string | null> {
+    try {
+      const status = await this.broker!.vpnStatus();
+      this.lastBackend = "broker";
+      if (!status.connected || typeof status.profile !== "string") return null;
+      for (const country of this.vpn.countries) {
+        const tunnel = tunnelNameFromConfigPath(buildWireguardConfigPath(this.vpn.wireguard, country));
+        if (tunnel === status.profile) {
+          this.activeTunnel = tunnel;
+          return country;
+        }
+      }
+      return null;
+    } catch (err) {
+      if (!NordVpnService.brokerFallsBack(err)) {
+        this.emit("vpn_error", err instanceof Error ? err : new Error(String(err)));
+        return null;
+      }
+      return this.findRunningTunnelCountry();
+    }
   }
 
   /** Country whose WireGuard tunnel service is currently RUNNING (adopted as `activeTunnel`), if any. */
@@ -499,6 +653,21 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
   }
 
   private async doConnect(country: string): Promise<VpnState> {
+    const plan = this.plan();
+    if (plan !== "legacy") {
+      if (plan === "broker" && (await this.connectViaBroker(country))) {
+        const result = await this.settleStatus(true, country);
+        this.emit("connected", country);
+        return result;
+      }
+      this.requireCli(plan);
+      await this.cliCommand(["-c", "-g", country]);
+      this.activeTunnel = null;
+      this.lastBackend = "nordvpn_cli";
+      const result = await this.settleStatus(true, country);
+      this.emit("connected", country);
+      return result;
+    }
     if (this.vpn.mode === "wireguard_service") {
       const wg = this.vpn.wireguard.executable;
       const confPath = buildWireguardConfigPath(this.vpn.wireguard, country);
@@ -530,18 +699,70 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
         this.activeTunnel = tunnel;
       }
     } else {
-      try {
-        await this.exec(this.vpn.cli.executable, ["-c", "-g", country]);
-      } finally {
-        await this.restoreFocus();
-      }
+      await this.cliCommand(["-c", "-g", country]);
     }
+    this.lastBackend = this.vpn.mode;
     const result = await this.settleStatus(true, country);
     this.emit("connected", country);
     return result;
   }
 
+  /** NordVPN CLI command followed by the focus restore (the app pops up a window). */
+  private async cliCommand(args: string[]): Promise<void> {
+    try {
+      await this.exec(this.vpn.cli.executable, args);
+    } finally {
+      await this.restoreFocus();
+    }
+  }
+
+  /** `vpn_connect` through the broker. `false`: the broker is unusable → the caller falls back to the CLI. */
+  private async connectViaBroker(country: string): Promise<boolean> {
+    const tunnel = tunnelNameFromConfigPath(buildWireguardConfigPath(this.vpn.wireguard, country));
+    try {
+      await this.broker!.vpnConnect(tunnel);
+    } catch (err) {
+      if (NordVpnService.brokerFallsBack(err)) {
+        this.warnFallback(err);
+        return false;
+      }
+      throw this.fail(`Broker vpn_connect ${tunnel} failed: ${(err as Error).message}`);
+    }
+    this.activeTunnel = tunnel;
+    this.lastBackend = "broker";
+    return true;
+  }
+
+  /** `vpn_disconnect` through the broker. `false`: the broker is unusable → the caller falls back to the CLI. */
+  private async disconnectViaBroker(): Promise<boolean> {
+    try {
+      await this.broker!.vpnDisconnect();
+    } catch (err) {
+      if (NordVpnService.brokerFallsBack(err)) {
+        this.warnFallback(err);
+        return false;
+      }
+      throw this.fail(`Broker vpn_disconnect failed: ${(err as Error).message}`);
+    }
+    this.activeTunnel = null;
+    this.lastBackend = "broker";
+    return true;
+  }
+
   private async doDisconnect(): Promise<VpnState> {
+    const plan = this.plan();
+    if (plan !== "legacy") {
+      // A CLI connection (fallback) is also torn down by the CLI.
+      const viaBroker = plan === "broker" && this.lastBackend !== "nordvpn_cli" && (await this.disconnectViaBroker());
+      if (!viaBroker) {
+        this.requireCli(plan);
+        await this.cliCommand(["-d"]);
+        this.lastBackend = "nordvpn_cli";
+      }
+      const result = await this.settleStatus(false, null);
+      this.emit("disconnected");
+      return result;
+    }
     if (this.vpn.mode === "wireguard_service") {
       const known = this.state.getState().vpn.country;
       const tunnel =
@@ -552,12 +773,9 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
       if (tunnel !== null) await this.exec(this.vpn.wireguard.executable, ["/uninstalltunnelservice", tunnel]);
       this.activeTunnel = null;
     } else {
-      try {
-        await this.exec(this.vpn.cli.executable, ["-d"]);
-      } finally {
-        await this.restoreFocus();
-      }
+      await this.cliCommand(["-d"]);
     }
+    this.lastBackend = this.vpn.mode;
     const result = await this.settleStatus(false, null);
     this.emit("disconnected");
     return result;
