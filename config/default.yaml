@@ -69,8 +69,7 @@ cec:
   enabled: true
   client_executable: "C:\\Program Files (x86)\\Pulse-Eight\\USB-CEC Adapter\\cec-client.exe"
   com_port: ""            # leer = Auto-Erkennung, sonst z.B. "COM3"
-  device_name: "QouchPotato"
-  osd_name: "QouchPotato"
+  osd_name: "QouchPotato"  # Name, den cec-client im TV-Menü anzeigt (device_name ist nur noch Legacy-Fallback)
   hdmi_port: 1            # HDMI-Eingang am TV, an dem der HTPC hängt
   base_device: 0          # 0 = TV
   power_on_tv_on_start: false
@@ -132,6 +131,21 @@ bluetooth:
   enabled: true
   poll_interval_ms: 5000
   scan_duration_ms: 20000
+
+# ---------------------------------------------------------------------------
+# Media-Telemetrie (Windows SMTC + optional Jellyfin-Server-Sessions)
+# Speist media.* im State (Titel, Position, Play/Pause) für UIs, MQTT und Ambilight-Auto-Sync.
+# ---------------------------------------------------------------------------
+media:
+  enabled: true
+  poll_interval_ms: 2000
+  smtc:
+    enabled: true
+  jellyfin:
+    enabled: false
+    server_url: ""            # z.B. "http://192.168.1.10:8096" (leer = deaktiviert)
+    api_key: ""               # optional; überschreibbar per QOUCHPOTATO_JELLYFIN_API_KEY
+    device_name: "QouchPotato" # optionaler Filter für /Sessions (DeviceName/Client)
 
 # ---------------------------------------------------------------------------
 # MQTT / Home Assistant Auto-Discovery

@@ -103,6 +103,117 @@ describe("AppManager", () => {
     ]);
   });
 
+  describe("YouTube user_agent / url overrides win over pre-set flags", () => {
+    const withYoutube = (patch: Partial<QouchPotatoConfig["apps"]["youtube"]>): QouchPotatoConfig => {
+      const cfg = structuredClone(config);
+      Object.assign(cfg.apps.youtube, patch);
+      return cfg;
+    };
+    const countFlag = (args: readonly string[], name: string): number =>
+      args.filter((a) => a === name || a.startsWith(`${name}=`)).length;
+
+    it("an overridden apps.youtube.user_agent replaces the --user-agent from the default flags", () => {
+      // config comes from default.yaml, whose flags already carry the Tizen --user-agent / --app
+      expect(config.apps.youtube.flags.some((f) => f.startsWith("--user-agent="))).toBe(true);
+      const cfg = withYoutube({ user_agent: "Custom-UA/1.0" });
+      const { args } = buildYoutubeCommand(cfg);
+      expect(args).toContain("--user-agent=Custom-UA/1.0");
+      expect(args.some((a) => a.includes("Tizen"))).toBe(false);
+      expect(countFlag(args, "--user-agent")).toBe(1);
+      // everything else of the default flags is untouched
+      for (const f of config.apps.youtube.flags.filter((f) => !f.startsWith("--user-agent="))) expect(args).toContain(f);
+    });
+
+    it("an overridden apps.youtube.url replaces the --app from the default flags", () => {
+      const cfg = withYoutube({ url: "https://www.youtube.com/tv?env_forceFullAnimation=1" });
+      const { args } = buildYoutubeCommand(cfg);
+      expect(args).toContain("--app=https://www.youtube.com/tv?env_forceFullAnimation=1");
+      expect(args).not.toContain("--app=https://www.youtube.com/tv");
+      expect(countFlag(args, "--app")).toBe(1);
+    });
+
+    it("keeps the position of the replaced flag and still launches with the override", async () => {
+      const cfg = withYoutube({ user_agent: "Custom-UA/1.0", url: "https://example.com/tv" });
+      const idx = cfg.apps.youtube.flags.findIndex((f) => f.startsWith("--user-agent="));
+      const { args } = buildYoutubeCommand(cfg);
+      expect(args[idx]).toBe("--user-agent=Custom-UA/1.0"); // --kiosk is already part of the default flags
+      const custom = new AppManager({ config: cfg, state, windows, runner, options: { ...FAST } });
+      await custom.launch("youtube");
+      expect(runner.last().args).toContain("--user-agent=Custom-UA/1.0");
+      expect(runner.last().args).toContain("--app=https://example.com/tv");
+      await custom.dispose();
+    });
+
+    it("replaces the two-argument forms `--user-agent <value>` and `--app <value>` including their value", () => {
+      const cfg = withYoutube({
+        user_agent: "New-UA",
+        url: "https://new.example/tv",
+        flags: ["--kiosk", "--user-agent", "Old UA/1.0 (X11)", "--no-first-run", "--app", "https://old.example/tv"],
+      });
+      expect(buildYoutubeCommand(cfg).args).toEqual([
+        "--kiosk",
+        "--user-agent=New-UA",
+        "--no-first-run",
+        "--app=https://new.example/tv",
+      ]);
+    });
+
+    it("collapses duplicates and mixed forms into one flag each", () => {
+      const cfg = withYoutube({
+        user_agent: "UA",
+        url: "https://y.example/tv",
+        flags: [
+          "--user-agent=one",
+          "--app=https://a.example",
+          "--user-agent",
+          "two",
+          "--app",
+          "https://b.example",
+          "--user-agent=three",
+          "--kiosk",
+        ],
+      });
+      const { args } = buildYoutubeCommand(cfg);
+      expect(args).toEqual(["--user-agent=UA", "--app=https://y.example/tv", "--kiosk"]);
+    });
+
+    it("a bare flag at the end or followed by another flag does not swallow an unrelated argument", () => {
+      const cfg = withYoutube({
+        user_agent: "UA",
+        url: "https://y.example/tv",
+        flags: ["--kiosk", "--user-agent", "--no-first-run", "--app"],
+      });
+      expect(buildYoutubeCommand(cfg).args).toEqual([
+        "--kiosk",
+        "--user-agent=UA",
+        "--no-first-run",
+        "--app=https://y.example/tv",
+      ]);
+    });
+
+    it("does not touch similarly named flags and drops a redundant positional copy of the URL", () => {
+      const cfg = withYoutube({
+        user_agent: "UA",
+        url: "https://y.example/tv",
+        flags: ["--kiosk", "--user-agent-client-hints", "--application-name=x", "https://y.example/tv"],
+      });
+      expect(buildYoutubeCommand(cfg).args).toEqual([
+        "--kiosk",
+        "--user-agent-client-hints",
+        "--application-name=x",
+        "--user-agent=UA",
+        "--app=https://y.example/tv",
+      ]);
+    });
+
+    it("uses a custom browser executable and leaves the config untouched", () => {
+      const cfg = withYoutube({ user_agent: "UA" });
+      const before = structuredClone(cfg.apps.youtube);
+      expect(buildYoutubeCommand(cfg, "chromium").command).toBe("chromium");
+      expect(cfg.apps.youtube).toEqual(before);
+    });
+  });
+
   it("launches Jellyfin Media Player with --tv --fullscreen", async () => {
     await mgr.launch("jellyfin");
     const { command, args } = runner.last();

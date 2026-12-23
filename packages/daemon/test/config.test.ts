@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_CONFIG_PATH, deepMerge, loadConfig, parseConfig } from "../src/index.js";
+import { ConfigError, DEFAULT_CONFIG_PATH, applyConfigDefaults, deepMerge, loadConfig, parseConfig } from "../src/index.js";
 
 let dir: string;
 beforeAll(() => {
@@ -156,6 +156,94 @@ describe("Config: auth token, CORS origins and launcher auto-launch", () => {
     expect(() => loadConfig({ path: write("t3.yaml", "apps:\n  launcher:\n    auto_launch: yes please\n") })).toThrowError(
       /apps\.launcher\.auto_launch/,
     );
+  });
+});
+
+describe("Config: media section", () => {
+  it("default.yaml enables SMTC and keeps Jellyfin disabled", () => {
+    expect(loadConfig().media).toEqual({
+      enabled: true,
+      poll_interval_ms: 2000,
+      smtc: { enabled: true },
+      jellyfin: { enabled: false, server_url: "", api_key: "", device_name: "QouchPotato" },
+    });
+  });
+
+  it("merges a partial override over the defaults", () => {
+    const file = write(
+      "media.yaml",
+      'media:\n  poll_interval_ms: 500\n  jellyfin:\n    enabled: true\n    server_url: "http://192.168.1.10:8096"\n    api_key: abc\n',
+    );
+    const cfg = loadConfig({ path: file });
+    expect(cfg.media.poll_interval_ms).toBe(500);
+    expect(cfg.media.smtc.enabled).toBe(true);
+    expect(cfg.media.jellyfin).toEqual({
+      enabled: true,
+      server_url: "http://192.168.1.10:8096",
+      api_key: "abc",
+      device_name: "QouchPotato",
+    });
+  });
+
+  it("a config without any media section (older files / embedders) falls back to the defaults", () => {
+    const raw = structuredClone(loadConfig()) as unknown as Record<string, unknown>;
+    delete raw["media"];
+    expect(parseConfig(raw).media).toEqual(loadConfig().media);
+    // partially given sections too
+    raw["media"] = { jellyfin: { enabled: true } };
+    expect(parseConfig(raw).media).toMatchObject({
+      enabled: true,
+      smtc: { enabled: true },
+      jellyfin: { enabled: true, server_url: "", device_name: "QouchPotato" },
+    });
+  });
+
+  it.each([
+    ["server_url without scheme", "media:\n  jellyfin:\n    server_url: jf.local:8096\n", /media\.jellyfin\.server_url/],
+    ["server_url with a non-http scheme", "media:\n  jellyfin:\n    server_url: ftp://jf\n", /media\.jellyfin\.server_url/],
+    ["a too small poll interval", "media:\n  poll_interval_ms: 100\n", /media\.poll_interval_ms/],
+    ["a fractional poll interval", "media:\n  poll_interval_ms: 500.5\n", /media\.poll_interval_ms/],
+    ["a mistyped flag", "media:\n  smtc:\n    enabled: maybe\n", /media\.smtc\.enabled/],
+    ["unknown keys in media", "media:\n  pol_interval_ms: 1000\n", /pol_interval_ms/],
+    ["unknown keys in media.jellyfin", "media:\n  jellyfin:\n    token: x\n", /token/],
+    ["a non-string api_key", "media:\n  jellyfin:\n    api_key: 1234\n", /media\.jellyfin\.api_key/],
+  ])("rejects %s", (_label, yaml, pattern) => {
+    expect(() => loadConfig({ path: write(`media-bad-${Math.random()}.yaml`, yaml) })).toThrowError(pattern);
+  });
+
+  it("accepts an empty and an https server_url", () => {
+    expect(loadConfig({ path: write("m-empty.yaml", 'media:\n  jellyfin:\n    server_url: ""\n') }).media.jellyfin.server_url).toBe("");
+    const cfg = loadConfig({ path: write("m-https.yaml", 'media:\n  jellyfin:\n    server_url: "https://jf.example.org"\n') });
+    expect(cfg.media.jellyfin.server_url).toBe("https://jf.example.org");
+  });
+
+  it("applyConfigDefaults fills a missing or partial media section of hand-built configs", () => {
+    const full = loadConfig();
+    const { media: _omitted, ...legacy } = full;
+    expect(applyConfigDefaults(legacy).media).toEqual(full.media);
+    const partial = applyConfigDefaults({ ...legacy, media: { enabled: false, jellyfin: { enabled: true } } });
+    expect(partial.media).toEqual({
+      enabled: false,
+      poll_interval_ms: 2000,
+      smtc: { enabled: true },
+      jellyfin: { enabled: true, server_url: "", api_key: "", device_name: "QouchPotato" },
+    });
+    // an already complete media section is preserved verbatim
+    const custom = { ...full.media, poll_interval_ms: 777 };
+    expect(applyConfigDefaults({ ...legacy, media: custom }).media).toEqual(custom);
+  });
+});
+
+describe("Config: cec.device_name is optional (osd_name is authoritative)", () => {
+  it("default.yaml no longer defines a redundant device_name", () => {
+    const cfg = loadConfig();
+    expect(cfg.cec.device_name).toBeUndefined();
+    expect(cfg.cec.osd_name).toBe("QouchPotato");
+  });
+
+  it("still accepts a legacy device_name", () => {
+    const cfg = loadConfig({ path: write("cec-legacy.yaml", 'cec:\n  device_name: "Legacy"\n') });
+    expect(cfg.cec.device_name).toBe("Legacy");
   });
 });
 

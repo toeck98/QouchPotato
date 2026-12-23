@@ -109,11 +109,13 @@ const CEC_LOG_LEVEL = "15";
 export const CEC_TV_ADDRESS = 0;
 
 export function buildCecClientArgs(cec: QouchPotatoConfig["cec"]): string[] {
+  // osd_name is the announced name; the legacy device_name is only a fallback for older override files.
+  const osd = cec.osd_name.trim() || cec.device_name?.trim() || "QouchPotato";
   const args = [
     "-t", "p", // we are a playback device
     "-p", String(cec.hdmi_port),
     "-b", String(cec.base_device),
-    "-o", cec.osd_name,
+    "-o", osd,
     "-d", CEC_LOG_LEVEL,
   ];
   if (cec.com_port !== "") args.push(cec.com_port);
@@ -128,7 +130,11 @@ export type CecTvPower = "on" | "standby";
 
 export type CecLineEvent =
   | { type: "key"; pressed: boolean; token: string; name: string; code: number | null }
-  | { type: "power"; state: CecTvPower }
+  /**
+   * `transition`: a real power change was observed (`changed from 'standby' to 'on'`, STANDBY broadcast). `false`
+   * for a plain status snapshot (`power status: on`, REPORT_POWER_STATUS – e.g. the answer to our initial `pow 0`).
+   */
+  | { type: "power"; state: CecTvPower; transition: boolean }
   | { type: "ready" }
   | { type: "failure"; message: string };
 
@@ -213,14 +219,15 @@ export function parseCecLine(line: string, tvAddress: number = CEC_TV_ADDRESS): 
 
   const changed = POWER_CHANGED_RE.exec(line);
   if (changed) {
-    const state = powerFromText(changed[2]!);
-    return state === null ? null : { type: "power", state };
+    const from = powerFromText(changed[1]!);
+    const to = powerFromText(changed[2]!);
+    return to === null ? null : { type: "power", state: to, transition: from !== null && from !== to };
   }
 
   const status = POWER_STATUS_RE.exec(line);
   if (status) {
     const state = powerFromText(status[1]!);
-    return state === null ? null : { type: "power", state };
+    return state === null ? null : { type: "power", state, transition: false };
   }
 
   const traffic = TRAFFIC_RE.exec(line);
@@ -229,12 +236,12 @@ export function parseCecLine(line: string, tvAddress: number = CEC_TV_ADDRESS): 
     const opcode = Number.parseInt(traffic[2]!, 16);
     const params = traffic[3]!.split(":").filter(Boolean);
     if (source === tvAddress) {
-      if (opcode === 0x36) return { type: "power", state: "standby" }; // STANDBY
+      if (opcode === 0x36) return { type: "power", state: "standby", transition: true }; // STANDBY broadcast
       if (opcode === 0x90 && params.length > 0) {
-        // REPORT_POWER_STATUS: 00 on, 01 standby, 02 to standby, 03 to on
+        // REPORT_POWER_STATUS (a status snapshot, not a transition): 00 on, 01 standby, 02 to standby, 03 to on
         const p = Number.parseInt(params[0]!, 16);
-        if (p === 0 || p === 3) return { type: "power", state: "on" };
-        if (p === 1 || p === 2) return { type: "power", state: "standby" };
+        if (p === 0 || p === 3) return { type: "power", state: "on", transition: false };
+        if (p === 1 || p === 2) return { type: "power", state: "standby", transition: false };
       }
     }
     return null;
@@ -398,7 +405,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
         if (event.pressed) this.handleKey(event.token);
         break; // releases are ignored → no duplicate events
       case "power":
-        this.setTvPower(event.state);
+        this.setTvPower(event.state, event.transition);
         break;
       case "ready":
         this.handleReady();
@@ -494,12 +501,22 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     }
   }
 
-  private setTvPower(power: CecTvPower): void {
+  /**
+   * `transition = false` is a mere status snapshot: the first `pow 0` answer after a daemon start / cec-client
+   * reconnect says "on" without the TV having just woken up – it syncs `tv_cec_connected` but must not fire
+   * `tv_wake` (which would switch the LEDs on although the user never turned the TV on). A snapshot after a known
+   * `standby` still counts as a wake (we missed the transition), and a real transition always fires.
+   */
+  private setTvPower(power: CecTvPower, transition: boolean): void {
     if (this.tvPower === power) return; // dedupe (log line + raw opcode)
+    const prev = this.tvPower;
     this.tvPower = power;
     this.state.setTvCecConnected(power === "on");
-    if (power === "on") this.emit("tv_wake");
-    else this.emit("tv_standby");
+    if (power === "on") {
+      if (prev === "standby" || transition) this.emit("tv_wake");
+    } else if (prev === "on" || transition) {
+      this.emit("tv_standby");
+    }
   }
 
   private handleKey(token: string): void {

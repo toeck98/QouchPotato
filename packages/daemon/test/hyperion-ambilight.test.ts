@@ -362,6 +362,39 @@ describe("HyperionAmbilightService auto-sync", () => {
     expect(server.components.LEDDEVICE).toBe(true);
   });
 
+  it("a repeated handleTvStandby (REST/MQTT sync + CEC <Standby> echo) keeps the saved lighting for the wake", async () => {
+    const { service, state } = setup();
+    await service.setMode("bias_light", { color_rgb: [5, 6, 7] });
+    expect(await service.handleTvStandby()).toBe(true); // immediate sync from REST / MQTT
+    expect(state.getState().ambilight).toMatchObject({ enabled: false, mode: "off" });
+    expect(await service.handleTvStandby()).toBe(true); // echo from the TV a moment later
+    expect(state.getState().ambilight.enabled).toBe(false);
+
+    await service.handleTvWake();
+    expect(state.getState().ambilight).toMatchObject({ enabled: true, mode: "bias_light", color_rgb: [5, 6, 7] });
+  });
+
+  it("concurrent handleTvStandby calls restore the pre-standby lighting too", async () => {
+    const { service, state } = setup();
+    await service.setMode("bias_light", { color_rgb: [8, 9, 10] });
+    await Promise.all([service.handleTvStandby(), service.handleTvStandby(), service.handleTvStandby()]);
+    expect(state.getState().ambilight.enabled).toBe(false);
+    await service.handleTvWake();
+    expect(state.getState().ambilight).toMatchObject({ enabled: true, mode: "bias_light", color_rgb: [8, 9, 10] });
+  });
+
+  it("a standby echo after a wake does not resurrect stale saved lighting", async () => {
+    const { service, state } = setup();
+    await service.setMode("bias_light", { color_rgb: [1, 1, 1] });
+    await service.handleTvStandby();
+    await service.handleTvWake();
+    await service.setMode("bias_light", { color_rgb: [2, 2, 2] });
+    await service.handleTvStandby();
+    await service.handleTvStandby(); // duplicate
+    await service.handleTvWake();
+    expect(state.getState().ambilight).toMatchObject({ enabled: true, color_rgb: [2, 2, 2] });
+  });
+
   it("falls back to simply enabling the LEDs on wake", async () => {
     const { service, state, server } = setup();
     server.components.LEDDEVICE = false;

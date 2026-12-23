@@ -5,6 +5,7 @@ import { isRemoteKey, type RemoteKey } from "../platform/win32-input.js";
 import type { StateStore } from "../state/state-store.js";
 import type { AmbilightMode, AppId, StateSnapshot } from "../state/types.js";
 import type { AmbilightPatch } from "./hyperion-ambilight.js";
+import type { MediaTransportCommand } from "./media-bridge.js";
 
 /**
  * Home Assistant MQTT Auto-Discovery publisher and command subscriber.
@@ -84,7 +85,15 @@ export interface MqttCommandHandlers {
   sendKey(key: RemoteKey): unknown;
   /** `turn_off` of the media player (e.g. `cec.standbyTv()`). */
   tvStandby?(): unknown;
+  /**
+   * Preferred path for play/pause/stop/next/prev (e.g. `media.sendTransport`): talks to the active player
+   * directly. `false` or a failure falls back to the key injection via `sendKey`.
+   */
+  mediaTransport?: (command: MediaTransportCommand) => Promise<boolean> | boolean;
 }
+
+/** Alias: the handler set of the Home Assistant MQTT service. */
+export type HomeAssistantMqttHandlers = MqttCommandHandlers;
 
 export interface HomeAssistantMqttEvents {
   connected: [];
@@ -564,22 +573,42 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
     }
   }
 
+  /**
+   * Tries the direct player transport first; falls back to the keyboard key when the transport is not
+   * configured, declines (`false`) or fails. Without a transport handler the key is sent synchronously.
+   */
+  private transportOrKey(command: MediaTransportCommand, key: RemoteKey): unknown {
+    const h = this.handlers;
+    if (!h.mediaTransport) return h.sendKey(key);
+    return (async () => {
+      let handled = false;
+      try {
+        handled = (await h.mediaTransport?.(command)) === true;
+      } catch {
+        handled = false; // fall back to the key below
+      }
+      if (!handled) await h.sendKey(key);
+    })();
+  }
+
   private mediaCommand(payload: string): unknown {
     const h = this.handlers;
     switch (payload.toUpperCase()) {
       case "PLAY":
+        return this.transportOrKey("play", "PLAY_PAUSE");
       case "PAUSE":
+        return this.transportOrKey("pause", "PLAY_PAUSE");
       case "PLAY_PAUSE":
-        return h.sendKey("PLAY_PAUSE");
+        return this.transportOrKey("play_pause", "PLAY_PAUSE");
       case "STOP":
-        return h.sendKey("STOP");
+        return this.transportOrKey("stop", "STOP");
       case "NEXT":
       case "NEXT_TRACK":
-        return h.sendKey("NEXT");
+        return this.transportOrKey("next", "NEXT");
       case "PREVIOUS":
       case "PREVIOUS_TRACK":
       case "PREV":
-        return h.sendKey("PREV");
+        return this.transportOrKey("prev", "PREV");
       case "MUTE":
         return h.sendKey("MUTE");
       case "TURN_OFF":

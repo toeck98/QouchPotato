@@ -410,6 +410,8 @@ describe("Api WebSocket", () => {
     c.ws.send(JSON.stringify({ type: "AMBILIGHT_ACTION", payload: { enabled: true } }));
     const err = await c.next((x) => x.type === "ERROR");
     expect(err.payload.message).toBe("Hyperion not reachable");
+    expect(typeof err.payload.error).toBe("string"); // machine-readable code, like the REST error body
+    expect(err.payload.error.length).toBeGreaterThan(0);
     deps.state.setActiveApp("youtube");
     expect((await c.next()).type).toBe("STATE_UPDATED");
   });

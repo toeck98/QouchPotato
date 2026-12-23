@@ -761,7 +761,9 @@ export class DaemonApiServer {
           break;
       }
     } catch (err) {
-      this.sendTo(ws, { type: "ERROR", payload: { message: mapError(err).message } });
+      // Same shape as the REST error body ({ error: <code>, message }), so UIs can show both alike.
+      const mapped = mapError(err);
+      this.sendTo(ws, { type: "ERROR", payload: { error: mapped.code, message: mapped.message } });
     }
   }
 

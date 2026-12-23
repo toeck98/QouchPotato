@@ -11,9 +11,11 @@ import {
   CEC_KEY_CODE_TOKENS,
   CEC_KEY_PREFIX,
   DEFAULT_REMOTE_KEY_ACTIONS,
+  MediaBridgeService,
   REMOTE_KEYS,
   SYSTEM_POWER_ACTIONS,
   UI_COMMANDS,
+  createDaemon,
   isGlobalAction,
   isVirtualKeyName,
   normalizeCecKeyName,
@@ -80,7 +82,7 @@ describe("Contracts: keymaps in config/default.yaml", () => {
 describe("Contracts: config ↔ apps / deploy", () => {
   it("the YouTube kiosk flags agree with the dedicated url/user_agent fields", () => {
     const yt = config.apps.youtube;
-    // buildYoutubeCommand keeps an existing --user-agent/--app flag, so a mismatch would silently win.
+    // buildYoutubeCommand lets user_agent/url override these flags, but keep the defaults consistent anyway.
     expect(yt.flags).toContain(`--user-agent=${yt.user_agent}`);
     expect(yt.flags).toContain(`--app=${yt.url}`);
     expect(yt.flags).toContain("--kiosk");
@@ -129,7 +131,72 @@ describe("Contracts: config ↔ apps / deploy", () => {
     expect(jmp.sections.cec).toMatchObject({ enabled: false });
   });
 
-  it.todo("packages/daemon/dist/index.js (deploy task entrypoint) boots and wires the services – no bootstrap exists yet");
+  it("the deploy entrypoint (packages/daemon/dist/main.js) is the CLI wrapper around createDaemon()", () => {
+    const pkg = JSON.parse(read("packages/daemon/package.json")) as { bin: Record<string, string>; scripts: Record<string, string> };
+    expect(pkg.bin["qouchpotato-daemon"]).toBe("dist/main.js");
+    expect(pkg.scripts["start"]).toBe("node dist/main.js");
+    const main = read("packages/daemon/src/main.ts");
+    expect(main).toContain('import { createDaemon, isSimulateEnv } from "./bootstrap.js"');
+    expect(main).toMatch(/createDaemon\(/);
+    expect(main).toMatch(/daemon\.start\(\)/);
+    expect(main).toMatch(/daemon\.stop\(\)/);
+    expect(read("deploy/windows/setup-appliance.ps1")).toContain("packages\\daemon\\dist\\main.js");
+  });
+
+  it("createDaemon({ simulate: true, autoLaunch: false }) boots, wires every service (incl. media) and stops cleanly", async () => {
+    const base = defaultConfig();
+    const logs: string[] = [];
+    const daemon = createDaemon({
+      // Port 0 + no external peers: the contract is the wiring, not the local environment.
+      config: {
+        ...base,
+        server: { ...base.server, host: "127.0.0.1", port: 0 },
+        cec: { ...base.cec, enabled: false },
+        hyperion: { ...base.hyperion, enabled: false },
+        mqtt: { ...base.mqtt, enabled: false },
+      },
+      simulate: true,
+      autoLaunch: false,
+      staticUi: {},
+      env: {},
+      logger: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
+    });
+
+    expect(daemon.simulate).toBe(true);
+    for (const service of [
+      daemon.state,
+      daemon.appManager,
+      daemon.inputRouter,
+      daemon.hotkeyListener,
+      daemon.cec,
+      daemon.vpn,
+      daemon.hyperion,
+      daemon.bluetooth,
+      daemon.media,
+      daemon.mqtt,
+      daemon.api,
+    ]) {
+      expect(service).toBeDefined();
+      expect(service).not.toBeNull();
+    }
+    expect(daemon.media).toBeInstanceOf(MediaBridgeService);
+
+    try {
+      const info = await daemon.start();
+      expect(info.port).toBeGreaterThan(0);
+      expect((await fetch(`${info.url}/health`)).status).toBe(200);
+      const state = (await (await fetch(`${info.url}/api/v1/state`)).json()) as {
+        active_app: string;
+        media: { state: string };
+      };
+      expect(state.active_app).toBe("launcher"); // autoLaunch: false → no kiosk window was started
+      expect(state.media.state).toBe("idle"); // simulated media adapter boots idle
+    } finally {
+      await daemon.stop();
+    }
+    await expect(daemon.stop()).resolves.toBeUndefined();
+    expect(logs.filter((l) => l.startsWith("[shutdown]"))).toEqual([]);
+  });
 });
 
 describe("Contracts: daemon ↔ UI packages", () => {
@@ -150,6 +217,19 @@ describe("Contracts: daemon ↔ UI packages", () => {
   it("the UI's UiCommand union mirrors the daemon's UI_COMMANDS and ServerMessage knows UI_COMMAND", () => {
     expect(unionLiterals(launcherTypes, "UiCommand")).toEqual([...UI_COMMANDS]);
     expect(launcherTypes).toMatch(/type: "UI_COMMAND"; payload: \{ command: UiCommand \}/);
+  });
+
+  it("the WebSocket ERROR payload ({ error, message }) is typed in the UIs and sent by the daemon", () => {
+    expect(launcherTypes).toMatch(/type: "ERROR"; payload: \{ message: string; error\?: string \}/);
+    const server = read("packages/daemon/src/api/server.ts");
+    expect(server).toMatch(/type: "ERROR", payload: \{ error: mapped\.code, message: mapped\.message \}/);
+    // both UIs surface it through the same hook API
+    for (const ui of ["ui-launcher", "ui-remote"]) {
+      const hook = read(`packages/${ui}/src/useDaemon.ts`);
+      expect(hook).toContain('msg.type === "ERROR"');
+      expect(hook).toContain("lastError");
+      expect(hook).toContain("clearError");
+    }
   });
 
   it("launcher and remote share one token storage key and send the token the way the daemon expects", () => {
