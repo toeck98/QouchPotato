@@ -350,6 +350,7 @@ describe("Mqtt state synchronisation", () => {
       grabber_active: true,
       brightness: 70,
       active_effect: null,
+      effects: [] as string[],
       color_rgb: null,
     };
     expect(ambilightToHaLight({ ...base, mode: "ambilight" })).toEqual({

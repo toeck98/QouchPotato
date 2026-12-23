@@ -174,7 +174,8 @@ const MODES: { id: AmbilightMode; label: string }[] = [
   { id: "effect", label: "Effect" },
   { id: "off", label: "Off" },
 ];
-const EFFECTS = ["Knight Rider", "Rainbow Swirl"];
+/** Fallback when the daemon has not reported `ambilight.effects` (yet). */
+const FALLBACK_EFFECTS = ["Knight Rider", "Rainbow Swirl"];
 const COLOR_PRESETS: { label: string; rgb: [number, number, number]; css: string }[] = [
   { label: "Warmweiß", rgb: [255, 147, 41], css: "rgb(255,147,41)" },
   { label: "Neutralweiß", rgb: [255, 214, 170], css: "rgb(255,214,170)" },
@@ -199,6 +200,7 @@ export default function App() {
 
   const key = (k: RemoteKey) => () => d.sendKey(k);
   const amb = state?.ambilight;
+  const effects = amb?.effects?.length ? amb.effects : FALLBACK_EFFECTS;
   const vpn = state?.vpn;
   const brightness = sliderValue ?? amb?.brightness ?? 0;
 
@@ -446,7 +448,7 @@ export default function App() {
                       m.id === "effect"
                         ? {
                             mode: "effect",
-                            effect: amb?.active_effect ?? EFFECTS[0] ?? "Rainbow Swirl",
+                            effect: amb?.active_effect ?? effects[0] ?? "Rainbow Swirl",
                           }
                         : { mode: m.id },
                     )
@@ -460,7 +462,7 @@ export default function App() {
 
             <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Effekte</div>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              {EFFECTS.map((e) => (
+              {effects.map((e) => (
                 <Btn
                   key={e}
                   onPress={() => d.ambilight({ mode: "effect", effect: e })}

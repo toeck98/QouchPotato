@@ -2,7 +2,17 @@ import { EventEmitter } from "node:events";
 import type { QouchPotatoConfig } from "../config/index.js";
 import type { StateStore } from "../state/state-store.js";
 import type { AmbilightMode, AmbilightState, AppId, MediaPlaybackState, RgbColor } from "../state/types.js";
+import {
+  HttpHyperionTransport,
+  HyperionError,
+  WebSocketHyperionTransport,
+  toWebSocketUrl,
+  type HyperionAuthScheme,
+  type HyperionTransport,
+} from "./hyperion-transport.js";
 import type { FetchLike } from "./vpn-nordvpn.js";
+
+export * from "./hyperion-transport.js";
 
 /**
  * Hyperion.NG / HyperHDR JSON-RPC client (`POST <json_rpc_url>`).
@@ -11,7 +21,8 @@ import type { FetchLike } from "./vpn-nordvpn.js";
  * `POST /api/v1/ambilight/state` and the CEC / playback auto-sync hooks.
  */
 
-export type AmbilightComponent = "ALL" | "LEDDEVICE" | "GRABBER";
+/** `GRABBER` is the Hyperion.NG name; HyperHDR / newer builds use e.g. `SYSTEMGRABBER`, `VIDEOGRABBER`, `V4L`. */
+export type AmbilightComponent = "ALL" | "LEDDEVICE" | "GRABBER" | (string & {});
 
 /** Default warm white used for the bias light. */
 export const DEFAULT_BIAS_LIGHT_COLOR: RgbColor = [255, 214, 170];
@@ -19,8 +30,10 @@ export const DEFAULT_BIAS_LIGHT_COLOR: RgbColor = [255, 214, 170];
 export const HYPERION_PRIORITY = 50;
 const ORIGIN = "QouchPotato";
 
-/** Component names of Hyperion.NG / HyperHDR that represent a screen grabber. */
-const GRABBER_COMPONENTS = new Set(["GRABBER", "VIDEOGRABBER", "SYSTEMGRABBER"]);
+/** Component names of Hyperion.NG / HyperHDR that represent a screen/video grabber (detected dynamically). */
+const GRABBER_COMPONENT_RE = /GRABBER|CAPTURE|^V4L$/i;
+/** Used for "ambilight" mode when `serverinfo` did not list any grabber component. */
+const DEFAULT_GRABBER_COMPONENT = "GRABBER";
 
 export interface AmbilightPatch {
   enabled?: boolean;
@@ -35,18 +48,6 @@ export interface ModeOptions {
   color_rgb?: RgbColor | number[];
 }
 
-export type HyperionErrorCode = "disabled" | "unreachable" | "rpc_error" | "invalid_argument" | "disposed";
-
-export class HyperionError extends Error {
-  constructor(
-    readonly code: HyperionErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = "HyperionError";
-  }
-}
-
 export interface HyperionEvents {
   status: [state: AmbilightState];
   hyperion_error: [error: Error];
@@ -54,9 +55,20 @@ export interface HyperionEvents {
 
 export interface HyperionDeps {
   state: StateStore;
+  /** Custom transport (tests). Takes precedence over `transport` / `fetch`. */
+  hyperionTransport?: HyperionTransport;
+  /**
+   * `websocket` (default): persistent session-bound connection with auto-reconnect.
+   * `http`: stateless POST per command. Default is `http` when a custom `fetch` is injected.
+   */
+  transport?: "websocket" | "http";
+  /** WebSocket URL override. Default: derived from `hyperion.json_rpc_url`. */
+  webSocketUrl?: string;
+  /** First WebSocket reconnect delay (doubles up to 30 s). Default 1000 ms. */
+  reconnectDelayMs?: number;
   fetch?: FetchLike;
   /** `token` (Hyperion default: `Authorization: token <t>`) or `bearer`. */
-  authScheme?: "token" | "bearer";
+  authScheme?: HyperionAuthScheme;
   requestTimeoutMs?: number;
 }
 
@@ -90,7 +102,7 @@ export function parseServerInfo(info: unknown): Omit<AmbilightState, "reachable"
   }
   const all = components.get("ALL") ?? true;
   const led = components.get("LEDDEVICE") ?? true;
-  const grabber = [...components].some(([name, on]) => GRABBER_COMPONENTS.has(name) && on);
+  const grabber = [...components].some(([name, on]) => GRABBER_COMPONENT_RE.test(name) && on);
   const enabled = all && led;
 
   let brightness = 100;
@@ -133,7 +145,29 @@ export function parseServerInfo(info: unknown): Omit<AmbilightState, "reachable"
     mode,
     active_effect: activeEffect,
     color_rgb: color,
+    effects: parseEffects(info.effects),
   };
+}
+
+/** Names of all grabber components `serverinfo.components` lists (Hyperion.NG: GRABBER/V4L, HyperHDR: SYSTEMGRABBER…). */
+export function grabberComponentNames(info: unknown): string[] {
+  if (!isObj(info) || !Array.isArray(info.components)) return [];
+  const names: string[] = [];
+  for (const c of info.components) {
+    if (isObj(c) && typeof c.name === "string" && GRABBER_COMPONENT_RE.test(c.name)) names.push(c.name);
+  }
+  return [...new Set(names)];
+}
+
+/** Effect names of `serverinfo.effects` (`[{ name, … }]`, plain strings tolerated), de-duplicated, order kept. */
+export function parseEffects(effects: unknown): string[] {
+  if (!Array.isArray(effects)) return [];
+  const names: string[] = [];
+  for (const e of effects) {
+    const name = typeof e === "string" ? e : isObj(e) && typeof e.name === "string" ? e.name : "";
+    if (name.trim() !== "") names.push(name);
+  }
+  return [...new Set(names)];
 }
 
 // ---------------------------------------------------------------------------
@@ -149,14 +183,13 @@ interface SavedLighting {
 export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
   private readonly cfg: QouchPotatoConfig["hyperion"];
   private readonly state: StateStore;
-  private readonly fetchFn: FetchLike;
-  private readonly authScheme: "token" | "bearer";
-  private readonly requestTimeoutMs: number;
+  private readonly transport: HyperionTransport;
+  /** Grabber component names reported by the last `serverinfo` (empty = unknown). */
+  private grabberComponents: string[] = [];
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private polling = false;
   private disposed = false;
-  private instanceSelected = false;
   private saved: SavedLighting | null = null;
   private lastMedia: MediaPlaybackState;
   private lastApp: AppId;
@@ -166,9 +199,29 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     super();
     this.cfg = config.hyperion;
     this.state = deps.state;
-    this.fetchFn = deps.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    this.authScheme = deps.authScheme ?? "token";
-    this.requestTimeoutMs = deps.requestTimeoutMs ?? 3000;
+    const timeoutMs = deps.requestTimeoutMs ?? 3000;
+    const authScheme = deps.authScheme ?? "token";
+    const kind = deps.transport ?? (deps.fetch ? "http" : "websocket");
+    this.transport =
+      deps.hyperionTransport ??
+      (kind === "http"
+        ? new HttpHyperionTransport({
+            url: this.cfg.json_rpc_url,
+            token: this.cfg.token,
+            authScheme,
+            timeoutMs,
+            instance: this.cfg.instance,
+            ...(deps.fetch ? { fetch: deps.fetch } : {}),
+          })
+        : new WebSocketHyperionTransport({
+            url: deps.webSocketUrl ?? toWebSocketUrl(this.cfg.json_rpc_url),
+            token: this.cfg.token,
+            authScheme,
+            timeoutMs,
+            instance: this.cfg.instance,
+            ...(deps.reconnectDelayMs !== undefined ? { reconnectDelayMs: deps.reconnectDelayMs } : {}),
+            onError: (e) => this.emit("hyperion_error", e),
+          }));
     this.lastMedia = this.state.getState().media.state;
     this.lastApp = this.state.getState().active_app;
   }
@@ -196,6 +249,7 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     this.pollTimer = null;
     for (const c of this.cleanups.splice(0)) c();
+    this.transport.close();
   }
 
   dispose(): void {
@@ -220,6 +274,7 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     try {
       const res = await this.rpc({ command: "serverinfo" });
       const parsed = parseServerInfo(res.info);
+      this.grabberComponents = grabberComponentNames(res.info);
       this.state.updateAmbilight({ ...parsed, reachable: true });
       const snapshot = { ...this.state.getState().ambilight };
       this.emit("status", snapshot);
@@ -233,65 +288,25 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
 
   // ---- JSON-RPC -----------------------------------------------------------
 
-  private headers(): Record<string, string> {
-    const h: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    };
-    if (this.cfg.token !== "") {
-      h.Authorization = this.authScheme === "bearer" ? `Bearer ${this.cfg.token}` : `token ${this.cfg.token}`;
-    }
-    return h;
-  }
-
-  private async post(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    let res: Response;
-    try {
-      res = await this.fetchFn(this.cfg.json_rpc_url, {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.requestTimeoutMs),
-      });
-    } catch (err) {
-      this.instanceSelected = false;
-      throw new HyperionError("unreachable", `Hyperion not reachable: ${(err as Error).message}`);
-    }
-    if (!res.ok) throw new HyperionError("unreachable", `Hyperion HTTP ${res.status}`);
-    let json: unknown;
-    try {
-      json = await res.json();
-    } catch {
-      throw new HyperionError("rpc_error", "Hyperion returned invalid JSON");
-    }
-    if (!isObj(json)) throw new HyperionError("rpc_error", "Hyperion returned an unexpected response");
-    if (json.success === false) {
-      throw new HyperionError(
-        "rpc_error",
-        `Hyperion ${String(body.command)} failed: ${String(json.error ?? "unknown error")}`,
-      );
-    }
-    return json;
+  /** Transport in use (`websocket` or `http`). */
+  get transportKind(): HyperionTransport["kind"] {
+    return this.transport.kind;
   }
 
   /**
-   * Sends one JSON-RPC command. If a non-default instance is configured, `instance/switchTo` is sent first
-   * (once per connection phase). Note: Hyperion's plain HTTP endpoint may treat every request as a new session.
+   * Sends one JSON-RPC command through the transport. The configured instance is selected per session
+   * (WebSocket: after every (re)connect; HTTP: before the first command).
    */
   async rpc(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!this.cfg.enabled) throw new HyperionError("disabled", "Hyperion integration is disabled");
     if (this.disposed) throw new HyperionError("disposed", "HyperionAmbilightService is disposed");
-    if (!this.instanceSelected && this.cfg.instance !== 0 && body.command !== "instance") {
-      await this.switchInstance(this.cfg.instance);
-    }
-    return this.post(body);
+    return this.transport.request(body);
   }
 
   async switchInstance(instance: number): Promise<void> {
     if (!Number.isInteger(instance) || instance < 0)
       throw new HyperionError("invalid_argument", "instance must be an integer >= 0");
     await this.rpc({ command: "instance", subcommand: "switchTo", instance });
-    this.instanceSelected = true;
   }
 
   // ---- commands -----------------------------------------------------------
@@ -338,7 +353,12 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
       case "ambilight":
         await this.sendComponent("ALL", true);
         await this.sendComponent("LEDDEVICE", true);
-        await this.sendComponent("GRABBER", true);
+        // Grabber component names differ (Hyperion.NG: GRABBER/V4L, HyperHDR: SYSTEMGRABBER/VIDEOGRABBER).
+        for (const grabber of this.grabberComponents.length > 0
+          ? this.grabberComponents
+          : [DEFAULT_GRABBER_COMPONENT]) {
+          await this.sendComponent(grabber, true);
+        }
         await this.clear(HYPERION_PRIORITY); // let the screen grabber win again
         break;
       case "bias_light": {

@@ -608,15 +608,52 @@ describe("Cec: lifecycle", () => {
       expect(ctx.runner.spawned).toHaveLength(4);
     });
 
-    it("gives up after the maximum number of attempts", () => {
-      const ctx = setup({}, { reconnectDelayMs: 10, maxReconnectAttempts: 2 });
+    it("never gives up: backs off 1s..60s, then retries every 5 minutes until connected", () => {
+      const ctx = setup({});
       ctx.runner.throwOnSpawn = true;
       const errors = vi.fn();
       ctx.service.on("cec_error", errors);
       ctx.service.start();
-      vi.advanceTimersByTime(10_000);
-      expect(ctx.service.status).toBe("error");
-      expect(errors).toHaveBeenCalledTimes(3); // initial + 2 retries
+      expect(errors).toHaveBeenCalledTimes(1);
+      let expectedErrors = 1;
+      for (const d of [1000, 2000, 4000, 8000, 16000, 32000, 60000]) {
+        vi.advanceTimersByTime(d - 1);
+        expect(errors).toHaveBeenCalledTimes(expectedErrors);
+        vi.advanceTimersByTime(1);
+        expect(errors).toHaveBeenCalledTimes(++expectedErrors);
+        expect(ctx.service.status).toBe("reconnecting");
+      }
+      // after the 7 backoff attempts: every 300 s, never "error"
+      for (let i = 0; i < 3; i++) {
+        vi.advanceTimersByTime(299_999);
+        expect(errors).toHaveBeenCalledTimes(expectedErrors);
+        vi.advanceTimersByTime(1);
+        expect(errors).toHaveBeenCalledTimes(++expectedErrors);
+        expect(ctx.service.status).toBe("reconnecting");
+      }
+      ctx.runner.throwOnSpawn = false;
+      vi.advanceTimersByTime(300_000);
+      ctx.runner.last.stdout("waiting for input");
+      expect(ctx.service.status).toBe("running");
+
+      // the counter was reset: the next failure uses the 1 s backoff again
+      ctx.runner.last.exit({ code: 1, signal: null });
+      vi.advanceTimersByTime(1000);
+      expect(ctx.runner.spawned).toHaveLength(2);
+    });
+
+    it("stop() clears the long-term reconnect timer", async () => {
+      const ctx = setup({}, { reconnectDelayMs: 10, maxReconnectAttempts: 1 });
+      ctx.runner.throwOnSpawn = true;
+      ctx.service.start();
+      vi.advanceTimersByTime(10); // second attempt fails -> 300 s timer armed
+      expect(vi.getTimerCount()).toBe(1);
+      await ctx.service.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      ctx.runner.throwOnSpawn = false;
+      vi.advanceTimersByTime(900_000);
+      expect(ctx.runner.spawned).toHaveLength(0);
+      expect(ctx.service.status).toBe("stopped");
     });
 
     it("does not reconnect after stop()", async () => {

@@ -406,6 +406,59 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
     });
   }
 
+  /**
+   * Startup reconciliation: aligns `state.vpn` with the real world after a daemon restart.
+   *
+   * - `wireguard_service`: asks the service manager (`sc query WireGuardTunnel$<name>`) which configured
+   *   country tunnel is RUNNING and adopts it as the active tunnel.
+   * - IP insights enrich the state (ip/city/isp). If they are unreachable, the tunnel status is kept and
+   *   `ip` stays `null` (unknown) – never a bogus `connected: false`.
+   *
+   * Never throws.
+   */
+  reconcile(): Promise<VpnState | null> {
+    return this.enqueue(async () => {
+      let tunnelCountry: string | null = null;
+      if (this.vpn.mode === "wireguard_service") {
+        tunnelCountry = await this.findRunningTunnelCountry();
+      }
+      const insights = await this.fetchInsights();
+      if (tunnelCountry !== null) {
+        this.state.updateVpn({
+          connected: true,
+          provider: "nordvpn",
+          mode: this.vpn.mode,
+          country: tunnelCountry,
+          city: insights?.city ?? null,
+          ip: insights?.ip ?? null,
+          isp: insights?.isp ?? null,
+        });
+        return this.publish();
+      }
+      return insights ? this.applyInsights(insights) : null;
+    });
+  }
+
+  /** Country whose WireGuard tunnel service is currently RUNNING (adopted as `activeTunnel`), if any. */
+  private async findRunningTunnelCountry(): Promise<string | null> {
+    for (const country of this.vpn.countries) {
+      const tunnel = tunnelNameFromConfigPath(buildWireguardConfigPath(this.vpn.wireguard, country));
+      try {
+        const res = await this.runner.run("sc", ["query", `WireGuardTunnel$${tunnel}`], {
+          timeoutMs: this.requestTimeoutMs,
+        });
+        if (res.exitCode === 0 && /STATE\s*:\s*\d+\s+RUNNING/i.test(res.stdout)) {
+          this.activeTunnel = tunnel;
+          return country;
+        }
+      } catch (err) {
+        this.emit("vpn_error", err instanceof Error ? err : new Error(String(err)));
+        return null; // `sc` is not available (non-Windows) – no point in asking again
+      }
+    }
+    return null;
+  }
+
   /** Rejects new calls and waits for running ones. */
   async dispose(): Promise<void> {
     if (this.disposed) return;

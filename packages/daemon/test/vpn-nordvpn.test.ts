@@ -429,3 +429,108 @@ describe("NordVpnService serialization", () => {
     await expect(service.refreshStatus()).rejects.toMatchObject({ code: "disposed" });
   });
 });
+
+describe("NordVpn startup reconciliation", () => {
+  const RUNNING = "SERVICE_NAME: WireGuardTunnel$nordlynx-austria\n        STATE              : 4  RUNNING\n";
+  const STOPPED = { exitCode: 1060, stdout: "", stderr: "The specified service does not exist" };
+
+  /** Runner answering `sc query WireGuardTunnel$<tunnel>` only for the given running tunnel. */
+  function scRunner(runningTunnel: string | null): FakeRunner {
+    const runner = new FakeRunner();
+    runner.run = async (command, args) => {
+      runner.calls.push({ command, args: [...args] });
+      if (runningTunnel !== null && command === "sc" && args[1] === `WireGuardTunnel$${runningTunnel}`) {
+        return { exitCode: 0, stdout: RUNNING, stderr: "" };
+      }
+      return command === "sc" ? STOPPED : { exitCode: 0, stdout: "", stderr: "" };
+    };
+    return runner;
+  }
+
+  function build(
+    runner: FakeRunner,
+    fetchImpl: () => Promise<Response>,
+    mode: "wireguard_service" | "nordvpn_cli" = "wireguard_service",
+  ) {
+    const base = loadConfig({ path: CONFIG_PATH });
+    const config: QouchPotatoConfig = { ...base, vpn: { ...base.vpn, mode } };
+    const state = new StateStore();
+    const service = new NordVpnService(config, {
+      state,
+      runner,
+      fetch: fetchImpl as unknown as typeof fetch,
+      settleDelayMs: 0,
+      statusRetryDelayMs: 0,
+      sleep: async () => {},
+    });
+    const errors: Error[] = [];
+    service.on("vpn_error", (e) => errors.push(e));
+    return { state, service, errors };
+  }
+
+  it("adopts an already running tunnel and enriches it with IP insights", async () => {
+    const runner = scRunner("nordlynx-austria");
+    const { state, service } = build(runner, async () => jsonResponse(insightsOn("Austria", "5.6.7.8")));
+    await service.reconcile();
+    expect(state.getState().vpn).toMatchObject({ connected: true, country: "Austria", ip: "5.6.7.8" });
+    expect(service.activeTunnelName).toBe("nordlynx-austria");
+    expect(runner.calls.every((c) => c.command === "sc")).toBe(true);
+  });
+
+  it("keeps the tunnel status and leaves ip unknown when ip_insights_url fails", async () => {
+    const runner = scRunner("nordlynx-austria");
+    const { state, service, errors } = build(runner, async () => {
+      throw new Error("ETIMEDOUT");
+    });
+    await expect(service.reconcile()).resolves.toMatchObject({ connected: true, country: "Austria", ip: null });
+    expect(state.getState().vpn).toMatchObject({
+      connected: true,
+      country: "Austria",
+      ip: null,
+      city: null,
+      isp: null,
+    });
+    expect(errors.map((e) => e.message)).toContain("ETIMEDOUT");
+  });
+
+  it("also survives an HTTP error response from ip_insights_url", async () => {
+    const { state, service } = build(scRunner("nordlynx-austria"), async () => jsonResponse({}, 503));
+    await service.reconcile();
+    expect(state.getState().vpn).toMatchObject({ connected: true, country: "Austria", ip: null });
+  });
+
+  it("without a running tunnel and unreachable API the state is untouched (no crash)", async () => {
+    const { state, service } = build(scRunner(null), async () => {
+      throw new Error("offline");
+    });
+    await expect(service.reconcile()).resolves.toBeNull();
+    expect(state.getState().vpn).toMatchObject({ connected: false, country: null, ip: null });
+  });
+
+  it("a disconnect after reconciliation uninstalls the adopted tunnel", async () => {
+    const runner = scRunner("nordlynx-austria");
+    const { service } = build(runner, async () => jsonResponse(insightsOff));
+    await service.reconcile();
+    await service.disconnect();
+    expect(runner.lines.some((l) => l.includes("/uninstalltunnelservice nordlynx-austria"))).toBe(true);
+  });
+
+  it("nordvpn_cli mode relies on IP insights only (no sc queries)", async () => {
+    const runner = scRunner(null);
+    const { state, service } = build(runner, async () => jsonResponse(insightsOn("Germany")), "nordvpn_cli");
+    await service.reconcile();
+    expect(runner.calls).toEqual([]);
+    expect(state.getState().vpn).toMatchObject({ connected: true, country: "Germany" });
+  });
+
+  it("a missing `sc` binary (spawn error) does not crash the reconciliation", async () => {
+    const runner = new FakeRunner();
+    runner.run = async () => {
+      throw new Error("spawn sc ENOENT");
+    };
+    const { state, service } = build(runner, async () => jsonResponse(insightsOff));
+    await service.reconcile();
+    expect(state.getState().vpn.connected).toBe(false);
+    expect(state.getState().vpn.ip).toBe("93.0.0.1");
+  });
+});

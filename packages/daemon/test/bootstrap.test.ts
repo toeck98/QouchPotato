@@ -55,6 +55,30 @@ describe("createDaemon (simulate mode)", () => {
     expect(d.state.getState().ambilight.brightness).toBe(d.config.hyperion.default_brightness);
   });
 
+  it("reconciles the VPN state on start: tunnel still running, ip_insights_url unreachable", async () => {
+    const config = testConfig();
+    const d = make({
+      config: { ...config, vpn: { ...config.vpn, mode: "wireguard_service" as const } },
+      vpnRunner: {
+        run: async (command, args) =>
+          command === "sc" && args[1] === "WireGuardTunnel$nordlynx-switzerland"
+            ? { exitCode: 0, stdout: "        STATE              : 4  RUNNING", stderr: "" }
+            : { exitCode: 1060, stdout: "", stderr: "does not exist" },
+      },
+      vpnFetch: () => Promise.reject(new Error("ETIMEDOUT")),
+    });
+    expect(d.state.getState().vpn.connected).toBe(false);
+    await d.start();
+    expect(d.state.getState().vpn).toMatchObject({ connected: true, country: "Switzerland", ip: null });
+    expect(d.vpn.activeTunnelName).toBe("nordlynx-switzerland");
+  });
+
+  it("simulate mode reconciles deterministically (no tunnel, no network) without failing the start", async () => {
+    const d = make();
+    await d.start();
+    expect(d.state.getState().vpn).toMatchObject({ connected: false, country: null, ip: null });
+  });
+
   it("loads config via loadConfig (configPath) when no config is passed", () => {
     const d = createDaemon({ simulate: true, logger: quietLogger, staticUi: {} });
     daemons.push(d);

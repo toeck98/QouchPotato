@@ -301,6 +301,22 @@ describe("Remote App: Ambilight", () => {
     }
   });
 
+  it("renders the daemon-reported effects (instead of the built-in list) and uses the first as default", async () => {
+    await renderLive(
+      makeState({
+        ambilight: { ...makeState().ambilight, active_effect: null, effects: ["Aurora", "Police Lights"] },
+      }),
+    );
+    const a = within(ambi());
+    expect(a.queryByRole("button", { name: "Knight Rider" })).toBeNull();
+    fireEvent.click(a.getByRole("button", { name: "Police Lights" }));
+    fireEvent.click(a.getByRole("button", { name: "Effect" }));
+    expect(ambiMsgs()).toEqual([
+      { mode: "effect", effect: "Police Lights" },
+      { mode: "effect", effect: "Aurora" },
+    ]);
+  });
+
   it("'Effect' without a running effect falls back to the first known effect", async () => {
     await renderLive(makeState({ ambilight: { ...makeState().ambilight, active_effect: null } }));
     fireEvent.click(within(ambi()).getByRole("button", { name: "Effect" }));

@@ -267,9 +267,21 @@ describe("Contracts: daemon ↔ UI packages", () => {
   });
 
   it("effects offered by the remote PWA are part of the Home Assistant effect list", () => {
-    const effects = arrayLiterals(read("packages/ui-remote/src/App.tsx"), "EFFECTS");
+    const effects = arrayLiterals(read("packages/ui-remote/src/App.tsx"), "FALLBACK_EFFECTS");
     expect(effects.length).toBeGreaterThan(0);
     for (const e of effects) expect(AMBILIGHT_EFFECT_LIST as readonly string[]).toContain(e);
+  });
+
+  it("ambilight.effects exists in the daemon state, both UI type copies, and the remote PWA uses it", () => {
+    const daemon = createDaemon({
+      config: defaultConfig(),
+      simulate: true,
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    expect(daemon.state.getState().ambilight.effects).toEqual([]);
+    expect(launcherTypes).toMatch(/effects: string\[\];/);
+    expect(remoteTypes).toBe(launcherTypes);
+    expect(read("packages/ui-remote/src/App.tsx")).toMatch(/amb\?\.effects/);
   });
 
   it("the PWA base path is consistent across vite config, manifest and service worker", () => {

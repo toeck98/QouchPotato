@@ -49,6 +49,8 @@ export interface AmbilightState {
   brightness: number;
   mode: AmbilightMode;
   active_effect: string | null;
+  /** Effect names reported by Hyperion/HyperHDR `serverinfo.effects` (empty until known). */
+  effects: string[];
   color_rgb: RgbColor | null;
 }
 

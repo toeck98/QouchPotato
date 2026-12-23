@@ -84,6 +84,7 @@ export function makeState(patch: Partial<SystemState> = {}): SystemState {
       brightness: 80,
       mode: "ambilight",
       active_effect: null,
+      effects: [],
       color_rgb: null,
     },
     ...patch,
