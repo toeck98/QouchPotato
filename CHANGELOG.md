@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.9](https://github.com/toeck98/QouchPotato/compare/v0.2.8...v0.2.9) (2026-12-23)
+
+
+### Features
+
+* **ui:** update banner and settings in launcher and pwa ([1fd980a](https://github.com/toeck98/QouchPotato/commit/1fd980a80d7bcf54487b1b3e23579bea34778b54))
+* **update:** self-update pipeline ([82a1b47](https://github.com/toeck98/QouchPotato/commit/82a1b473fec498c4808359ef24e2a39e6709b07e))
+
+
+### Bug Fixes
+
+* **ci:** skip windows biome lint and upload draft assets by release id ([39b0c1b](https://github.com/toeck98/QouchPotato/commit/39b0c1beb3c0314080490ba8eb640e9df4f225de))
+
 ## [0.2.8](https://github.com/toeck98/QouchPotato/compare/v0.2.7...v0.2.8) (2026-12-23)
 
 
