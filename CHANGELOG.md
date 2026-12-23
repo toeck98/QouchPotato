@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.7](https://github.com/toeck98/QouchPotato/compare/v0.2.6...v0.2.7) (2026-12-23)
+
+
+### Refactoring
+
+* **apps:** AppManager v2, broker service, capabilities ([#55](https://github.com/toeck98/QouchPotato/issues/55)) ([770d119](https://github.com/toeck98/QouchPotato/commit/770d1194980bd1c3053dd58e241d837ff0fadae8))
+
 ## [0.2.6](https://github.com/toeck98/QouchPotato/compare/v0.2.5...v0.2.6) (2026-12-23)
 
 

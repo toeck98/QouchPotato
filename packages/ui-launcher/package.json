@@ -1,6 +1,6 @@
 {
   "name": "@qouchpotato/ui-launcher",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "description": "QouchPotato 10-Foot TV Launcher (React 19 + Vite + Tailwind v4)",
   "type": "module",

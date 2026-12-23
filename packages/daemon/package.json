@@ -1,6 +1,6 @@
 {
   "name": "@qouchpotato/daemon",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "description": "QouchPotato Core Daemon",
   "type": "module",
