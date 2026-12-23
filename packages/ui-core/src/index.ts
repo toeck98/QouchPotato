@@ -14,6 +14,7 @@ export {
   UI_COMMANDS,
 } from "@qouchpotato/protocol";
 
+export * from "./capabilities.js";
 export * from "./http.js";
 export * from "./token.js";
 export * from "./client.js";

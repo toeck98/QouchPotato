@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { CapabilityEntries } from "@qouchpotato/protocol";
 import type { InstallMode } from "./install-context.js";
 import type { LogEntry } from "./logger.js";
 import type { SecretBackend, SecretKey, SecretStore } from "./secret-store.js";
@@ -40,6 +41,8 @@ export interface DiagnosticsReport {
   services: ServiceSummary;
   configured_secrets: SecretKey[];
   recent_errors: LogEntry[];
+  /** Probed runtime capabilities (`CapabilityProbe`), when the daemon has a probe. */
+  capabilities?: CapabilityEntries;
 }
 
 export interface DiagnosticsSources {
@@ -53,6 +56,8 @@ export interface DiagnosticsSources {
   startedAt: number;
   services: () => ServiceSummary;
   recentErrors?: () => LogEntry[];
+  /** Probed capabilities (`CapabilityProbe.probe()`); failures leave the field out. */
+  capabilities?: () => Promise<CapabilityEntries>;
   now?: () => number;
 }
 
@@ -62,6 +67,12 @@ export async function collectDiagnostics(src: DiagnosticsSources): Promise<Diagn
     configured = await src.secrets.listConfigured();
   } catch {
     /* an unreadable secrets dir must not break diagnostics */
+  }
+  let capabilities: CapabilityEntries | undefined;
+  try {
+    capabilities = await src.capabilities?.();
+  } catch {
+    /* a failing probe must not break diagnostics */
   }
   return {
     version: DAEMON_VERSION,
@@ -77,5 +88,6 @@ export async function collectDiagnostics(src: DiagnosticsSources): Promise<Diagn
     services: src.services(),
     configured_secrets: configured,
     recent_errors: src.recentErrors?.() ?? [],
+    ...(capabilities ? { capabilities } : {}),
   };
 }

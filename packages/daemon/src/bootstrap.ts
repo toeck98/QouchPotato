@@ -23,6 +23,7 @@ import {
   LEGACY_YAML_SECRET_KEYS,
   readLegacyYamlSecret,
 } from "./core/config-secrets.js";
+import { CapabilityProbe, type CapabilityProbeOptions } from "./core/capability-probe.js";
 import { collectDiagnostics, type DiagnosticsReport, type ServiceSummary } from "./core/diagnostics.js";
 import {
   ensureDataDirs,
@@ -69,6 +70,13 @@ import {
   type Win32HotkeyApi,
 } from "./platform/win32-input.js";
 import {
+  BROKER_PIPE_PATH,
+  NamedPipeBrokerClient,
+  SimulatedBrokerClient,
+  type BrokerClient,
+} from "./platform/broker-client.js";
+import type { WinHelperClient } from "./platform/win-helper-client.js";
+import {
   FocusGuard,
   SimulatedWindowController,
   Win32WindowController,
@@ -77,8 +85,10 @@ import {
 import { ActivityTracker, type ActivityTrackerOptions, type IdleSource } from "./services/activity-tracker.js";
 import {
   AppManager,
+  browserProfilesRootFor,
   SimulatedProcessRunner,
   type AppManagerOptions,
+  type AudioArbiterHook,
   type ProcessRunner,
 } from "./services/app-manager.js";
 import {
@@ -225,8 +235,21 @@ export interface CreateDaemonOptions {
    * key, i.e. signed media URLs do not survive a restart.
    */
   mediaSigningKey?: string;
-  /** Windows helper (anything with `getIdleMs()`) for OS input idle polling; default: none (API/UI/CEC activity only). */
-  winHelper?: IdleSource | null;
+  /**
+   * Windows helper (anything with `getIdleMs()`) for OS input idle polling; default: none (API/UI/CEC activity
+   * only). A full `WinHelperClient` (with `getCapabilities()`) also feeds the capability probe.
+   */
+  winHelper?: (IdleSource & Partial<Pick<WinHelperClient, "getCapabilities">>) | null;
+  /**
+   * Privileged QouchPotatoBroker client. Default: `SimulatedBrokerClient` in simulate mode, the named pipe client
+   * (`install.json` `broker_pipe` or `\\.\pipe\QouchPotato.Broker`) for native `system` installs, none otherwise.
+   * `null` disables the broker explicitly. An injected client is not closed by `stop()`.
+   */
+  broker?: BrokerClient | null;
+  /** M4 AudioArbiter hook (called before every app launch and after every app exit). */
+  audioArbiter?: AudioArbiterHook;
+  /** Capability probe overrides (timeouts, cache TTL, clock), mainly for tests. */
+  capabilityProbeOptions?: Pick<CapabilityProbeOptions, "timeoutMs" | "cacheTtlMs" | "now" | "platform">;
   /** Activity tracker overrides (clock, poll interval, soft defer limits), mainly for tests. */
   activityOptions?: Omit<ActivityTrackerOptions, "idleSource" | "hardSources">;
   /** Image proxy overrides (upstream fetch, DNS lookup, limits), mainly for tests. */
@@ -267,6 +290,10 @@ export interface QouchPotatoDaemon {
   readonly imageProxy: ImageProxy;
   /** Idle time + inhibitors (single source of truth for auto-update / ambient gating). */
   readonly activity: ActivityTracker;
+  /** Privileged broker client (`null`: none for this install mode / platform). */
+  readonly broker: BrokerClient | null;
+  /** Runtime capabilities (`GET /api/v1/capabilities`, `HELLO_ACK`, diagnostics, „System → Funktionen“). */
+  readonly capabilities: CapabilityProbe;
   readonly logger: DaemonLogger;
   /** Snapshot for `GET /api/v1/diagnostics` (secret names only). */
   diagnostics(): Promise<DiagnosticsReport>;
@@ -532,7 +559,23 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     },
   });
 
+  // ---- privileged broker (system installs) ------------------------------------------
+  const ownsBroker = options.broker === undefined;
+  const broker: BrokerClient | null =
+    options.broker !== undefined
+      ? options.broker
+      : !native
+        ? new SimulatedBrokerClient()
+        : installContext.mode === "system"
+          ? new NamedPipeBrokerClient({
+              path: installContext.install?.broker_pipe ?? BROKER_PIPE_PATH,
+              onDiagnostic: (m) => log.warn(`[broker] ${m}`),
+            })
+          : null;
+
   // ---- services ---------------------------------------------------------------
+  // The API server is created further down; the PREVIEW_RELEASE hook only runs on launches, i.e. after start().
+  let apiRef: DaemonApiServer | null = null;
   const focusGuard = new FocusGuard(windows);
   const appManager = new AppManager({
     config,
@@ -541,9 +584,17 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     focusGuard,
     ...(appRunner ? { runner: appRunner } : {}),
     options: {
+      // Persistent browser profiles instead of a temp dir; simulate runs never create them.
+      profilesRoot: browserProfilesRootFor(installContext, env),
+      ...(native ? {} : { ensureDir: () => {} }),
       ...options.appOptions,
       // The kiosk launcher needs the token for its REST/WebSocket calls (the UI then keeps it in localStorage).
       launcherUrl: options.appOptions?.launcherUrl ?? withTokenQuery(config.apps.launcher.url, apiToken),
+    },
+    hooks: {
+      onPreviewRelease: async ({ requestId, timeoutMs }) =>
+        apiRef ? (await apiRef.requestUiAck("PREVIEW_RELEASE", { requestId, timeoutMs })).acked : false,
+      ...(options.audioArbiter ? { audioArbiter: options.audioArbiter } : {}),
     },
   });
 
@@ -567,6 +618,25 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     onRestoreFocus: () => appManager.restoreFocus(),
     ...(options.vpnRunner ? { runner: options.vpnRunner } : !native ? { runner: new SimulatedVpnCommandRunner() } : {}),
     ...(options.vpnFetch ? { fetch: options.vpnFetch } : !native ? { fetch: simulatedVpnFetch } : {}),
+    // system + broker: elevated tunnel via the broker; user: non-elevated NordVPN CLI; dev: the configured mode.
+    installMode: installContext.mode,
+    broker,
+    // Simulate runs execute the CLI through the simulated runner (no NordVPN installation needed).
+    ...(native ? {} : { cliAvailable: () => true }),
+  });
+
+  // ---- runtime capabilities ----------------------------------------------------------
+  const helperForProbe =
+    options.winHelper && typeof options.winHelper.getCapabilities === "function"
+      ? (options.winHelper as Pick<WinHelperClient, "getCapabilities">)
+      : null;
+  const capabilities = new CapabilityProbe({
+    installMode: installContext.mode,
+    simulate,
+    helper: helperForProbe,
+    broker,
+    vpn,
+    ...options.capabilityProbeOptions,
   });
 
   const hyperion = new HyperionAmbilightService(config, {
@@ -639,8 +709,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       pairing,
       mediaSigner,
       imageProxy,
+      capabilityProbe: capabilities,
     },
   );
+  apiRef = api;
 
   // ---- diagnostics (operational summary only: no tokens, IPs or URLs) ------------
   const activitySummary = (): Record<string, string | number | boolean | null> => {
@@ -665,9 +737,19 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       bluetooth: { enabled: bluetooth.enabled, available: s.bluetooth.available, powered: s.bluetooth.powered },
       media: { enabled: media.enabled, source: media.activeSource, state: s.media.state },
       mqtt: { enabled: mqtt.enabled, status: mqtt.status },
-      vpn: { mode: config.vpn.mode, connected: s.vpn.connected },
+      vpn: { mode: config.vpn.mode, connected: s.vpn.connected, backend: vpn.activeBackend },
       hotkeys: { native: hotkeyAdapter !== null },
       activity: activitySummary(),
+      broker: {
+        configured: broker !== null,
+        reachable: capabilities.last?.broker.reachable ?? null,
+        version: capabilities.last?.broker.version ?? null,
+      },
+      win_helper: {
+        configured: helperForProbe !== null,
+        reachable: capabilities.last?.helper.reachable ?? null,
+        version: capabilities.last?.helper.version ?? null,
+      },
     };
   };
   const ring = hasRecentErrors(log) ? log : null;
@@ -682,6 +764,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       startedAt,
       services: serviceSummary,
       ...(ring ? { recentErrors: () => ring.recentErrors() } : {}),
+      capabilities: async () => (await capabilities.probe()).capabilities,
     });
 
   // ---- global actions (Bluetooth remote / HID hotkeys / mobile remote / CEC) -----
@@ -771,6 +854,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         hotkeyListener.removeAllListeners();
       });
       await step("apps", () => appManager.dispose());
+      if (ownsBroker) await step("broker", () => broker?.close());
       // Pending (debounced) settings changes must reach the disk before the process exits.
       await step("settings", () => settings.close());
       if (closeLogger) await step("logger", () => (log as Partial<StructuredLogger>).close?.());
@@ -821,6 +905,22 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         const info = await api.start();
         logApiToken();
         startHotkeys();
+        // Warm the capability cache in the background (HELLO_ACK / capabilities answer from it); never fails start.
+        capabilities.probe().then(
+          (r) =>
+            !stopping &&
+            log.info(
+              `[capabilities] mode ${r.install_mode}: broker ${r.broker.reachable ? "reachable" : "unavailable"}, ` +
+                `helper ${r.helper.reachable ? "reachable" : "unavailable"}, ` +
+                `available: ${
+                  Object.entries(r.capabilities)
+                    .filter(([, c]) => c?.available)
+                    .map(([k]) => k)
+                    .join(", ") || "-"
+                }`,
+            ),
+          (e: unknown) => !stopping && log.warn(`[capabilities] probe failed: ${errMsg(e)}`),
+        );
         if (config.apps.launcher.auto_launch && options.autoLaunch !== false) {
           // Background: waiting for the kiosk window can take seconds and must neither delay nor fail the start.
           appManager.launch("launcher").catch((e) => log.error(`[launcher] auto-launch failed: ${errMsg(e)}`));
@@ -908,6 +1008,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     mediaSigner,
     imageProxy,
     activity,
+    broker,
+    capabilities,
     logger: log,
     diagnostics,
     start,

@@ -190,14 +190,21 @@ describe("Integration: blue key → launcher VPN overlay", () => {
     await post(e.url, "/api/v1/apps/launch", { app: "jellyfin" }, TOKEN);
     expect(e.d.state.getState().active_app).toBe("jellyfin");
 
-    expect((await post(e.url, "/api/v1/input/key", { key: "BLUE" }, TOKEN)).status).toBe(200);
-    await waitFor(() => launcherClient.some((m) => m.type === "UI_COMMAND"));
-    expect(e.d.state.getState().active_app).toBe("launcher");
+    // PR 12: launching Jellyfin first asked the (v1) launcher to release its previews (PREVIEW_RELEASE + request_id).
     expect(launcherClient.filter((m) => m.type === "UI_COMMAND")).toEqual([
+      { type: "UI_COMMAND", payload: { command: "PREVIEW_RELEASE", request_id: expect.any(String) } },
+    ]);
+    const isToggle = (m: { type: string; payload?: { command?: string } }) =>
+      m.type === "UI_COMMAND" && m.payload?.command === "toggle_vpn_overlay";
+
+    expect((await post(e.url, "/api/v1/input/key", { key: "BLUE" }, TOKEN)).status).toBe(200);
+    await waitFor(() => launcherClient.some(isToggle));
+    expect(e.d.state.getState().active_app).toBe("launcher");
+    expect(launcherClient.filter(isToggle)).toEqual([
       { type: "UI_COMMAND", payload: { command: "toggle_vpn_overlay" } },
     ]);
     // The overlay command arrives after the launcher became active again.
-    const idxCmd = launcherClient.findIndex((m) => m.type === "UI_COMMAND");
+    const idxCmd = launcherClient.findIndex(isToggle);
     const idxLauncher = launcherClient.findLastIndex(
       (m) => m.type === "STATE_UPDATED" && m.payload.active_app === "launcher",
     );

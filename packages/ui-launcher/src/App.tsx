@@ -12,6 +12,7 @@ import {
   Play,
   Plus,
   Power,
+  Settings2,
   ShieldCheck,
   ShieldOff,
   Smartphone,
@@ -25,12 +26,31 @@ import { Clock } from "./Clock";
 import { Focusable } from "./Focusable";
 import { MediaProgress } from "./MediaProgress";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
+import { SystemPage } from "./SystemPage";
 import { vpnCountriesOf } from "@qouchpotato/ui-core";
 import { useDaemon } from "./useDaemon";
 import { useGamepadNavigation } from "./useGamepadNavigation";
 import type { AmbilightMode, AppId, SystemState } from "./types";
 
 export { PAIR_QR_TIMEOUT_MS, remoteQrUrl } from "./PairPhoneOverlay";
+
+/**
+ * PREVIEW_RELEASE (an app is about to start): stop every playing video/audio preview so the decoder and the
+ * audio device are free. The shared hook acknowledges with UI_ACK afterwards.
+ */
+export function releasePreviews(root: ParentNode = document): number {
+  let paused = 0;
+  for (const media of root.querySelectorAll<HTMLMediaElement>("video, audio")) {
+    if (media.paused) continue;
+    try {
+      media.pause();
+      paused++;
+    } catch {
+      /* a media element that cannot pause must not block the app launch */
+    }
+  }
+  return paused;
+}
 
 const MODE_LABELS: Record<AmbilightMode, string> = {
   ambilight: "Ambilight",
@@ -184,12 +204,14 @@ export default function App() {
   const daemon = useDaemon({
     onUiCommand: (command) => {
       if (command === "toggle_vpn_overlay") toggleDrawer();
+      else if (command === "PREVIEW_RELEASE") releasePreviews();
     },
   });
   const { state, connected } = daemon;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [btOpen, setBtOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
+  const [systemOpen, setSystemOpen] = useState(false);
 
   useGamepadNavigation(true);
 
@@ -205,8 +227,8 @@ export default function App() {
   }, [focusSelf]);
 
   // Latest values for the global key handler without re-binding it constantly.
-  const live = useRef({ state, drawerOpen, btOpen, pairOpen, daemon });
-  live.current = { state, drawerOpen, btOpen, pairOpen, daemon };
+  const live = useRef({ state, drawerOpen, btOpen, pairOpen, systemOpen, daemon });
+  live.current = { state, drawerOpen, btOpen, pairOpen, systemOpen, daemon };
 
   const closeDrawer = (): void => {
     setDrawerOpen(false);
@@ -222,6 +244,10 @@ export default function App() {
   };
   const closePairRef = useRef(closePair);
   closePairRef.current = closePair;
+  const closeSystem = (): void => {
+    setSystemOpen(false);
+    window.setTimeout(() => setFocus("BTN_SYSTEM"), 0);
+  };
 
   // The overlay closes itself when the pairing code expires (legacy token QR: after 60 s); closing earlier or
   // unmounting clears its timer.
@@ -259,6 +285,7 @@ export default function App() {
         case "BrowserBack":
           e.preventDefault();
           if (live.current.pairOpen) closePairRef.current();
+          else if (live.current.systemOpen) closeSystem();
           else if (live.current.btOpen) closeBt();
           else if (live.current.drawerOpen) closeDrawer();
           break;
@@ -350,6 +377,16 @@ export default function App() {
             >
               <span className="flex items-center gap-[0.7rem] px-[0.8rem] text-[1.35rem] font-semibold">
                 <Power className="h-[1.6rem] w-[1.6rem]" /> TV Standby
+              </span>
+            </Focusable>
+            <Focusable
+              focusKey="BTN_SYSTEM"
+              onPress={() => setSystemOpen(true)}
+              label="System"
+              className="rounded-full bg-white/10 p-[0.9rem]"
+            >
+              <span className="flex items-center gap-[0.7rem] px-[0.8rem] text-[1.35rem] font-semibold">
+                <Settings2 className="h-[1.6rem] w-[1.6rem]" /> System
               </span>
             </Focusable>
             <Clock className="min-w-[8rem] text-right text-[2.8rem] font-bold tabular-nums" />
@@ -505,6 +542,7 @@ export default function App() {
           />
         )}
         {pairOpen && <PairPhoneOverlay daemon={daemon} onClose={closePair} />}
+        {systemOpen && <SystemPage client={daemon.client} onClose={closeSystem} />}
       </div>
     </FocusContext.Provider>
   );

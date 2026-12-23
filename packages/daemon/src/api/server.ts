@@ -11,6 +11,7 @@ import {
   ambilightBodySchema,
   type ByeReason,
   type CapabilitiesResponse,
+  type CapabilityEntries,
   CLIENT_CONTROL_MESSAGE_TYPES,
   COMMAND_MESSAGE_TYPES,
   commandMessageSchema,
@@ -28,6 +29,7 @@ import {
   PROTOCOL_VERSION,
   pingMessageSchema,
   uiActivityMessageSchema,
+  uiAckMessageSchema,
   type RequestMessage,
   requestMessageSchema,
   type ServerMessage,
@@ -64,7 +66,7 @@ import {
   roleAllows,
   routePermission,
 } from "../security/pairing.js";
-import type { AppLaunchResult } from "../services/app-manager.js";
+import { AppLaunchError, type AppLaunchResult } from "../services/app-manager.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { ImageProxy, ImageProxyError, MAX_IMAGE_REF_LENGTH, PROVIDER_NAME_PATTERN } from "../services/image-proxy.js";
@@ -252,6 +254,39 @@ export interface DaemonApiDeps {
   mediaSigner?: MediaUrlSigner;
   /** Provider registry + cache behind `/img/v1/*`. Default: no providers, no disk cache. */
   imageProxy?: ImageProxy;
+  /**
+   * Runtime capability probe (`CapabilityProbe`): adds `capabilities` and probed feature flags (`broker`,
+   * `self_update`) to `GET /api/v1/capabilities` and `HELLO_ACK`. Absent: the static PR 09/10 response.
+   */
+  capabilityProbe?: ApiCapabilityProbe;
+}
+
+/** What the API needs from the `CapabilityProbe`. */
+export interface ApiCapabilityProbe {
+  probe(): Promise<{ capabilities: CapabilityEntries; features: Partial<FeatureFlags> }>;
+  readonly last: { capabilities: CapabilityEntries; features: Partial<FeatureFlags> } | null;
+}
+
+/** How long `HELLO_ACK` / `GET /api/v1/capabilities` wait for a (re-)probe before answering with the cache. */
+export const CAPABILITY_PROBE_WAIT_MS = 2000;
+
+/** Default wait for a `UI_ACK` (PREVIEW_RELEASE). */
+export const UI_ACK_TIMEOUT_MS = 300;
+
+export interface UiAckRequestOptions {
+  /** Max wait for the first matching `UI_ACK` (default {@link UI_ACK_TIMEOUT_MS}). */
+  timeoutMs?: number;
+  /** Correlation id (default: a random UUID). */
+  requestId?: string;
+}
+
+export interface UiAckResult {
+  requestId: string;
+  /** Clients the command was sent to (0: no launcher connected → resolved right away). */
+  sent: number;
+  /** A targeted client acknowledged in time. */
+  acked: boolean;
+  elapsedMs: number;
 }
 
 /** Per-client-IP request budgets per `timeWindowMs` for the sensitive REST routes. */
@@ -386,8 +421,12 @@ export function mapError(err: unknown): MappedError {
     return { status: 400, code: "validation_error", message: err.message, details: err.issues };
   }
   if (err instanceof NordVpnError) {
-    const status = err.code === "unknown_country" ? 400 : err.code === "disposed" ? 503 : 502;
+    const status =
+      err.code === "unknown_country" ? 400 : err.code === "disposed" || err.code === "unavailable" ? 503 : 502;
     return { status, code: err.code, message: err.message };
+  }
+  if (err instanceof AppLaunchError) {
+    return { status: err.code === "invalid_params" ? 400 : 501, code: err.code, message: err.message };
   }
   if (err instanceof HyperionError) {
     const status = err.code === "invalid_argument" ? 400 : err.code === "rpc_error" ? 502 : 503;
@@ -635,6 +674,11 @@ export class DaemonApiServer {
   private readonly heartbeatMs: number;
   private heartbeat: NodeJS.Timeout | null = null;
   private readonly startedAt = Date.now();
+  /** Outstanding UI commands waiting for a `UI_ACK` (request id → targeted sockets + resolver). */
+  private readonly pendingAcks = new Map<
+    string,
+    { command: UiCommand; targets: Set<WebSocket>; resolve: (acked: boolean) => void }
+  >();
   private closed = false;
   private listening: ListenInfo | null = null;
 
@@ -693,8 +737,12 @@ export class DaemonApiServer {
     this.unsubscribe = deps.state.subscribe((event) => this.broadcastState(event.previous, event.state));
   }
 
-  /** `GET /api/v1/capabilities` / `HELLO_ACK.capabilities`. */
+  /**
+   * `GET /api/v1/capabilities` / `HELLO_ACK.capabilities` from the latest capability probe (synchronous: uses the
+   * cached probe result; see {@link resolveCapabilities}). Explicit `identity.features` win over probed flags.
+   */
   capabilities(): CapabilitiesResponse {
+    const probed = this.deps.capabilityProbe?.last ?? null;
     return {
       protocol_version: PROTOCOL_VERSION,
       instance_id: this.identity.instanceId,
@@ -702,8 +750,75 @@ export class DaemonApiServer {
       install_mode: this.identity.installMode,
       platform: this.identity.platform,
       auth_required: this.authEnabled,
-      features: { ...this.identity.features },
+      features: { ...this.identity.features, ...probed?.features, ...this.deps.identity?.features } as FeatureFlags,
+      ...(probed ? { capabilities: structuredClone(probed.capabilities) } : {}),
     };
+  }
+
+  /**
+   * Capabilities after (re-)probing if the probe's cache expired – waits at most `maxWaitMs`, then answers with
+   * the cached result. Never throws.
+   */
+  async resolveCapabilities(maxWaitMs = CAPABILITY_PROBE_WAIT_MS): Promise<CapabilitiesResponse> {
+    const probe = this.deps.capabilityProbe;
+    if (probe) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        probe.probe().catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, maxWaitMs);
+          timer.unref?.();
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+    return this.capabilities();
+  }
+
+  /**
+   * Sends a UI command that expects an acknowledgement (e.g. `PREVIEW_RELEASE`) to the launcher UIs – v2
+   * clients with `client_kind: "launcher"` subscribed to `events` (`EVENT ui_command`) and legacy v1 clients
+   * (`UI_COMMAND`), both with `request_id` – and resolves on the first matching `UI_ACK` or after `timeoutMs`.
+   * Without a launcher connection it resolves right away (`sent: 0`). Never rejects for runtime conditions.
+   */
+  requestUiAck(command: UiCommand, options: UiAckRequestOptions = {}): Promise<UiAckResult> {
+    if (!(UI_COMMANDS as readonly string[]).includes(command)) {
+      return Promise.reject(new TypeError(`Unknown UI command "${String(command)}"`));
+    }
+    const requestId = options.requestId ?? randomUUID();
+    const timeoutMs = options.timeoutMs ?? UI_ACK_TIMEOUT_MS;
+    const startedAt = Date.now();
+    const payload = { command, request_id: requestId };
+    const v1 = JSON.stringify({ type: "UI_COMMAND", payload } satisfies ServerMessage);
+    const v2 = JSON.stringify({
+      type: "EVENT",
+      name: UI_COMMAND_EVENT,
+      payload,
+      ts: new Date().toISOString(),
+    } satisfies ServerMessage);
+    const targets = new Set<WebSocket>();
+    for (const ws of this.wss.clients) {
+      if (ws.readyState !== WebSocket.OPEN || this.closed) continue;
+      const c = this.wsClients.get(ws);
+      if (!c) continue;
+      if (c.protocol === 1) {
+        if (this.sendRaw(ws, v1)) targets.add(ws);
+      } else if (c.clientKind === "launcher" && c.topics.has("events")) {
+        if (this.sendRaw(ws, v2)) targets.add(ws);
+      }
+    }
+    if (targets.size === 0) return Promise.resolve({ requestId, sent: 0, acked: false, elapsedMs: 0 });
+    return new Promise<UiAckResult>((resolve) => {
+      const finish = (acked: boolean): void => {
+        if (this.pendingAcks.get(requestId)?.resolve !== finish) return;
+        this.pendingAcks.delete(requestId);
+        clearTimeout(timer);
+        resolve({ requestId, sent: targets.size, acked, elapsedMs: Date.now() - startedAt });
+      };
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      timer.unref?.();
+      this.pendingAcks.set(requestId, { command, targets, resolve: finish });
+    });
   }
 
   /** Persistent appliance id reported to clients. */
@@ -884,6 +999,7 @@ export class DaemonApiServer {
     if (this.closed) return;
     this.closed = true;
     this.unsubscribe();
+    for (const pending of [...this.pendingAcks.values()]) pending.resolve(false);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
     await this.closeWithBye("shutdown", { graceMs: 250 });
@@ -1160,7 +1276,7 @@ export class DaemonApiServer {
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
     // Authenticated like every /api/v1/* route: the instance id must not leak to unpaired devices.
-    app.get("/api/v1/capabilities", async () => this.capabilities());
+    app.get("/api/v1/capabilities", async () => this.resolveCapabilities());
 
     app.post("/api/v1/apps/launch", async (req) => {
       const { app: target } = parse(launchBodySchema, req.body);
@@ -1523,12 +1639,14 @@ export class DaemonApiServer {
           client.topics.clear();
           client.stateSeq = null;
         }
+        // Clients wait for HELLO_ACK before SUBSCRIBE, so a short (bounded) re-probe cannot reorder anything.
+        const capabilities = await this.resolveCapabilities();
         this.sendTo(ws, {
           type: "HELLO_ACK",
           protocol_version: negotiated,
           instance_id: this.identity.instanceId,
           server_version: this.identity.version,
-          capabilities: this.capabilities(),
+          capabilities,
         });
         return;
       }
@@ -1559,6 +1677,16 @@ export class DaemonApiServer {
             ok: false,
             error: { code: mapped.code, message: mapped.message },
           });
+        }
+        return;
+      }
+      case "UI_ACK": {
+        // v1 and v2: legacy launchers receive `UI_COMMAND { request_id }` too. Acks for unknown / expired ids, from
+        // sockets the command was not sent to, or for another command are ignored silently.
+        const ack = parse(uiAckMessageSchema, json, "");
+        const pending = this.pendingAcks.get(ack.request_id);
+        if (pending?.targets.has(ws) && (ack.command === undefined || ack.command === pending.command)) {
+          pending.resolve(true);
         }
         return;
       }
@@ -1599,7 +1727,7 @@ export class DaemonApiServer {
         return this.deps.state.getState();
       case "capabilities.get":
         parse(emptyParamsSchema, p, "params");
-        return this.capabilities();
+        return this.resolveCapabilities();
       case "apps.launch":
         return this.launchApp(parse(launchBodySchema, p, "params").app);
       case "input.key":

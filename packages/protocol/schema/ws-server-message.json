@@ -9,6 +9,36 @@
             "auth_required": {
               "type": "boolean"
             },
+            "capabilities": {
+              "additionalProperties": {
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "degraded": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "maxLength": 256,
+                    "type": "string"
+                  },
+                  "source": {
+                    "maxLength": 64,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "available"
+                ],
+                "type": "object"
+              },
+              "propertyNames": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "object"
+            },
             "features": {
               "additionalProperties": {
                 "type": "boolean"
@@ -924,8 +954,14 @@
           "properties": {
             "command": {
               "enum": [
-                "toggle_vpn_overlay"
+                "toggle_vpn_overlay",
+                "PREVIEW_RELEASE"
               ],
+              "type": "string"
+            },
+            "request_id": {
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             }
           },

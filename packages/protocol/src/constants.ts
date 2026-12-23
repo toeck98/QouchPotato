@@ -39,9 +39,18 @@ export type SystemPowerAction = (typeof SYSTEM_POWER_ACTIONS)[number];
 /** UI name of {@link SystemPowerAction}. */
 export type PowerAction = SystemPowerAction;
 
-/** Commands the daemon pushes to the UIs (v1: `UI_COMMAND`, v2: `EVENT { name: "ui_command" }`). */
-export const UI_COMMANDS = ["toggle_vpn_overlay"] as const;
+/**
+ * Commands the daemon pushes to the UIs (v1: `UI_COMMAND`, v2: `EVENT { name: "ui_command" }`).
+ *
+ * - `toggle_vpn_overlay`: blue remote key → the launcher toggles its VPN drawer.
+ * - `PREVIEW_RELEASE`: an app is about to start → the launcher stops video/audio previews (decoder + audio device)
+ *   and answers `UI_ACK { request_id }`. The daemon waits at most ~300 ms for the ack, then launches anyway.
+ */
+export const UI_COMMANDS = ["toggle_vpn_overlay", "PREVIEW_RELEASE"] as const;
 export type UiCommand = (typeof UI_COMMANDS)[number];
+
+/** UI commands that carry a `request_id` and expect a `UI_ACK` from the UI. */
+export const ACKED_UI_COMMANDS: readonly UiCommand[] = ["PREVIEW_RELEASE"];
 
 export const MEDIA_PLAYBACK_STATES = ["idle", "playing", "paused"] as const;
 export type MediaPlaybackState = (typeof MEDIA_PLAYBACK_STATES)[number];
@@ -81,6 +90,26 @@ export const DEFAULT_WS_TOPICS: readonly WsTopic[] = ["state", "events"];
 /** Well-known `CapabilitiesResponse.features` flags (the record accepts further boolean flags). */
 export const FEATURE_FLAGS = ["pairing", "self_update", "broker", "trailers", "immich", "ytmusic", "twitch"] as const;
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
+
+/**
+ * Well-known keys of `CapabilitiesResponse.capabilities` (runtime capabilities probed by the daemon's
+ * `CapabilityProbe`). The record accepts further keys; clients must ignore unknown ones.
+ */
+export const CAPABILITY_KEYS = [
+  "pairing",
+  "vpn",
+  "vpn_elevated",
+  "firewall_status",
+  "self_update",
+  "idle_detection",
+  "execution_state",
+  "audio_endpoints",
+  "smtc",
+  "steam",
+  "display_topology",
+  "job_objects",
+] as const;
+export type CapabilityKey = (typeof CAPABILITY_KEYS)[number];
 
 /** `EVENT.name` of a UI command push. */
 export const UI_COMMAND_EVENT = "ui_command";

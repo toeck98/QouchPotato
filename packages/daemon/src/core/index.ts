@@ -1,4 +1,5 @@
 export * from "./atomic-write.js";
+export * from "./capability-probe.js";
 export * from "./config-secrets.js";
 export * from "./diagnostics.js";
 export * from "./install-context.js";

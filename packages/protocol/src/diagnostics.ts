@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type CapabilityEntries, capabilityEntriesSchema } from "./capabilities.js";
 import { INSTALL_MODES, type InstallMode, SECRET_BACKENDS, type SecretBackend } from "./constants.js";
 
 /**
@@ -33,6 +34,8 @@ export interface DiagnosticsReport {
   /** Secret key names (e.g. `api.master_token`), never values. */
   configured_secrets: string[];
   recent_errors: DiagnosticsLogEntry[];
+  /** Probed runtime capabilities (same as `CapabilitiesResponse.capabilities`; daemons ≥ 0.3). */
+  capabilities?: CapabilityEntries;
 }
 
 export const diagnosticsLogEntrySchema = z.object({
@@ -56,6 +59,7 @@ export const diagnosticsReportSchema = z.object({
   services: z.record(z.string(), z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))),
   configured_secrets: z.array(z.string()),
   recent_errors: z.array(diagnosticsLogEntrySchema),
+  capabilities: capabilityEntriesSchema.optional(),
 });
 
 /** `GET /api/v1/diagnostics` response body. */
