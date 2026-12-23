@@ -74,6 +74,8 @@ export interface ApiBluetooth {
   connect(deviceId: string): Promise<BluetoothState>;
   disconnect(deviceId: string): Promise<BluetoothState>;
   remove(deviceId: string): Promise<BluetoothState>;
+  /** A UI registers/unregisters Bluetooth observation (fast polling while a Bluetooth page is open). */
+  setBoostMode?(on: boolean): void;
 }
 
 export interface SystemPowerController {
@@ -241,6 +243,7 @@ export const bluetoothScanBodySchema = z
     duration_ms: z.number().int().min(1000).max(120_000).optional(),
   })
   .strict();
+export const bluetoothObserveBodySchema = z.object({ active: z.boolean() }).strict();
 export const bluetoothDeviceBodySchema = z.object({ id: z.string().trim().min(1).max(256) }).strict();
 
 const vpnActionSchema = z
@@ -851,6 +854,13 @@ export class DaemonApiServer {
     app.get("/api/v1/bluetooth/devices", limited("bluetooth"), async () => {
       const bt = this.requireBluetooth();
       return { ok: true, bluetooth: await bt.refresh() };
+    });
+
+    app.post("/api/v1/bluetooth/observe", limited("bluetooth"), async (req) => {
+      const bt = this.requireBluetooth();
+      const { active } = parse(bluetoothObserveBodySchema, req.body);
+      bt.setBoostMode?.(active);
+      return { ok: true };
     });
 
     app.post("/api/v1/bluetooth/scan", limited("bluetooth"), async (req) => {

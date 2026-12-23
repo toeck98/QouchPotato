@@ -92,6 +92,8 @@ describe("Launcher App: now playing", () => {
           artist_or_series: "Staffel 2",
           position_sec: 65.9,
           duration_sec: 2520,
+          position_at: null,
+          playback_rate: 0,
         },
       }),
     );
@@ -112,6 +114,8 @@ describe("Launcher App: now playing", () => {
           artist_or_series: null,
           position_sec: 99,
           duration_sec: 0,
+          position_at: null,
+          playback_rate: 0,
         },
       }),
     );
@@ -126,6 +130,8 @@ describe("Launcher App: now playing", () => {
           artist_or_series: null,
           position_sec: 500,
           duration_sec: 100,
+          position_at: null,
+          playback_rate: 0,
         },
       }),
     });

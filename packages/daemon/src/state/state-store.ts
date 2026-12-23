@@ -22,6 +22,8 @@ export function createInitialState(): SystemState {
       artist_or_series: null,
       position_sec: 0,
       duration_sec: 0,
+      position_at: null,
+      playback_rate: 0,
     },
     vpn: {
       connected: false,

@@ -67,7 +67,15 @@ export function makeState(patch: Partial<SystemState> = {}): SystemState {
   return {
     active_app: "launcher",
     tv_cec_connected: true,
-    media: { state: "idle", title: null, artist_or_series: null, position_sec: 0, duration_sec: 0 },
+    media: {
+      state: "idle",
+      title: null,
+      artist_or_series: null,
+      position_sec: 0,
+      duration_sec: 0,
+      position_at: null,
+      playback_rate: 0,
+    },
     vpn: {
       connected: false,
       provider: "nordvpn",

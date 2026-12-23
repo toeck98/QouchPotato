@@ -22,7 +22,9 @@ import {
   X,
 } from "lucide-react";
 import { BluetoothPage } from "./BluetoothPage";
+import { Clock } from "./Clock";
 import { Focusable } from "./Focusable";
+import { MediaProgress } from "./MediaProgress";
 import { DAEMON_URL, useDaemon } from "./useDaemon";
 import { useGamepadNavigation } from "./useGamepadNavigation";
 import { VPN_COUNTRIES, type AmbilightMode, type AppId, type SystemState } from "./types";
@@ -49,15 +51,6 @@ const MODE_LABELS: Record<AmbilightMode, string> = {
 };
 const MODE_ORDER: AmbilightMode[] = ["ambilight", "bias_light", "effect", "off"];
 
-function useClock(): string {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(t);
-  }, []);
-  return now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-}
-
 function Pill({ tone, children }: { tone: "ok" | "warn" | "off"; children: React.ReactNode }) {
   const tones = {
     ok: "bg-emerald-500/20 text-emerald-200 ring-emerald-400/40",
@@ -71,11 +64,6 @@ function Pill({ tone, children }: { tone: "ok" | "warn" | "off"; children: React
       {children}
     </span>
   );
-}
-
-function fmtTime(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 /** The pairing QR code (it carries the API token) disappears on its own after this long. */
@@ -302,7 +290,6 @@ export default function App() {
     },
   });
   const { state, connected } = daemon;
-  const clock = useClock();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [btOpen, setBtOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
@@ -472,7 +459,7 @@ export default function App() {
                 <Power className="h-[1.6rem] w-[1.6rem]" /> TV Standby
               </span>
             </Focusable>
-            <div className="min-w-[8rem] text-right text-[2.8rem] font-bold tabular-nums">{clock}</div>
+            <Clock className="min-w-[8rem] text-right text-[2.8rem] font-bold tabular-nums" />
           </div>
         </header>
 
@@ -526,17 +513,7 @@ export default function App() {
                 </div>
                 <div className="mt-[0.5rem] text-[1.7rem] font-bold leading-tight">{media.title ?? "–"}</div>
                 {media.artist_or_series && <div className="text-[1.3rem] text-slate-300">{media.artist_or_series}</div>}
-                <div className="mt-[0.8rem] h-[0.5rem] overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full bg-indigo-400"
-                    style={{
-                      width: `${media.duration_sec > 0 ? Math.min(100, (media.position_sec / media.duration_sec) * 100) : 0}%`,
-                    }}
-                  />
-                </div>
-                <div className="mt-[0.4rem] text-[1.1rem] tabular-nums text-slate-400">
-                  {fmtTime(media.position_sec)} / {fmtTime(media.duration_sec)}
-                </div>
+                <MediaProgress media={media} />
               </div>
             )}
           </div>
@@ -631,6 +608,7 @@ export default function App() {
             onConnect={daemon.btConnect}
             onDisconnect={daemon.btDisconnect}
             onRemove={daemon.btRemove}
+            onObserve={daemon.btObserve}
           />
         )}
         {pairOpen && <PairPhoneOverlay token={daemon.token} onClose={closePair} />}

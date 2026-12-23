@@ -453,6 +453,13 @@ export interface BluetoothServiceDeps {
   adapter: BluetoothAdapter;
 }
 
+/** Relaxed interval while nothing needs fresh Bluetooth data (never faster than the configured interval). */
+export const BLUETOOTH_IDLE_POLL_MS = 30_000;
+/** A UI-requested boost expires on its own unless renewed, so a crashed UI cannot pin the fast interval. */
+export const BLUETOOTH_BOOST_TTL_MS = 120_000;
+/** Foreground apps during which background Bluetooth polling is suspended (no stutter while gaming). */
+const BLUETOOTH_PAUSE_APPS: ReadonlySet<string> = new Set(["steam", "emulationstation"]);
+
 export class BluetoothService extends EventEmitter<BluetoothEvents> {
   private readonly cfg: QouchPotatoConfig["bluetooth"];
   private readonly state: StateStore;
@@ -463,6 +470,10 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
   private polling = false;
   private scanning = false;
   private disposed = false;
+  private boost = false;
+  private boostTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsubscribeState: (() => void) | null = null;
+  private pollInFlight = false;
 
   constructor(config: Pick<QouchPotatoConfig, "bluetooth">, deps: BluetoothServiceDeps) {
     super();
@@ -487,7 +498,52 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
     }
     if (this.disposed || this.polling) return;
     this.polling = true;
+    this.unsubscribeState = this.state.subscribe((event) => {
+      const d = event.diff;
+      // Re-evaluate the schedule only when an input of `pollDelayMs()` changed.
+      if (d.active_app !== undefined || d.media?.state !== undefined) this.reschedule();
+    });
     await this.pollOnce();
+  }
+
+  /**
+   * A UI that shows Bluetooth data registers/unregisters here: while boosted the fast interval
+   * (`bluetooth.poll_interval_ms`) is used, even during gaming/playback. Expires after
+   * `BLUETOOTH_BOOST_TTL_MS` unless renewed.
+   */
+  setBoostMode(on: boolean): void {
+    if (this.boostTimer) clearTimeout(this.boostTimer);
+    this.boostTimer = null;
+    const changed = this.boost !== on;
+    this.boost = on;
+    if (on) {
+      this.boostTimer = setTimeout(() => this.setBoostMode(false), BLUETOOTH_BOOST_TTL_MS);
+      this.boostTimer.unref?.();
+    }
+    if (changed) this.reschedule();
+  }
+
+  get boosted(): boolean {
+    return this.boost;
+  }
+
+  /** Delay until the next poll, or `null` while polling is paused (gaming / playback, no scan, no boost). */
+  pollDelayMs(): number | null {
+    const fast = this.cfg.poll_interval_ms;
+    if (this.scanning || this.boost) return fast;
+    const s = this.state.getState();
+    if (BLUETOOTH_PAUSE_APPS.has(s.active_app) || s.media.state === "playing") return null;
+    return Math.max(fast, BLUETOOTH_IDLE_POLL_MS);
+  }
+
+  private reschedule(): void {
+    if (!this.polling || this.disposed || this.pollInFlight) return;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = null;
+    const delay = this.pollDelayMs();
+    if (delay === null) return;
+    this.pollTimer = setTimeout(() => void this.pollOnce(), delay);
+    this.pollTimer.unref?.();
   }
 
   stop(): void {
@@ -496,6 +552,11 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
     this.pollTimer = null;
     if (this.scanTimer) clearTimeout(this.scanTimer);
     this.scanTimer = null;
+    if (this.boostTimer) clearTimeout(this.boostTimer);
+    this.boostTimer = null;
+    this.boost = false;
+    this.unsubscribeState?.();
+    this.unsubscribeState = null;
     if (this.scanning) {
       this.scanning = false;
       this.state.updateBluetooth({ scanning: false });
@@ -510,10 +571,13 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
   }
 
   private async pollOnce(): Promise<void> {
-    await this.refresh();
-    if (!this.polling || this.disposed) return;
-    this.pollTimer = setTimeout(() => void this.pollOnce(), this.cfg.poll_interval_ms);
-    this.pollTimer.unref?.();
+    this.pollInFlight = true;
+    try {
+      await this.refresh();
+    } finally {
+      this.pollInFlight = false;
+    }
+    this.reschedule();
   }
 
   /** Polls adapter status + device list and updates StateStore. Never throws. */
@@ -560,6 +624,7 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
       this.state.updateBluetooth({ scanning: false });
       throw err;
     }
+    this.reschedule();
     this.scanTimer = setTimeout(() => {
       void this.stopScan().catch((e) => this.emit("bluetooth_error", e as Error));
     }, durationMs);
@@ -574,6 +639,7 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
     this.scanning = false;
     await this.adapter.stopScan();
     this.state.updateBluetooth({ scanning: false });
+    this.reschedule();
     return this.refresh();
   }
 

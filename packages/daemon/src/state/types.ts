@@ -29,6 +29,10 @@ export interface MediaState {
   artist_or_series: string | null;
   position_sec: number;
   duration_sec: number;
+  /** ISO timestamp of the last position update (`null` while idle); basis for client-side interpolation. */
+  position_at: string | null;
+  /** Playback speed (1.0 normal, 0 while paused/idle): `position_sec + (now - position_at) * playback_rate`. */
+  playback_rate: number;
 }
 
 export interface VpnState {

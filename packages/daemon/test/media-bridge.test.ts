@@ -617,6 +617,8 @@ const IDLE = {
   duration_sec: 0,
 };
 
+const IDLE_STATE = { ...IDLE, position_at: null, playback_rate: 0 };
+
 describe("MediaBridgeService: state sync", () => {
   it("stays idle (no state change, no event) while every adapter reports null / idle", async () => {
     const smtc = new FakeAdapter("smtc", playing({ state: "idle", title: "Stopped thing" }));
@@ -624,7 +626,7 @@ describe("MediaBridgeService: state sync", () => {
     const ctx = setup([jf, smtc]);
     const snap = await ctx.bridge.pollNow();
     expect(snap).toMatchObject(IDLE);
-    expect(ctx.state.getState().media).toEqual(IDLE);
+    expect(ctx.state.getState().media).toEqual(IDLE_STATE);
     expect(ctx.updates).toEqual([]);
     expect(ctx.stateChanges).toEqual([]);
     expect(ctx.bridge.activeSource).toBeNull();
@@ -640,6 +642,8 @@ describe("MediaBridgeService: state sync", () => {
       artist_or_series: "Artist",
       position_sec: 10,
       duration_sec: 200,
+      position_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      playback_rate: 1,
     });
     expect(ctx.updates).toEqual([{ ...playing(), source: "smtc" }]);
     expect(ctx.bridge.activeSource).toBe("smtc");
@@ -655,10 +659,11 @@ describe("MediaBridgeService: state sync", () => {
     expect(ctx.stateChanges).toHaveLength(1);
     expect(a.polls).toBe(3);
 
-    a.snapshot = playing({ position_sec: 12 });
+    // a seek far away from the interpolated position is a real change
+    a.snapshot = playing({ position_sec: 120 });
     await ctx.bridge.pollNow();
     expect(ctx.updates).toHaveLength(2);
-    expect(ctx.stateChanges).toEqual([expect.anything(), { position_sec: 12 }]);
+    expect(ctx.stateChanges).toEqual([expect.anything(), expect.objectContaining({ position_sec: 120 })]);
   });
 
   it("resets the state cleanly to idle when playback ends", async () => {
@@ -668,7 +673,7 @@ describe("MediaBridgeService: state sync", () => {
     a.snapshot = null;
     const snap = await ctx.bridge.pollNow();
     expect(snap).toMatchObject(IDLE);
-    expect(ctx.state.getState().media).toEqual(IDLE);
+    expect(ctx.state.getState().media).toEqual(IDLE_STATE);
     expect(ctx.updates.at(-1)).toEqual(IDLE);
     expect(ctx.bridge.activeSource).toBeNull();
     // and an idle-state snapshot from the adapter resets as well
@@ -676,7 +681,7 @@ describe("MediaBridgeService: state sync", () => {
     await ctx.bridge.pollNow();
     a.snapshot = playing({ state: "idle" });
     await ctx.bridge.pollNow();
-    expect(ctx.state.getState().media).toEqual(IDLE);
+    expect(ctx.state.getState().media).toEqual(IDLE_STATE);
   });
 
   it("tracks play → pause transitions", async () => {
@@ -801,7 +806,7 @@ describe("MediaBridgeService: robustness", () => {
     await ctx.bridge.pollNow();
     a.error = new Error("gone");
     await ctx.bridge.pollNow();
-    expect(ctx.state.getState().media).toEqual(IDLE);
+    expect(ctx.state.getState().media).toEqual(IDLE_STATE);
     expect(ctx.errors).toHaveLength(1);
   });
 
@@ -866,6 +871,7 @@ describe("MediaBridgeService: lifecycle", () => {
     const a = new FakeAdapter("smtc");
     a.error = new Error("x");
     const ctx = setup([a], { poll_interval_ms: 500 });
+    ctx.state.setActiveApp("jellyfin"); // a player in the foreground keeps the normal cadence
     await ctx.bridge.start();
     await vi.advanceTimersByTimeAsync(1500);
     expect(a.polls).toBe(4);
@@ -882,12 +888,14 @@ describe("MediaBridgeService: lifecycle", () => {
       artist_or_series: null,
       position_sec: 1,
       duration_sec: 2,
+      position_at: null,
+      playback_rate: 0,
     });
     expect(ctx.bridge.enabled).toBe(false);
     await ctx.bridge.start();
     await ctx.bridge.pollNow();
     expect(a.polls).toBe(0);
-    expect(ctx.state.getState().media).toEqual(IDLE);
+    expect(ctx.state.getState().media).toEqual(IDLE_STATE);
     expect(await ctx.bridge.sendTransport("play")).toBe(false);
     expect(a.commands).toEqual([]);
   });
@@ -925,7 +933,7 @@ describe("MediaBridgeService: lifecycle", () => {
     const disposing = ctx.bridge.dispose();
     release();
     await Promise.all([pending, disposing]);
-    expect(ctx.state.getState().media).toEqual(IDLE);
+    expect(ctx.state.getState().media).toEqual(IDLE_STATE);
   });
 });
 
@@ -978,7 +986,7 @@ describe("MediaBridgeService: transport", () => {
     expect(sim.sentCommands).toEqual(["pause"]);
     sim.clear();
     await ctx.bridge.pollNow();
-    expect(ctx.state.getState().media).toEqual(IDLE);
+    expect(ctx.state.getState().media).toEqual(IDLE_STATE);
   });
 });
 

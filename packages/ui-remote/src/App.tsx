@@ -273,6 +273,7 @@ export default function App() {
           onConnect={d.btConnect}
           onDisconnect={d.btDisconnect}
           onRemove={d.btRemove}
+          onObserve={d.btObserve}
         />
       ) : (
         <>
