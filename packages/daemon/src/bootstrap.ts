@@ -74,6 +74,7 @@ import {
   Win32WindowController,
   type WindowController,
 } from "./platform/win32-window.js";
+import { ActivityTracker, type ActivityTrackerOptions, type IdleSource } from "./services/activity-tracker.js";
 import {
   AppManager,
   SimulatedProcessRunner,
@@ -224,6 +225,10 @@ export interface CreateDaemonOptions {
    * key, i.e. signed media URLs do not survive a restart.
    */
   mediaSigningKey?: string;
+  /** Windows helper (anything with `getIdleMs()`) for OS input idle polling; default: none (API/UI/CEC activity only). */
+  winHelper?: IdleSource | null;
+  /** Activity tracker overrides (clock, poll interval, soft defer limits), mainly for tests. */
+  activityOptions?: Omit<ActivityTrackerOptions, "idleSource" | "hardSources">;
   /** Image proxy overrides (upstream fetch, DNS lookup, limits), mainly for tests. */
   imageProxyOptions?: Partial<Omit<ImageProxyOptions, "cacheDir">>;
 }
@@ -260,6 +265,8 @@ export interface QouchPotatoDaemon {
   readonly mediaSigner: MediaUrlSigner;
   /** Image provider registry + disk cache (`<dataDir>/cache/images`). */
   readonly imageProxy: ImageProxy;
+  /** Idle time + inhibitors (single source of truth for auto-update / ambient gating). */
+  readonly activity: ActivityTracker;
   readonly logger: DaemonLogger;
   /** Snapshot for `GET /api/v1/diagnostics` (secret names only). */
   diagnostics(): Promise<DiagnosticsReport>;
@@ -509,6 +516,22 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ]);
   }
 
+  // ---- activity tracker (idle time + inhibitors) ------------------------------------
+  const activity = new ActivityTracker({
+    onWarning: (m) => log.warn(m),
+    ...options.activityOptions,
+    idleSource: options.winHelper ?? null,
+    hardSources: {
+      pairing: () => pairing.hasActiveSession,
+      active_app_not_launcher: () => state.getState().active_app !== "launcher",
+      gaming: () => {
+        const app = state.getState().active_app;
+        return app === "steam" || app === "emulationstation";
+      },
+      foreground_media: () => state.getState().media.state === "playing",
+    },
+  });
+
   // ---- services ---------------------------------------------------------------
   const focusGuard = new FocusGuard(windows);
   const appManager = new AppManager({
@@ -564,14 +587,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const mqtt = new HomeAssistantMqttService(config, {
     state,
     handlers: {
-      launchApp: (app) => appManager.launch(app),
-      connectVpn: (country) => vpn.connect(country),
-      disconnectVpn: () => vpn.disconnect(),
-      applyAmbilight: (patch) => hyperion.applyState(patch),
-      sendKey: (key) => inputRouter.routeKey(key),
+      launchApp: (app) => (activity.recordActivity("mqtt"), appManager.launch(app)),
+      connectVpn: (country) => (activity.recordActivity("mqtt"), vpn.connect(country)),
+      disconnectVpn: () => (activity.recordActivity("mqtt"), vpn.disconnect()),
+      applyAmbilight: (patch) => (activity.recordActivity("mqtt"), hyperion.applyState(patch)),
+      sendKey: (key) => (activity.recordActivity("mqtt"), inputRouter.routeKey(key)),
       // Same behaviour as POST /api/v1/system/power { action: "tv_standby" }: put the TV to standby and switch
       // the LEDs off right away (the CEC STANDBY echo that follows is a no-op for the saved lighting).
       tvStandby: async () => {
+        activity.recordActivity("mqtt");
         const ok = cec.standbyTv();
         if (ok) {
           try {
@@ -582,7 +606,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         }
         return ok;
       },
-      mediaTransport: (command) => media.sendTransport(command),
+      mediaTransport: (command) => (activity.recordActivity("mqtt"), media.sendTransport(command)),
     },
     ...(options.mqttClientFactory ? { clientFactory: options.mqttClientFactory } : {}),
   });
@@ -609,6 +633,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       power,
       settings,
       diagnostics: () => diagnostics(),
+      activity,
       staticUi: options.staticUi ?? defaultStaticUi(),
       identity: { instanceId, installMode: installContext.mode },
       pairing,
@@ -618,6 +643,18 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   );
 
   // ---- diagnostics (operational summary only: no tokens, IPs or URLs) ------------
+  const activitySummary = (): Record<string, string | number | boolean | null> => {
+    const a = activity.getSnapshot();
+    return {
+      idle_ms: a.idle_ms,
+      last_activity_at: new Date(a.last_activity_at).toISOString(),
+      last_source: a.last_source,
+      hard_inhibitors: a.hard_inhibitors.map((h) => h.kind).join(",") || null,
+      soft_inhibitors: a.effective_soft_inhibitors.join(",") || null,
+      can_auto_update_idle: a.can_auto_update_idle,
+      can_start_ambient: a.can_start_ambient,
+    };
+  };
   const serviceSummary = (): ServiceSummary => {
     const s = state.getState();
     return {
@@ -630,6 +667,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       mqtt: { enabled: mqtt.enabled, status: mqtt.status },
       vpn: { mode: config.vpn.mode, connected: s.vpn.connected },
       hotkeys: { native: hotkeyAdapter !== null },
+      activity: activitySummary(),
     };
   };
   const ring = hasRecentErrors(log) ? log : null;
@@ -685,6 +723,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   };
   inputRouter.on("action", onAction);
   cec.on("action", onAction);
+  // Physical activity: CEC remote keys and native global hotkeys (API / MQTT / UI are recorded at their entry).
+  cec.on("action", () => activity.recordActivity("cec"));
+  hotkeyListener.on("action", () => activity.recordActivity("hotkey"));
+  // TV standby is a hard inhibitor until the TV wakes up again.
+  cec.on("tv_standby", () => activity.setInhibitor("tv_standby", true, "TV in standby"));
+  cec.on("tv_wake", () => {
+    activity.setInhibitor("tv_standby", false);
+    activity.recordActivity("cec");
+  });
 
   // ---- error logging ------------------------------------------------------------
   appManager.on("focus-restored", () => log.info("[focus] restored"));
@@ -709,6 +756,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
           log.warn(`[shutdown] ${name}: ${errMsg(e)}`);
         }
       };
+      await step("activity", () => activity.stop());
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("api", () => api.stop());
       await step("pairing", () => pairing.close());
@@ -761,6 +809,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     started ??= (async () => {
       try {
         await prepareData();
+        activity.recordActivity("startup");
+        activity.start();
         cec.start();
         // Align state.vpn with reality (tunnel still running after a daemon restart); never fails the start.
         await vpn.reconcile().catch((e) => log.warn(`[vpn] startup reconciliation failed: ${errMsg(e)}`));
@@ -857,6 +907,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     pairing,
     mediaSigner,
     imageProxy,
+    activity,
     logger: log,
     diagnostics,
     start,

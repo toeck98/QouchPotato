@@ -27,6 +27,7 @@ import {
   pairingCompleteBodySchema,
   PROTOCOL_VERSION,
   pingMessageSchema,
+  uiActivityMessageSchema,
   type RequestMessage,
   requestMessageSchema,
   type ServerMessage,
@@ -134,6 +135,11 @@ export interface ApiSettings {
   patch(patch: unknown, options?: { flush?: boolean }): Promise<unknown>;
 }
 
+/** Idle tracking hook: authenticated control requests and WS `UI_ACTIVITY` feed it. */
+export interface ApiActivity {
+  recordActivity(source: "api" | "ui"): void;
+}
+
 /** Builds the `GET /api/v1/diagnostics` report (secret names only, redacted log entries). */
 export type ApiDiagnostics = () => Promise<DiagnosticsReport>;
 
@@ -223,6 +229,8 @@ export interface DaemonApiDeps {
   settings?: ApiSettings;
   /** `GET /api/v1/diagnostics` (absent: 503 `diagnostics_unavailable`). */
   diagnostics?: ApiDiagnostics;
+  /** Activity tracker (`ActivityTracker`): mutating authed requests record `api`, `UI_ACTIVITY` records `ui`. */
+  activity?: ApiActivity;
   /** Fastify logger (default off). */
   logger?: boolean;
   /** Optional static delivery of the built Launcher (`/`) and Mobile Remote (`/remote/`) UIs. */
@@ -1043,6 +1051,10 @@ export class DaemonApiServer {
           .code(403)
           .send({ ok: false, error: "forbidden", message: `Role "${auth.role}" may not use this endpoint` });
       }
+      // Polling reads (/health, state, diagnostics, …) must not reset the idle timer; control requests do.
+      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+        this.deps.activity?.recordActivity("api");
+      }
     });
   }
 
@@ -1453,6 +1465,7 @@ export class DaemonApiServer {
       const msg = parse(commandMessageSchema, json, "");
       const client = this.wsClients.get(ws);
       if (!client) return;
+      this.deps.activity?.recordActivity("api");
       switch (msg.type) {
         case "INPUT_KEY":
           this.requirePermission(client, "input");
@@ -1549,6 +1562,12 @@ export class DaemonApiServer {
         }
         return;
       }
+      case "UI_ACTIVITY": {
+        this.requireV2(client);
+        parse(uiActivityMessageSchema, json, "");
+        this.deps.activity?.recordActivity("ui");
+        return;
+      }
       case "PING": {
         const { ts } = parse(pingMessageSchema, json, "");
         this.sendTo(ws, { type: "PONG", ...(ts !== undefined ? { ts } : {}) });
@@ -1573,6 +1592,7 @@ export class DaemonApiServer {
     if (!roleAllows(client.auth.role, permission)) {
       throw new ApiError(403, "forbidden", `Role "${client.auth.role}" may not do this`);
     }
+    if (req.method !== "state.get" && req.method !== "capabilities.get") this.deps.activity?.recordActivity("api");
     switch (req.method) {
       case "state.get":
         parse(emptyParamsSchema, p, "params");
