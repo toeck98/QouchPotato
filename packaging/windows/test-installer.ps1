@@ -142,13 +142,15 @@ try {
     Check (Test-Path -LiteralPath $installJsonPath -PathType Leaf) 'install.json exists'
     $raw = [System.IO.File]::ReadAllBytes($installJsonPath)
     Check ($raw.Length -gt 0 -and $raw[0] -eq [byte][char]'{') 'install.json has no BOM and starts with "{"'
-    $ij = Get-Content -LiteralPath $installJsonPath -Raw | ConvertFrom-Json
+    $rawText = [System.Text.Encoding]::UTF8.GetString($raw)
+    $ij = $rawText | ConvertFrom-Json
     Check ($ij.schema_version -eq 1) 'install.json schema_version == 1'
     Check ($ij.mode -eq $modeName) ('install.json mode == "{0}" (got "{1}")' -f $modeName, $ij.mode)
     Check (Same-Path $ij.data_dir $dataDir) ('install.json data_dir == {0} (got {1})' -f $dataDir, $ij.data_dir)
     Check (Same-Path $ij.install_dir $appDir) ('install.json install_dir == {0} (got {1})' -f $appDir, $ij.install_dir)
     Check ($ij.installer_version -ceq $Version) ('install.json installer_version == {0}' -f $Version)
-    Check ([string]$ij.installed_at -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$') ('install.json installed_at is ISO-8601 UTC ({0})' -f $ij.installed_at)
+    # Match raw JSON text because PowerShell ConvertFrom-Json auto-parses ISO-8601 strings into [datetime].
+    Check ($rawText -match '"installed_at"\s*:\s*"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"') ('install.json installed_at is ISO-8601 UTC ({0})' -f $ij.installed_at)
 
     # --- payload ------------------------------------------------------------------------------------------
     foreach ($exe in @('node.exe', 'bin\qp-winhelper.exe', 'bin\qp-broker.exe', 'bin\qp-updater.exe')) {
