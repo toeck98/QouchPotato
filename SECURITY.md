@@ -23,11 +23,18 @@ QouchPotato ist eine **LAN-Appliance** für ein Heimnetz – kein Internet-Diens
 - **Nur im LAN betreiben.** Der Daemon lauscht standardmäßig auf `0.0.0.0:8080`, damit Smartphone-PWA und
   Home Assistant ihn erreichen. Den Port niemals per Port-Forwarding, UPnP oder Reverse-Proxy ins Internet
   stellen. Das Setup-Skript legt eine Windows-Firewall-Regel nur für das lokale Subnetz (bzw. RFC1918) an.
-- **Token-Authentifizierung.** Mit `server.auth_token` (oder `QOUCHPOTATO_API_TOKEN`) erfordern `/api/v1/*`
-  und `/ws` einen Token (`Authorization: Bearer …`, `X-API-Token` bzw. `/ws?token=…`). Ist der Token leer,
-  ist die Authentifizierung **deaktiviert** – setze ihn in jedem Netz, dem du nicht vollständig vertraust.
-  `/health` und die statischen UIs bleiben bewusst offen.
-- **CORS.** `server.cors_origins` auf die tatsächlich benötigten Origins beschränken.
+- **Token-Authentifizierung (immer aktiv).** `/api/v1/*` und `/ws` erfordern einen Token
+  (`Authorization: Bearer …`, `X-API-Token` bzw. `/ws?token=…`). Vorrang: `QOUCHPOTATO_API_TOKEN` >
+  `server.auth_token` > Token-Datei, die der Daemon beim Erststart mit einem zufälligen 256-Bit-Token anlegt
+  (`0600`; Windows `%LOCALAPPDATA%\QouchPotato\secrets\api-token`, sonst
+  `$XDG_CONFIG_HOME/qouchpotato/secrets/api-token`). Abschalten nur explizit per
+  `server.allow_insecure_no_auth: true`. `/health` und die statischen UIs bleiben bewusst offen.
+- **CORS same-origin.** Ohne Einträge in `server.cors_origins` werden keine CORS-Header gesendet; nur die
+  tatsächlich benötigten Origins eintragen.
+- **DNS-Rebinding-Schutz.** Unbekannte `Host`-Header werden mit `400` abgewiesen; zusätzliche Hostnamen unter
+  `server.allowed_hosts`.
+- **Härtung.** Rate-Limits auf Power-/Input-/Bluetooth-Routen, WebSocket-Limits (64 KiB, Heartbeat,
+  Verbindungen pro IP), `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` und eine CSP für die UIs.
 - **Keine Secrets in Git.** API-Token, Jellyfin-API-Key, MQTT-Passwort, Hyperion-Token, Windows-AutoLogon-Passwort
   und WireGuard-/NordLynx-Profile gehören nicht ins Repository. Nutze Umgebungsvariablen
   (`QOUCHPOTATO_API_TOKEN`, `QOUCHPOTATO_JELLYFIN_API_KEY`) bzw. eine lokale Override-Datei
@@ -38,7 +45,7 @@ QouchPotato ist eine **LAN-Appliance** für ein Heimnetz – kein Internet-Diens
 ## Out of Scope
 
 - Angriffe, die bereits Zugriff auf den HTPC (lokales Konto/Admin) oder ein kompromittiertes LAN voraussetzen,
-  wenn der Betreiber bewusst keinen Token gesetzt hat.
+  wenn der Betreiber die Authentifizierung bewusst per `allow_insecure_no_auth` abgeschaltet hat.
 - Schwachstellen in Drittsoftware (Windows, Edge, Jellyfin, Steam, Hyperion, NordVPN …) – bitte direkt dort melden.
 
 ---
@@ -49,7 +56,8 @@ QouchPotato ist eine **LAN-Appliance** für ein Heimnetz – kein Internet-Diens
 <https://github.com/toeck98/QouchPotato/security/advisories/new>. Do not open public issues for security
 problems. We practice coordinated disclosure; only the latest release is supported.
 
-**Security model:** QouchPotato is a LAN-only appliance. Never expose it to the internet. Set
-`server.auth_token` / `QOUCHPOTATO_API_TOKEN` to protect `/api/v1/*` and `/ws` (an empty token disables
-authentication). Keep secrets (tokens, API keys, passwords, VPN profiles) out of Git — use environment
+**Security model:** QouchPotato is a LAN-only appliance. Never expose it to the internet. `/api/v1/*` and `/ws`
+always require a token (`QOUCHPOTATO_API_TOKEN` > `server.auth_token` > a token file generated on first start);
+only `server.allow_insecure_no_auth: true` disables authentication. CORS is same-origin by default and unknown
+`Host` headers are rejected (DNS rebinding). Keep secrets (tokens, API keys, passwords, VPN profiles) out of Git — use environment
 variables or a local override file.

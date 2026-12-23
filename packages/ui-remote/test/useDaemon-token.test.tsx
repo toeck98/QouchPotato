@@ -1,7 +1,7 @@
 import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
-import { TOKEN_STORAGE_KEY, resolveApiToken, useDaemon } from "../src/useDaemon";
+import { DAEMON_UNAUTHORIZED, TOKEN_STORAGE_KEY, resolveApiToken, useDaemon } from "../src/useDaemon";
 import { FakeWebSocket, flushAsync, installDaemonFakes } from "./support/daemon-fakes";
 
 /** Optional API token for the mobile remote: scanned from the launcher QR code (?token=) and kept in localStorage. */
@@ -131,5 +131,23 @@ describe("Remote useDaemon: API token", () => {
     await flushAsync();
     expect(FakeWebSocket.last.url).toBe("ws://htpc.local:8080/ws?token=app-token");
     expect(window.location.search).toBe("");
+  });
+});
+
+describe("Remote useDaemon: 401 (authentication is always on)", () => {
+  it("tells the user to pair via the TV instead of staying silently offline", async () => {
+    fakes.fetchMock.mockImplementation(async () => new Response("{}", { status: 401 }));
+    const { result } = renderHook(() => useDaemon());
+    await flushAsync();
+    expect(result.current.lastError).toBe(DAEMON_UNAUTHORIZED);
+    expect(result.current.lastError).toContain("Handy koppeln");
+    expect(result.current.state).toBeNull();
+  });
+
+  it("other non-OK state responses stay silent (the reconnect loop retries)", async () => {
+    fakes.fetchMock.mockImplementation(async () => new Response("{}", { status: 503 }));
+    const { result } = renderHook(() => useDaemon());
+    await flushAsync();
+    expect(result.current.lastError).toBeNull();
   });
 });

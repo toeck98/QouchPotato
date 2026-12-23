@@ -163,7 +163,7 @@ describe("Contracts: config ↔ apps / deploy", () => {
       simulate: true,
       autoLaunch: false,
       staticUi: {},
-      env: {},
+      env: { QOUCHPOTATO_API_TOKEN: "contract-token" },
       logger: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
     });
 
@@ -190,7 +190,9 @@ describe("Contracts: config ↔ apps / deploy", () => {
       const info = await daemon.start();
       expect(info.port).toBeGreaterThan(0);
       expect((await fetch(`${info.url}/health`)).status).toBe(200);
-      const state = (await (await fetch(`${info.url}/api/v1/state`)).json()) as {
+      expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(401); // auth is on by default
+      const authed = await fetch(`${info.url}/api/v1/state`, { headers: { authorization: "Bearer contract-token" } });
+      const state = (await authed.json()) as {
         active_app: string;
         media: { state: string };
       };
@@ -249,9 +251,12 @@ describe("Contracts: daemon ↔ UI packages", () => {
     }
   });
 
-  it("config/default.yaml ships safe, backwards-compatible defaults for auth, CORS and auto-launch", () => {
-    expect(config.server.auth_token).toBe("");
+  it("config/default.yaml ships secure defaults: auth on (generated token), same-origin CORS, Host allow-list", () => {
+    expect(config.server.auth_token).toBe(""); // empty → per-user generated token file, never "no auth"
+    expect(config.server.allow_insecure_no_auth).toBe(false);
     expect(config.server.cors_origins).toEqual([]);
+    expect(config.server.allowed_hosts).toEqual([]);
+    expect(config.server.max_ws_per_ip).toBe(20);
     expect(config.apps.launcher.auto_launch).toBe(true);
   });
 

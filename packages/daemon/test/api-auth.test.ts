@@ -3,6 +3,7 @@ import { WebSocket } from "ws";
 import {
   API_TOKEN_ENV,
   DaemonApiServer,
+  MissingApiTokenError,
   StateStore,
   UI_COMMANDS,
   extractRequestToken,
@@ -56,13 +57,17 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => s.close()));
 });
 
+/**
+ * Without an `auth_token` these tests opt into the insecure mode explicitly (the secure default itself is
+ * covered below and in api-security.test.ts); with a token, auth is on regardless of that flag.
+ */
 function makeServer(
-  server: { auth_token?: string; cors_origins?: string[] } = {},
+  server: { auth_token?: string; cors_origins?: string[]; allow_insecure_no_auth?: boolean } = {},
   staticUi?: DaemonApiDeps["staticUi"],
 ) {
   const deps = makeDeps();
   const api = new DaemonApiServer(
-    { server: { host: "127.0.0.1", port: 0, ...server } },
+    { server: { host: "127.0.0.1", port: 0, allow_insecure_no_auth: true, ...server } },
     { ...(deps as unknown as DaemonApiDeps), ...(staticUi ? { staticUi } : {}) },
   );
   servers.push(api);
@@ -131,9 +136,10 @@ describe("API auth helpers", () => {
     expect(tokensEqual("ä😀", "ä😀")).toBe(true);
   });
 
-  it("normalizeCorsOrigins / isOriginAllowed: empty list or '*' allows everything; matching ignores case and a trailing slash", () => {
-    expect(normalizeCorsOrigins(undefined)).toBeNull();
-    expect(normalizeCorsOrigins([])).toBeNull();
+  it("normalizeCorsOrigins / isOriginAllowed: empty list = no foreign origin, '*' = any; matching ignores case and a trailing slash", () => {
+    expect([...normalizeCorsOrigins(undefined)!]).toEqual([]);
+    expect([...normalizeCorsOrigins([])!]).toEqual([]);
+    expect(isOriginAllowed("http://anything", normalizeCorsOrigins([]))).toBe(false);
     expect(normalizeCorsOrigins(["http://a:1", "*"])).toBeNull();
     const allowed = normalizeCorsOrigins(["http://HA.local:8123/", " https://x.example "]);
     expect([...allowed!]).toEqual(["http://ha.local:8123", "https://x.example"]);
@@ -147,8 +153,19 @@ describe("API auth helpers", () => {
 });
 
 describe("API token auth (REST)", () => {
-  it("is disabled by default: every route works without a token (backwards compatible)", async () => {
-    const { api } = makeServer();
+  it("refuses to run without a token (empty or whitespace-only) unless the insecure mode is opted into", () => {
+    for (const auth_token of [undefined, "", "   "]) {
+      expect(() =>
+        makeServer({ allow_insecure_no_auth: false, ...(auth_token !== undefined ? { auth_token } : {}) }),
+      ).toThrow(MissingApiTokenError);
+    }
+    expect(() => new DaemonApiServer({ server: { host: "127.0.0.1", port: 0 } }, makeDeps() as never)).toThrow(
+      /allow_insecure_no_auth/,
+    );
+  });
+
+  it("allow_insecure_no_auth: true disables auth explicitly (tests / trusted setups only)", async () => {
+    const { api } = makeServer({ auth_token: "   ", allow_insecure_no_auth: true });
     expect(api.authEnabled).toBe(false);
     expect((await api.app.inject({ method: "GET", url: "/api/v1/state" })).statusCode).toBe(200);
     expect(
@@ -156,10 +173,10 @@ describe("API token auth (REST)", () => {
     ).toBe(200);
   });
 
-  it("treats a whitespace-only token as disabled", async () => {
-    const { api } = makeServer({ auth_token: "   " });
-    expect(api.authEnabled).toBe(false);
-    expect((await api.app.inject({ method: "GET", url: "/api/v1/state" })).statusCode).toBe(200);
+  it("a configured token always wins over allow_insecure_no_auth", async () => {
+    const { api } = makeServer({ auth_token: TOKEN, allow_insecure_no_auth: true });
+    expect(api.authEnabled).toBe(true);
+    expect((await api.app.inject({ method: "GET", url: "/api/v1/state" })).statusCode).toBe(401);
   });
 
   it("rejects /api/v1/* without or with a wrong token with a 401 JSON error and does not run the handler", async () => {
@@ -226,7 +243,7 @@ describe("API token auth (REST)", () => {
   });
 
   it("keeps GET /health public and answers CORS preflights without a token", async () => {
-    const { api } = makeServer({ auth_token: TOKEN });
+    const { api } = makeServer({ auth_token: TOKEN, cors_origins: ["http://x"] });
     const health = await api.app.inject({ method: "GET", url: "/health" });
     expect(health.statusCode).toBe(200);
     expect(health.json()).toMatchObject({ ok: true, status: "ok" });
@@ -312,18 +329,20 @@ describe("API token auth (WebSocket /ws)", () => {
 });
 
 describe("Configurable CORS origins", () => {
-  it("default ([]) keeps the open '*' behaviour without Vary", async () => {
+  it("default ([]) is same-origin only: no Access-Control-* headers for any origin", async () => {
     const { api } = makeServer({ cors_origins: [] });
     const res = await api.app.inject({
       method: "GET",
       url: "/api/v1/state",
       headers: { origin: "http://anything" },
     });
-    expect(res.headers["access-control-allow-origin"]).toBe("*");
-    expect(res.headers.vary).toBeUndefined();
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(res.headers["access-control-allow-methods"]).toBeUndefined();
+    expect(res.headers.vary).toContain("Origin");
   });
 
-  it("a '*' entry also means any origin", async () => {
+  it("an explicit '*' entry opts into any origin (no Vary needed)", async () => {
     const { api } = makeServer({ cors_origins: ["*"] });
     const res = await api.app.inject({
       method: "GET",
@@ -331,6 +350,7 @@ describe("Configurable CORS origins", () => {
       headers: { origin: "http://anything" },
     });
     expect(res.headers["access-control-allow-origin"]).toBe("*");
+    expect(res.headers.vary).toBeUndefined();
   });
 
   it("echoes only matching origins and always sets Vary: Origin", async () => {
@@ -402,8 +422,16 @@ describe("Configurable CORS origins", () => {
     expect((await handshake(api)).opened).toBe(true); // no Origin header (Home Assistant, scripts)
   });
 
-  it("does not check WebSocket origins with the open default", async () => {
+  it("guards /ws against foreign browser origins with the same-origin default too", async () => {
     const { api } = makeServer();
+    expect(await handshake(api, "", { origin: "http://evil.example" })).toEqual({ opened: false, status: 403 });
+    const info = api.address!;
+    expect((await handshake(api, "", { origin: `http://127.0.0.1:${info.port}` })).opened).toBe(true);
+    expect((await handshake(api)).opened).toBe(true);
+  });
+
+  it("an explicit '*' entry also opens /ws to any origin", async () => {
+    const { api } = makeServer({ cors_origins: ["*"] });
     expect((await handshake(api, "", { origin: "http://evil.example" })).opened).toBe(true);
   });
 });

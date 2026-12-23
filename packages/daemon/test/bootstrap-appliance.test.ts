@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -21,11 +24,18 @@ import { FakeAppRunner, waitFor } from "./helpers/fakes.js";
 
 const logger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() });
 
-function testConfig(patch: { auto_launch?: boolean; auth_token?: string } = {}) {
+function testConfig(patch: { auto_launch?: boolean; auth_token?: string; allow_insecure_no_auth?: boolean } = {}) {
   const config = loadConfig();
   return {
     ...config,
-    server: { ...config.server, host: "127.0.0.1", port: 0, auth_token: patch.auth_token ?? "" },
+    server: {
+      ...config.server,
+      host: "127.0.0.1",
+      port: 0,
+      auth_token: patch.auth_token ?? "",
+      // Wiring tests opt into the insecure mode explicitly; the secure default is tested with `false`.
+      allow_insecure_no_auth: patch.allow_insecure_no_auth ?? true,
+    },
     apps: {
       ...config.apps,
       launcher: { ...config.apps.launcher, auto_launch: patch.auto_launch ?? true },
@@ -99,11 +109,14 @@ async function openWs(url: string, query = "") {
 }
 
 describe("config defaults for the new fields", () => {
-  it("default.yaml enables auto-launch, disables auth and keeps CORS open", () => {
+  it("default.yaml enables auto-launch and ships secure server defaults (auth on, same-origin CORS)", () => {
     const cfg = loadConfig();
     expect(cfg.apps.launcher.auto_launch).toBe(true);
-    expect(cfg.server.auth_token).toBe("");
+    expect(cfg.server.auth_token).toBe(""); // → generated token file
+    expect(cfg.server.allow_insecure_no_auth).toBe(false);
     expect(cfg.server.cors_origins).toEqual([]);
+    expect(cfg.server.allowed_hosts).toEqual([]);
+    expect(cfg.server.max_ws_per_ip).toBe(20);
   });
 
   it("applyConfigDefaults fills omitted fields of hand-built configs", () => {
@@ -114,7 +127,15 @@ describe("config defaults for the new fields", () => {
       apps: { ...cfg.apps, launcher: { url: cfg.apps.launcher.url } },
     };
     const filled = applyConfigDefaults(legacy);
-    expect(filled.server).toEqual({ host: "127.0.0.1", port: 0, auth_token: "", cors_origins: [] });
+    expect(filled.server).toEqual({
+      host: "127.0.0.1",
+      port: 0,
+      auth_token: "",
+      allow_insecure_no_auth: false,
+      cors_origins: [],
+      allowed_hosts: [],
+      max_ws_per_ip: 20,
+    });
     expect(filled.apps.launcher.auto_launch).toBe(true);
     const explicit = applyConfigDefaults({
       ...legacy,
@@ -264,31 +285,53 @@ describe("createDaemon: API token", () => {
     expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(401);
   });
 
-  it("stays open without any token (default)", async () => {
-    const windows = new SimulatedWindowController();
-    const runner = new FakeAppRunner(windows);
-    const { d } = make({ windows, appRunner: runner });
-    const info = await d.start();
-    expect(d.api.authEnabled).toBe(false);
-    expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(200);
-    await waitFor(() => runner.spawned.length === 1);
-    expect(runner.spawned[0]!.args).toContain("--app=http://127.0.0.1:8080/");
+  it("allow_insecure_no_auth: true is the only way to run without a token (no token file, warning logged)", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "qp-insecure-"));
+    try {
+      const windows = new SimulatedWindowController();
+      const runner = new FakeAppRunner(windows);
+      const tokenFile = path.join(dir, "secrets", "api-token");
+      const { d, log } = make({ windows, appRunner: runner, apiTokenFile: tokenFile });
+      const info = await d.start();
+      expect(d.api.authEnabled).toBe(false);
+      expect(d.apiToken).toEqual({ source: "disabled" });
+      expect(existsSync(tokenFile)).toBe(false);
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("AUTHENTICATION DISABLED"));
+      expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(200);
+      await waitFor(() => runner.spawned.length === 1);
+      expect(runner.spawned[0]!.args).toContain("--app=http://127.0.0.1:8080/");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
-  it("accepts a hand-built config without the new fields", async () => {
-    const cfg = testConfig();
-    const { d } = make({
-      config: {
-        ...cfg,
-        server: { host: "127.0.0.1", port: 0 },
-        apps: { ...cfg.apps, launcher: { url: cfg.apps.launcher.url } },
-      },
-      autoLaunch: false,
-    });
-    expect(d.config.server.auth_token).toBe("");
-    expect(d.config.apps.launcher.auto_launch).toBe(true);
-    const info = await d.start();
-    expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(200);
+  it("a hand-built config without the new fields gets the secure default (generated token file)", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "qp-legacy-"));
+    try {
+      const cfg = testConfig();
+      const tokenFile = path.join(dir, "api-token");
+      const { d } = make({
+        config: {
+          ...cfg,
+          server: { host: "127.0.0.1", port: 0 },
+          apps: { ...cfg.apps, launcher: { url: cfg.apps.launcher.url } },
+        },
+        apiTokenFile: tokenFile,
+        autoLaunch: false,
+      });
+      expect(d.config.server.auth_token).toBe("");
+      expect(d.config.server.allow_insecure_no_auth).toBe(false);
+      expect(d.config.apps.launcher.auto_launch).toBe(true);
+      expect(d.apiToken).toEqual({ source: "file", path: tokenFile, created: true });
+      const info = await d.start();
+      expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(401);
+      const token = readFileSync(tokenFile, "utf8").trim();
+      expect((await fetch(`${info.url}/api/v1/state`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(
+        200,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

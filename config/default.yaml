@@ -8,14 +8,29 @@
 server:
   host: "0.0.0.0" # LAN-weit erreichbar (Mobile PWA, Home Assistant)
   port: 8080
-  # Optionaler API-Token für /api/v1/* und /ws (leer = keine Authentifizierung).
+  # API-Token für /api/v1/* und /ws – die Authentifizierung ist IMMER aktiv.
+  # Vorrang: Umgebungsvariable QOUCHPOTATO_API_TOKEN > auth_token > Token-Datei.
+  # Leer = der Daemon erzeugt beim Erststart einen zufälligen 256-Bit-Token und
+  # speichert ihn (Dateirechte 0600, Verzeichnis 0700) unter:
+  #   Windows:      %LOCALAPPDATA%\QouchPotato\secrets\api-token
+  #   Linux/macOS:  $XDG_CONFIG_HOME/qouchpotato/secrets/api-token (Fallback ~/.config/…)
   # Clients senden "Authorization: Bearer <token>" oder "X-API-Token: <token>",
-  # WebSocket alternativ "/ws?token=<token>". /health und die UIs bleiben offen.
-  # Überschreibbar per Umgebungsvariable QOUCHPOTATO_API_TOKEN.
+  # WebSocket alternativ "/ws?token=<token>". /health und die UIs bleiben offen;
+  # das Handy wird über "Handy koppeln" (QR-Code) im Launcher gekoppelt.
   auth_token: ""
+  # Nur für Tests/isolierte Setups: true schaltet die Authentifizierung ab, solange
+  # kein Token gesetzt ist. NIEMALS in einem erreichbaren Netz verwenden.
+  allow_insecure_no_auth: false
   # Erlaubte Browser-Origins für CORS, z.B. ["http://192.168.1.20:8123"].
-  # Leer = jede Origin ("*"). Die vom Daemon selbst ausgelieferten UIs sind same-origin.
+  # Leer = nur same-origin (keine CORS-Header). Die vom Daemon ausgelieferten UIs
+  # sind same-origin und brauchen keinen Eintrag. "*" = jede Origin (nicht empfohlen).
   cors_origins: []
+  # Zusätzlich erlaubte Host-Header (Schutz gegen DNS-Rebinding), z.B. ["htpc.fritz.box"].
+  # Immer erlaubt: localhost, 127.0.0.1, [::1], die IP-Adressen der Netzwerkkarten,
+  # der Rechnername und <rechnername>.local. Port wird ignoriert. "*" = Prüfung aus.
+  allowed_hosts: []
+  # Maximale gleichzeitige WebSocket-Verbindungen pro Client-IP (darüber: HTTP 429).
+  max_ws_per_ip: 20
 
 # ---------------------------------------------------------------------------
 # Fullscreen-TV-Apps

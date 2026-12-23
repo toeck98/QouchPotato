@@ -5,12 +5,15 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
+import fastifyRateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
-import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type RouteShorthandOptions } from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { APP_IDS, type ServerConfigInput } from "../config/index.js";
 import { REMOTE_KEYS, type RemoteKey } from "../platform/win32-input.js";
+import { API_TOKEN_ENV } from "../security/api-token.js";
+import { HostAllowlist, type HostAllowlistOptions } from "../security/host-allowlist.js";
 import type { AppLaunchResult } from "../services/app-manager.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -159,7 +162,48 @@ export interface DaemonApiDeps {
   logger?: boolean;
   /** Optional static delivery of the built Launcher (`/`) and Mobile Remote (`/remote/`) UIs. */
   staticUi?: StaticUiOptions;
+  /** Rate limits of the sensitive routes (default {@link DEFAULT_RATE_LIMITS}); `false` disables them. */
+  rateLimit?: Partial<ApiRateLimits> | false;
+  /** WebSocket ping interval; clients without a pong by the next tick are terminated (default 30 s). */
+  wsHeartbeatMs?: number;
+  /** Overrides for the `Host` allow-list (interfaces / hostname), mainly for tests. */
+  hostAllowlist?: Omit<HostAllowlistOptions, "allowedHosts">;
 }
+
+/** Per-client-IP request budgets per `timeWindowMs` for the sensitive REST routes. */
+export interface ApiRateLimits {
+  timeWindowMs: number;
+  /** `POST /api/v1/system/power` */
+  power: number;
+  /** `POST /api/v1/input/*` (shared budget) */
+  input: number;
+  /** `/api/v1/bluetooth/*` (shared budget) */
+  bluetooth: number;
+}
+
+export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
+  timeWindowMs: 60_000,
+  power: 10,
+  // REST is only the fallback for key presses (the UIs use the WebSocket), but a held D-pad key repeats fast.
+  input: 600,
+  bluetooth: 60,
+});
+
+/** WebSocket frame/message size limit (64 KiB); larger messages close the socket with 1009. */
+export const WS_MAX_PAYLOAD = 64 * 1024;
+export const WS_HEARTBEAT_MS = 30_000;
+
+/** Headers sent with every HTTP response. */
+export const SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+});
+
+/** CSP of the HTML documents (Launcher `/`, Mobile Remote `/remote/`). */
+export const UI_CONTENT_SECURITY_POLICY =
+  "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+  "connect-src 'self' ws: wss:; frame-ancestors 'none'";
 
 export type DaemonApiServerOptions = DaemonApiDeps;
 
@@ -286,10 +330,10 @@ export function mapError(err: unknown): MappedError {
 // Authentication & CORS helpers
 // ---------------------------------------------------------------------------
 
-/** Env variable that overrides `server.auth_token`. */
-export const API_TOKEN_ENV = "QOUCHPOTATO_API_TOKEN";
-
-/** Effective API token: a non-empty `QOUCHPOTATO_API_TOKEN` wins over `server.auth_token`. "" = auth disabled. */
+/**
+ * Explicit token: a non-empty `QOUCHPOTATO_API_TOKEN` wins over `server.auth_token`. "" = none configured
+ * (the daemon bootstrap then falls back to the generated token file, see `resolveEffectiveApiToken`).
+ */
 export function resolveApiToken(configToken: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env[API_TOKEN_ENV]?.trim();
   return fromEnv ? fromEnv : (configToken ?? "").trim();
@@ -317,10 +361,13 @@ export function tokensEqual(provided: string | undefined | null, expected: strin
   return timingSafeEqual(a, b);
 }
 
-/** Normalises configured origins; `null` = every origin is allowed (empty list or a `*` entry). */
+/**
+ * Normalises configured origins. `null` = every origin is allowed (explicit `*` entry); an empty set (the
+ * default) = same-origin only, i.e. no CORS headers at all.
+ */
 export function normalizeCorsOrigins(origins: readonly string[] | undefined): ReadonlySet<string> | null {
   const list = (origins ?? []).map((o) => o.trim().replace(/\/+$/, "").toLowerCase()).filter((o) => o !== "");
-  if (list.length === 0 || list.includes("*")) return null;
+  if (list.includes("*")) return null;
   return new Set(list);
 }
 
@@ -370,9 +417,25 @@ export interface ListenInfo {
 export const API_WS_PATH = "/ws";
 export const HEALTH_PATH = "/health";
 
-/** Server config accepted by the API: `auth_token` / `cors_origins` are optional (disabled / open). */
+/**
+ * Server config accepted by the API. `auth_token` is required unless `allow_insecure_no_auth: true` is set
+ * explicitly; `cors_origins` / `allowed_hosts` / `max_ws_per_ip` fall back to their secure defaults.
+ */
 export interface DaemonApiConfig {
   server: ServerConfigInput;
+}
+
+export const DEFAULT_MAX_WS_PER_IP = 20;
+
+/** Thrown when the API would start without a token and without the explicit insecure opt-out. */
+export class MissingApiTokenError extends Error {
+  constructor() {
+    super(
+      "DaemonApiServer requires server.auth_token (or QOUCHPOTATO_API_TOKEN); " +
+        "set server.allow_insecure_no_auth: true to disable authentication explicitly",
+    );
+    this.name = "MissingApiTokenError";
+  }
 }
 
 export class DaemonApiServer {
@@ -381,10 +444,17 @@ export class DaemonApiServer {
   private readonly server: ServerConfigInput;
   private readonly deps: DaemonApiDeps & { power: SystemPowerController };
   private readonly unsubscribe: () => void;
-  /** Effective API token ("" = authentication disabled). */
+  /** Effective API token ("" = authentication explicitly disabled via `allow_insecure_no_auth`). */
   private readonly authToken: string;
-  /** Allowed CORS origins (`null` = any). */
+  /** Allowed CORS origins (`null` = any, empty = same-origin only). */
   private readonly corsOrigins: ReadonlySet<string> | null;
+  private readonly hosts: HostAllowlist;
+  private readonly rateLimits: ApiRateLimits | null;
+  private readonly maxWsPerIp: number;
+  private readonly wsPerIp = new Map<string, number>();
+  private readonly wsAlive = new WeakMap<WebSocket, boolean>();
+  private readonly heartbeatMs: number;
+  private heartbeat: NodeJS.Timeout | null = null;
   private readonly startedAt = Date.now();
   private closed = false;
   private listening: ListenInfo | null = null;
@@ -392,11 +462,20 @@ export class DaemonApiServer {
   constructor(config: DaemonApiConfig, deps: DaemonApiDeps) {
     this.server = config.server;
     this.authToken = (config.server.auth_token ?? "").trim();
+    // Secure by default: an empty token never silently disables authentication.
+    if (this.authToken === "" && config.server.allow_insecure_no_auth !== true) throw new MissingApiTokenError();
     this.corsOrigins = normalizeCorsOrigins(config.server.cors_origins);
+    this.hosts = new HostAllowlist({ ...deps.hostAllowlist, allowedHosts: config.server.allowed_hosts ?? [] });
+    this.maxWsPerIp = config.server.max_ws_per_ip ?? DEFAULT_MAX_WS_PER_IP;
+    this.rateLimits = deps.rateLimit === false ? null : { ...DEFAULT_RATE_LIMITS, ...deps.rateLimit };
+    this.heartbeatMs = deps.wsHeartbeatMs ?? WS_HEARTBEAT_MS;
     this.deps = { ...deps, power: deps.power ?? new WindowsSystemPowerController() };
     this.app = Fastify({ logger: deps.logger ?? false });
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
 
+    // onRequest order: security headers → Host allow-list → CORS/preflight → token auth.
+    this.registerSecurityHeaders();
+    this.registerHostCheck();
     this.registerCors();
     this.registerAuth();
     const ui: ResolvedUi = {
@@ -406,7 +485,19 @@ export class DaemonApiServer {
       ...(resolveUiDir(deps.staticUi?.remoteDistDir) ? { remote: resolveUiDir(deps.staticUi?.remoteDistDir) } : {}),
     };
     this.registerErrorHandling(ui);
-    this.registerRoutes();
+    if (this.rateLimits) {
+      // Route-level limits only (`config.rateLimit`): /health and the static UIs are never throttled.
+      void this.app.register(fastifyRateLimit, {
+        global: false,
+        errorResponseBuilder: (_req, ctx) => ({
+          statusCode: ctx.statusCode,
+          error: "rate_limited",
+          message: `Too many requests, retry in ${ctx.after}`,
+        }),
+      });
+    }
+    // Routes live in a child plugin so they are added after the rate-limit plugin has hooked `onRoute`.
+    void this.app.register(async (instance) => this.registerRoutes(instance));
     this.registerStaticUi(ui);
     this.attachWebSocket();
     this.unsubscribe = deps.state.subscribe((event) => this.broadcast({ type: "STATE_UPDATED", payload: event.state }));
@@ -436,6 +527,34 @@ export class DaemonApiServer {
     return this.broadcast({ type: "UI_COMMAND", payload: { command } });
   }
 
+  /**
+   * One heartbeat tick: terminates clients that did not answer the previous ping with a pong, pings the rest.
+   * Runs every `wsHeartbeatMs` while listening. Returns the number of terminated clients.
+   */
+  checkHeartbeat(): number {
+    let terminated = 0;
+    for (const client of this.wss.clients) {
+      if (this.wsAlive.get(client) === false) {
+        client.terminate();
+        terminated++;
+        continue;
+      }
+      this.wsAlive.set(client, false);
+      try {
+        client.ping();
+      } catch {
+        /* socket already closing */
+      }
+    }
+    return terminated;
+  }
+
+  private startHeartbeat(): void {
+    if (this.heartbeat || this.heartbeatMs <= 0) return;
+    this.heartbeat = setInterval(() => this.checkHeartbeat(), this.heartbeatMs);
+    this.heartbeat.unref();
+  }
+
   /** Starts listening (defaults to `config.server`; port 0 picks a free port). */
   async start(options: { host?: string; port?: number } = {}): Promise<ListenInfo> {
     if (this.closed) throw new Error("DaemonApiServer is closed");
@@ -443,6 +562,7 @@ export class DaemonApiServer {
     const host = options.host ?? this.server.host;
     const port = options.port ?? this.server.port;
     await this.app.listen({ host, port });
+    this.startHeartbeat();
     const addr = this.app.server.address() as AddressInfo;
     const shownHost = addr.address === "0.0.0.0" || addr.address === "::" ? "127.0.0.1" : addr.address;
     this.listening = {
@@ -458,6 +578,8 @@ export class DaemonApiServer {
     if (this.closed) return;
     this.closed = true;
     this.unsubscribe();
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = null;
     for (const client of this.wss.clients) client.terminate();
     this.wss.close();
     this.listening = null;
@@ -536,24 +658,47 @@ export class DaemonApiServer {
 
   // ---- HTTP ----------------------------------------------------------------
 
+  /** nosniff / DENY / no-referrer on every response, the UI CSP on HTML documents. */
+  private registerSecurityHeaders(): void {
+    this.app.addHook("onRequest", async (_req, reply) => {
+      reply.headers(SECURITY_HEADERS);
+    });
+    this.app.addHook("onSend", async (_req, reply, payload) => {
+      const type = reply.getHeader("content-type");
+      if (typeof type === "string" && type.toLowerCase().startsWith("text/html")) {
+        reply.header("Content-Security-Policy", UI_CONTENT_SECURITY_POLICY);
+      }
+      return payload;
+    });
+  }
+
+  /** DNS-rebinding guard: requests whose `Host` is not on the allow-list are rejected with 400 `invalid_host`. */
+  private registerHostCheck(): void {
+    this.app.addHook("onRequest", async (req, reply) => {
+      if (this.hosts.isAllowed(firstHeader(req.headers.host))) return;
+      return reply.code(400).send({
+        ok: false,
+        error: "invalid_host",
+        message: "Host header is not allowed (add it to server.allowed_hosts)",
+      });
+    });
+  }
+
+  /**
+   * CORS: same-origin by default (no CORS headers at all). Only origins listed in `server.cors_origins` (or any
+   * origin for an explicit `*`) get `Access-Control-*` headers, on preflights and on the actual responses.
+   */
   private registerCors(): void {
     this.app.addHook("onRequest", async (req, reply) => {
-      if (this.corsOrigins === null) {
-        reply.header("Access-Control-Allow-Origin", "*");
-      } else {
-        // Restricted: echo only matching origins; caches must key on Origin.
-        reply.header("Vary", "Origin");
-        const origin = firstHeader(req.headers.origin);
-        if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins))
-          reply.header("Access-Control-Allow-Origin", origin);
+      const origin = firstHeader(req.headers.origin);
+      // Responses differ per Origin unless every origin gets the same `*`: caches must key on it.
+      if (this.corsOrigins !== null) reply.header("Vary", "Origin");
+      if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins)) {
+        reply.header("Access-Control-Allow-Origin", this.corsOrigins === null ? "*" : origin);
+        reply.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        reply.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Token");
+        reply.header("Access-Control-Max-Age", "600");
       }
-      reply.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      reply.header(
-        "Access-Control-Allow-Headers",
-        req.headers["access-control-request-headers"] ??
-          (this.authEnabled ? "Content-Type, Authorization, X-API-Token" : "Content-Type, Authorization"),
-      );
-      reply.header("Access-Control-Max-Age", "600");
       // Preflights never carry credentials, so they are answered before the auth hook.
       if (req.method === "OPTIONS") return reply.code(204).send();
     });
@@ -567,7 +712,7 @@ export class DaemonApiServer {
     return pathname === undefined || pathname === "/api" || pathname.startsWith("/api/");
   }
 
-  /** Optional token auth for `/api/v1/*`. `/health` and the static UIs stay public. */
+  /** Token auth for `/api/v1/*` (off only with `allow_insecure_no_auth`). `/health` and the static UIs stay public. */
   private registerAuth(): void {
     if (!this.authEnabled) return;
     this.app.addHook("onRequest", async (req, reply) => {
@@ -624,12 +769,13 @@ export class DaemonApiServer {
       });
 
     this.app.setErrorHandler((err, _req, reply) => {
-      const status = (err as { statusCode?: number }).statusCode;
+      // Fastify errors and the plain `{ statusCode, error, message }` objects thrown by @fastify/rate-limit.
+      const { statusCode: status, message } = err as { statusCode?: unknown; message?: unknown };
       if (typeof status === "number" && status >= 400 && status < 500) {
         return send(reply, {
           status,
-          code: status === 400 ? "bad_request" : "request_error",
-          message: err instanceof Error ? err.message : String(err),
+          code: status === 400 ? "bad_request" : status === 429 ? "rate_limited" : "request_error",
+          message: typeof message === "string" ? message : String(err),
         });
       }
       return send(reply, mapError(err));
@@ -645,8 +791,17 @@ export class DaemonApiServer {
     });
   }
 
-  private registerRoutes(): void {
-    const { app } = this;
+  private registerRoutes(app: FastifyInstance): void {
+    // One limiter (= one in-memory store) per group, so e.g. /input/key and /input/text share their budget
+    // (`config.rateLimit` would create a separate store per route). As a route-level onRequest hook it runs
+    // after the Host/CORS/auth hooks: rejected requests never consume budget.
+    const limits = this.rateLimits;
+    const limiter = (max: number) => app.rateLimit({ max, timeWindow: limits?.timeWindowMs ?? 60_000 });
+    const limiters = limits
+      ? { power: limiter(limits.power), input: limiter(limits.input), bluetooth: limiter(limits.bluetooth) }
+      : null;
+    const limited = (group: "power" | "input" | "bluetooth"): RouteShorthandOptions =>
+      limiters ? { onRequest: limiters[group] } : {};
     // Liveness probe (watchdogs, deploy scripts): always public, reveals nothing about the appliance state.
     app.get(HEALTH_PATH, async () => ({
       ok: true,
@@ -661,13 +816,13 @@ export class DaemonApiServer {
       return { ok: true, result: await this.launchApp(target) };
     });
 
-    app.post("/api/v1/input/key", async (req) => {
+    app.post("/api/v1/input/key", limited("input"), async (req) => {
       const { key } = parse(keyBodySchema, req.body);
       this.sendKey(key);
       return { ok: true };
     });
 
-    app.post("/api/v1/input/text", async (req) => {
+    app.post("/api/v1/input/text", limited("input"), async (req) => {
       const { text, submit } = parse(textBodySchema, req.body);
       this.sendText(text, submit ?? false);
       return { ok: true };
@@ -688,42 +843,42 @@ export class DaemonApiServer {
       return { ok: true, ambilight: this.deps.state.getState().ambilight };
     });
 
-    app.post("/api/v1/system/power", async (req) => {
+    app.post("/api/v1/system/power", limited("power"), async (req) => {
       const { action } = parse(powerBodySchema, req.body);
       return { ok: true, action, ...(await this.powerAction(action)) };
     });
 
-    app.get("/api/v1/bluetooth/devices", async () => {
+    app.get("/api/v1/bluetooth/devices", limited("bluetooth"), async () => {
       const bt = this.requireBluetooth();
       return { ok: true, bluetooth: await bt.refresh() };
     });
 
-    app.post("/api/v1/bluetooth/scan", async (req) => {
+    app.post("/api/v1/bluetooth/scan", limited("bluetooth"), async (req) => {
       const bt = this.requireBluetooth();
       const { action, duration_ms } = parse(bluetoothScanBodySchema, req.body);
       const bluetooth = action === "start" ? await bt.startScan(duration_ms) : await bt.stopScan();
       return { ok: true, bluetooth };
     });
 
-    app.post("/api/v1/bluetooth/pair", async (req) => {
+    app.post("/api/v1/bluetooth/pair", limited("bluetooth"), async (req) => {
       const bt = this.requireBluetooth();
       const { id } = parse(bluetoothDeviceBodySchema, req.body);
       return { ok: true, bluetooth: await bt.pair(id) };
     });
 
-    app.post("/api/v1/bluetooth/connect", async (req) => {
+    app.post("/api/v1/bluetooth/connect", limited("bluetooth"), async (req) => {
       const bt = this.requireBluetooth();
       const { id } = parse(bluetoothDeviceBodySchema, req.body);
       return { ok: true, bluetooth: await bt.connect(id) };
     });
 
-    app.post("/api/v1/bluetooth/disconnect", async (req) => {
+    app.post("/api/v1/bluetooth/disconnect", limited("bluetooth"), async (req) => {
       const bt = this.requireBluetooth();
       const { id } = parse(bluetoothDeviceBodySchema, req.body);
       return { ok: true, bluetooth: await bt.disconnect(id) };
     });
 
-    app.post("/api/v1/bluetooth/remove", async (req) => {
+    app.post("/api/v1/bluetooth/remove", limited("bluetooth"), async (req) => {
       const bt = this.requireBluetooth();
       const { id } = parse(bluetoothDeviceBodySchema, req.body);
       return { ok: true, bluetooth: await bt.remove(id) };
@@ -748,11 +903,15 @@ export class DaemonApiServer {
         reject(socket, "404 Not Found");
         return;
       }
-      // Cross-site WebSocket hijacking guard: browsers always send Origin; with a CORS allow-list only
-      // listed origins and the daemon's own UIs (same host) may connect. Non-browser clients send no Origin.
+      // DNS-rebinding guard (same allow-list as HTTP).
+      if (!this.hosts.isAllowed(req.headers.host)) {
+        reject(socket, "400 Bad Request");
+        return;
+      }
+      // Cross-site WebSocket hijacking guard: browsers always send Origin; only the daemon's own UIs (same host)
+      // and the origins listed in `cors_origins` may connect. Non-browser clients send no Origin.
       const origin = firstHeader(req.headers.origin);
       if (
-        this.corsOrigins !== null &&
         origin !== undefined &&
         !isOriginAllowed(origin, this.corsOrigins) &&
         !isSameOrigin(origin, req.headers.host)
@@ -767,10 +926,26 @@ export class DaemonApiServer {
           return;
         }
       }
+      // Connection limit per client IP. Counted from the accepted upgrade until the TCP socket closes, so
+      // parallel handshakes and failed upgrades are accounted for as well.
+      const ip = req.socket.remoteAddress ?? "unknown";
+      const open = this.wsPerIp.get(ip) ?? 0;
+      if (open >= this.maxWsPerIp) {
+        reject(socket, "429 Too Many Requests", "Retry-After: 10\r\n");
+        return;
+      }
+      this.wsPerIp.set(ip, open + 1);
+      socket.once("close", () => {
+        const left = (this.wsPerIp.get(ip) ?? 1) - 1;
+        if (left > 0) this.wsPerIp.set(ip, left);
+        else this.wsPerIp.delete(ip);
+      });
       this.wss.handleUpgrade(req, socket, head, (ws) => this.wss.emit("connection", ws, req));
     });
 
     this.wss.on("connection", (ws) => {
+      this.wsAlive.set(ws, true);
+      ws.on("pong", () => this.wsAlive.set(ws, true));
       ws.on("error", () => ws.terminate());
       ws.on("message", (data, isBinary) => void this.onMessage(ws, data.toString(), isBinary));
       this.sendTo(ws, { type: "STATE_UPDATED", payload: this.deps.state.getState() });

@@ -180,9 +180,20 @@ export async function createHarness(opts: HarnessOptions = {}) {
 
   // ---- REST / WebSocket ---------------------------------------------------------------------------
   const power = { suspend: async () => {}, reboot: async () => {}, poweroff: async () => {} };
+  // Integration flows exercise the wiring, not auth/rate limiting (covered in api-security.test.ts): the
+  // insecure mode is opted into explicitly and the route budgets are generous so no flow trips a 429.
   const api = new DaemonApiServer(
-    { server: { host: "127.0.0.1", port: 0 } },
-    { state, apps, input: router, vpn, ambilight, cec, power },
+    { server: { host: "127.0.0.1", port: 0, allow_insecure_no_auth: true } },
+    {
+      state,
+      apps,
+      input: router,
+      vpn,
+      ambilight,
+      cec,
+      power,
+      rateLimit: { power: 10_000, input: 10_000, bluetooth: 10_000 },
+    },
   );
 
   const sockets: WebSocket[] = [];

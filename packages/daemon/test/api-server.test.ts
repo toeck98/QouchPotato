@@ -9,7 +9,8 @@ import {
   type DaemonApiDeps,
 } from "../src/index.js";
 
-const serverCfg = { server: { host: "127.0.0.1", port: 0 } };
+// Behaviour tests without auth: the insecure mode has to be opted into explicitly (see api-security.test.ts).
+const serverCfg = { server: { host: "127.0.0.1", port: 0, allow_insecure_no_auth: true } };
 
 function makeDeps() {
   const state = new StateStore();
@@ -63,17 +64,18 @@ describe("Api REST", () => {
     expect(res.json().active_app).toBe("youtube");
   });
 
-  it("sets CORS headers and answers preflight", async () => {
+  it("answers preflights, but sends no CORS headers by default (same-origin only)", async () => {
     const res = await api.app.inject({
       method: "OPTIONS",
       url: "/api/v1/input/key",
       headers: { origin: "http://x", "access-control-request-headers": "content-type" },
     });
     expect(res.statusCode).toBe(204);
-    expect(res.headers["access-control-allow-origin"]).toBe("*");
-    expect(res.headers["access-control-allow-headers"]).toBe("content-type");
-    const get = await api.app.inject({ method: "GET", url: "/api/v1/state" });
-    expect(get.headers["access-control-allow-origin"]).toBe("*");
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(res.headers["access-control-allow-headers"]).toBeUndefined();
+    const get = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { origin: "http://x" } });
+    expect(get.statusCode).toBe(200);
+    expect(get.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
   it("returns 404 JSON for unknown routes", async () => {

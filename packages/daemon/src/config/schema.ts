@@ -13,14 +13,32 @@ const corsOrigin = z
   .trim()
   .regex(/^(\*|https?:\/\/[^\s/?#]+\/?)$/i, 'must be "*" or an origin such as http://host:port');
 
+/** `*` (any host) or a host name / IP, optionally with `:port` (ignored) or IPv6 brackets. */
+const allowedHost = z
+  .string()
+  .trim()
+  .regex(/^(\*|\[[0-9a-z:.%]+\](:\d{1,5})?|[^\s/\\?#@[\]]+)$/i, 'must be "*" or a host name / IP (optional :port)');
+
 export const serverSchema = z
   .object({
     host: nonEmpty,
     port,
-    /** Shared API token for `/api/v1/*` and `/ws`. Empty = authentication disabled. Env: `QOUCHPOTATO_API_TOKEN`. */
+    /**
+     * Shared API token for `/api/v1/*` and `/ws`. Env `QOUCHPOTATO_API_TOKEN` wins. Empty = the daemon uses (and
+     * on first start generates) a random token in the per-user secrets file. Authentication is always on.
+     */
     auth_token: z.string().trim().default(""),
-    /** Allowed browser origins for CORS. Empty = any origin (`*`). */
+    /** Explicit opt-out: no authentication if no token is configured. Never use on a reachable network. */
+    allow_insecure_no_auth: z.boolean().default(false),
+    /** Allowed browser origins for CORS. Empty = same-origin only (no CORS headers); `*` = any origin. */
     cors_origins: z.array(corsOrigin).default([]),
+    /**
+     * Extra `Host` header values (DNS-rebinding guard). Always allowed: localhost, loopback, the machine's
+     * interface addresses, `os.hostname()` and `<hostname>.local`. `*` disables the check.
+     */
+    allowed_hosts: z.array(allowedHost).default([]),
+    /** Maximum concurrent WebSocket connections per client IP. */
+    max_ws_per_ip: z.number().int().min(1).max(1000).default(20),
   })
   .strict();
 
@@ -199,7 +217,8 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
 
 /**
  * A config object built in code (tests, embedders) that may omit fields added later with a schema default
- * (`server.auth_token`, `server.cors_origins`, `apps.launcher.auto_launch`).
+ * (`server.auth_token`, `server.allow_insecure_no_auth`, `server.cors_origins`, `server.allowed_hosts`,
+ * `server.max_ws_per_ip`, `apps.launcher.auto_launch`).
  */
 export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" | "media"> & {
   server: ServerConfigInput;
@@ -227,7 +246,10 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     server: {
       ...config.server,
       auth_token: config.server.auth_token ?? "",
+      allow_insecure_no_auth: config.server.allow_insecure_no_auth ?? false,
       cors_origins: config.server.cors_origins ?? [],
+      allowed_hosts: config.server.allowed_hosts ?? [],
+      max_ws_per_ip: config.server.max_ws_per_ip ?? 20,
     },
     apps: {
       ...config.apps,

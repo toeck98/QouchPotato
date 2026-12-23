@@ -58,7 +58,8 @@ function baseConfig(patch: Partial<QouchPotatoConfig> = {}): QouchPotatoConfig {
   const config = loadConfig();
   return {
     ...config,
-    server: { ...config.server, host: "127.0.0.1", port: 0 },
+    // Media wiring tests talk to the API without a token: explicit insecure opt-in.
+    server: { ...config.server, host: "127.0.0.1", port: 0, allow_insecure_no_auth: true },
     cec: { ...config.cec, enabled: false },
     hyperion: { ...config.hyperion, enabled: false },
     mqtt: { ...config.mqtt, enabled: false },
