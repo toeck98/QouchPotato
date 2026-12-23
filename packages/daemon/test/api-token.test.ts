@@ -175,9 +175,13 @@ describe("resolveEffectiveApiToken: QOUCHPOTATO_API_TOKEN > server.auth_token > 
     expect(r.token).toBe(readFileSync(tokenPath(), "utf8").trim());
   });
 
-  it("uses XDG_CONFIG_HOME from the given env for the default location", () => {
-    const r = resolveEffectiveApiToken({ env: { XDG_CONFIG_HOME: dir }, platform: "linux" });
-    expect(r.path).toBe(path.join(dir, "qouchpotato", "secrets", "api-token"));
+  it("uses the per-user config dir from the given env for the default location", () => {
+    // The temp dir is a real host path: on Windows it is not POSIX-absolute (XDG would ignore it), so the
+    // platform has to match the host. Pure string cases for both platforms live in `defaultApiTokenPath` above.
+    const win = process.platform === "win32";
+    const env = win ? { LOCALAPPDATA: dir } : { XDG_CONFIG_HOME: dir };
+    const r = resolveEffectiveApiToken({ env, platform: process.platform });
+    expect(r.path).toBe(path.join(dir, win ? "QouchPotato" : "qouchpotato", "secrets", "api-token"));
     expect(existsSync(r.path!)).toBe(true);
   });
 
