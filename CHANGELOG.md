@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.8](https://github.com/toeck98/QouchPotato/compare/v0.2.7...v0.2.8) (2026-12-23)
+
+
+### Tests & Quality
+
+* **win:** assert raw ISO-8601 installed_at in test-installer.ps1 ([#58](https://github.com/toeck98/QouchPotato/issues/58)) ([bc23ed2](https://github.com/toeck98/QouchPotato/commit/bc23ed25f8205207db5ddd3fcc336900b3451a1b))
+
 ## [0.2.7](https://github.com/toeck98/QouchPotato/compare/v0.2.6...v0.2.7) (2026-12-23)
 
 
