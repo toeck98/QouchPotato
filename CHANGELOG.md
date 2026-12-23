@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.6](https://github.com/toeck98/QouchPotato/compare/v0.2.5...v0.2.6) (2026-12-23)
+
+
+### Features
+
+* **core:** activity tracker and inhibitors ([67ca2c1](https://github.com/toeck98/QouchPotato/commit/67ca2c11032a3d40ab7672391048e86bd9fa44fc))
+* **win:** native helper solution (.NET NativeAOT) ([30d58f3](https://github.com/toeck98/QouchPotato/commit/30d58f3974b4fadd0d21d0cb05883a85d598f554))
+
 ## [0.2.5](https://github.com/toeck98/QouchPotato/compare/v0.2.4...v0.2.5) (2026-12-23)
 
 
