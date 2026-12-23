@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/toeck98/QouchPotato/compare/v0.2.1...v0.2.2) (2026-12-23)
+
+
+### Performance
+
+* **daemon:** adaptive polling and state position interpolation ([05b084e](https://github.com/toeck98/QouchPotato/commit/05b084e5bbec43007d35ef70c23174c9e9eb01f0))
+
 ## [0.2.1](https://github.com/toeck98/QouchPotato/compare/v0.2.0...v0.2.1) (2026-12-23)
 
 
