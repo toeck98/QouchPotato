@@ -92,21 +92,30 @@ Monorepo (pnpm workspaces): `packages/daemon` (Core), `packages/ui-launcher` (10
 
 ## Schnellstart
 
-### A) Windows – Release-Bundle
+### A) Windows – Installer (empfohlen)
 
-1. Neuestes `qouchpotato-vX.Y.Z.zip` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden, Prüfsumme gegen `SHA256SUMS.txt` vergleichen und entpacken (z. B. nach `C:\QouchPotato`).
-2. In einer Administrator-PowerShell: `.\deploy\windows\setup-appliance.ps1 -WhatIf` (Trockenlauf), danach ohne `-WhatIf`. Details: [`deploy/windows/README.md`](deploy/windows/README.md).
-3. Abhängigkeiten installieren und starten:
+`QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden (Prüfsumme in
+`SHA256SUMS.txt`, Build-Provenienz per `gh attestation verify`). Ein Installer, zwei Modi – Node.js 24 ist enthalten:
 
-   ```powershell
-   pnpm install --prod --frozen-lockfile
-   pnpm --filter @qouchpotato/daemon add koffi   # Win32-Anbindung (oder setup-appliance.ps1 -InstallWin32Koffi)
-   node packages\daemon\dist\main.js
-   ```
+| Modus                                       | Programm / Daten                                                     | Zusätzlich                                                                                                                                                                                                                                 |
+| ------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Nur für mich** (`/CURRENTUSER`, Standard) | `%LOCALAPPDATA%\Programs\QouchPotato` / `%LOCALAPPDATA%\QouchPotato` | keine Adminrechte; Autostart-Aufgabe `\QouchPotato\Daemon` für den aktuellen Benutzer                                                                                                                                                      |
+| **Für alle Benutzer** (`/ALLUSERS`)         | `Program Files\QouchPotato` / `%ProgramData%\QouchPotato`            | Dienst `QouchPotatoBroker`, Firewall-Regel TCP 8080 (nur Privat/Domäne, LAN), Aufgaben `\QouchPotato\Daemon` (nicht erhöht, für jeden angemeldeten Benutzer) und `\QouchPotato\Updater`; `secrets`, `updates`, `vpn` mit restriktiven ACLs |
 
+Weitere Schalter: `/DATADIR=<Pfad>` (Datenverzeichnis), unbeaufsichtigt `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+Die Deinstallation entfernt Programm, Dienst, Firewall-Regel und Aufgaben, **behält aber das Datenverzeichnis** (Löschen nur
+mit `unins000.exe /PURGEDATA`). Reparatur des Datenverzeichnisses (fehlende Ordner, defekte `settings.json`, Rechte):
+`node.exe packages\daemon\dist\main.js repair` im Programmverzeichnis.
+
+### A2) Windows – portables ZIP / Appliance-Skript
+
+1. `QouchPotato-X.Y.Z-win-x64.zip` laden, Prüfsumme gegen `SHA256SUMS.txt` vergleichen und entpacken (z. B. nach `C:\QouchPotato`). Das ZIP enthält `node.exe` und alle Produktionsabhängigkeiten.
+2. Optional in einer Administrator-PowerShell: `.\deploy\windows\setup-appliance.ps1 -NodePath .\node.exe -WhatIf` (Trockenlauf), danach ohne `-WhatIf`. Details: [`deploy/windows/README.md`](deploy/windows/README.md).
+3. Starten: `.\node.exe packages\daemon\dist\main.js` (für die Win32-Anbindung zusätzlich `koffi` bereitstellen, siehe Troubleshooting).
 4. Launcher: `http://127.0.0.1:8080/` – Smartphone: `http://<htpc-ip>:8080/remote/`.
 
 Das Setup-Skript richtet außerdem Firewall-Regel, Task-Scheduler-Autostart (`QouchPotato-Daemon`), HDR-Einstellungen und die mpv-/Jellyfin-Konfiguration ein.
+Installer und ZIP selbst bauen: `packaging/windows/publish.ps1` + `build-installer.ps1` (Inno Setup 6.7.1), Test: `test-installer.ps1`.
 
 ### B) Linux – Entwicklung & `--simulate`
 
@@ -279,9 +288,12 @@ MQTT auto-discovery.
 
 **Quick start**
 
-- _Windows:_ download the release zip, run `deploy\windows\setup-appliance.ps1` as Administrator
-  (`-WhatIf` first), then `pnpm install --prod --frozen-lockfile`, add `koffi`, and start
-  `node packages\daemon\dist\main.js`.
+- _Windows:_ run `QouchPotato-Setup-X.Y.Z-x64.exe` from the releases (bundles Node.js 24). "Just me"
+  (`/CURRENTUSER`, default) needs no admin rights; "All users" (`/ALLUSERS`) adds the `QouchPotatoBroker` service, a
+  LAN-only firewall rule and restrictive ACLs on `%ProgramData%\QouchPotato`. Uninstalling keeps the data directory
+  unless `/PURGEDATA` is passed; `node.exe packages\daemon\dist\main.js repair` fixes a damaged data directory.
+  Alternatively unpack the portable `QouchPotato-X.Y.Z-win-x64.zip` and run `deploy\windows\setup-appliance.ps1`
+  as Administrator (`-WhatIf` first).
 - _Linux (development):_ `pnpm install --frozen-lockfile && pnpm build && node packages/daemon/dist/main.js --simulate`,
   then open <http://127.0.0.1:8080/>.
 

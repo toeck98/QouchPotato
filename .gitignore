@@ -9,6 +9,9 @@ build/
 Thumbs.db
 coverage/
 
+# Packaging output (packaging/windows/publish.ps1, build-installer.ps1)
+artifacts/
+
 # .NET native helpers
 native/**/bin/
 native/**/obj/

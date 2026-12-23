@@ -1,5 +1,11 @@
 name: Release
 
+# Draft → Build Windows → Verify Installer → SBOM → Attest → Upload → Publish
+#
+# release-please creates the GitHub release as a DRAFT (plus its git tag via force-tag-creation), so nothing is
+# public before the Windows installer has been built, installed/uninstalled on a clean runner, attested and
+# uploaded. Only then the publish job flips the draft to the latest public release.
+
 on:
   push:
     branches: [main]
@@ -30,16 +36,17 @@ jobs:
           config-file: .github/release-please-config.json
           manifest-file: .github/.release-please-manifest.json
 
-  publish-appliance-bundle:
-    name: Build & Publish Appliance Bundle
+  build-windows:
+    name: Build & verify Windows installer
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     permissions:
-      contents: write
-    runs-on: >-
-      ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.actor, '[bot]')))
-      && fromJSON('["self-hosted", "linux", "x64", "proxmox"]')
-      || 'ubuntu-latest' }}
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      QP_APP_VERSION: ${{ needs.release-please.outputs.version }}
+      TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,80 +54,170 @@ jobs:
           ref: ${{ needs.release-please.outputs.tag_name }}
           persist-credentials: false
 
+      # No dependency caches in the release build (cache poisoning).
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - name: Setup Node.js 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          cache: true
+          dotnet-version: 10.0.x
+
+      - name: Install Inno Setup 6.7.1
+        shell: pwsh
+        run: |
+          choco install innosetup --version 6.7.1 --no-progress --yes --allow-downgrade
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify before packaging
-        run: |
-          pnpm lint
-          pnpm typecheck
-          pnpm test
-          pnpm build
+      - name: Lint
+        run: pnpm lint
 
-      - name: Ensure packaging tools
-        run: |
-          if ! command -v zip >/dev/null 2>&1; then
-            SUDO=""
-            if [ "$(id -u)" -ne 0 ]; then
-              if command -v sudo >/dev/null 2>&1; then
-                SUDO="sudo"
-              else
-                echo "zip is missing, and this runner is neither root nor has sudo" >&2
-                exit 1
-              fi
-            fi
-            $SUDO apt-get update -qq && $SUDO apt-get install -y -qq zip
-          fi
+      - name: Typecheck
+        run: pnpm typecheck
 
-      - name: Package Windows appliance release bundle
+      - name: Run tests
+        run: pnpm test
+
+      - name: Publish app tree and portable ZIP
+        shell: pwsh
+        run: ./packaging/windows/publish.ps1 -Version $env:QP_APP_VERSION
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: ./packaging/windows/build-installer.ps1 -Version $env:QP_APP_VERSION
+
+      - name: Check code signing configuration
+        id: signpath
+        shell: pwsh
         env:
-          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
         run: |
-          STAGE_DIR="release-stage/qouchpotato-${TAG_NAME}"
-          mkdir -p "${STAGE_DIR}/packages/daemon" "${STAGE_DIR}/packages/ui-launcher" "${STAGE_DIR}/packages/ui-remote" \
-            "${STAGE_DIR}/packages/protocol" "${STAGE_DIR}/packages/ui-core"
+          if ($env:SIGNPATH_API_TOKEN -and $env:SIGNPATH_ORGANIZATION_ID) {
+            'enabled=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            'enabled=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Output '::notice title=Unsigned release::SIGNPATH_API_TOKEN / SIGNPATH_ORGANIZATION_ID are not configured - the installer is published unsigned.'
+          }
 
-          cp package.json pnpm-workspace.yaml pnpm-lock.yaml README.md LICENSE THIRD_PARTY_NOTICES.md "${STAGE_DIR}/"
-          if [ -f CHANGELOG.md ]; then cp CHANGELOG.md "${STAGE_DIR}/"; fi
-          cp -r config deploy "${STAGE_DIR}/"
+      - name: Sign installer (SignPath)
+        if: ${{ steps.signpath.outputs.enabled == 'true' }}
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: ./packaging/windows/sign-signpath.ps1 -Path "artifacts/packaging/dist/QouchPotato-Setup-$($env:QP_APP_VERSION)-x64.exe"
 
-          # Every workspace importer of pnpm-lock.yaml must exist, or `pnpm install --frozen-lockfile` fails.
-          # protocol is a runtime dependency of the daemon; ui-core is bundled into the UIs (dist for completeness).
-          cp packages/protocol/package.json "${STAGE_DIR}/packages/protocol/"
-          cp -r packages/protocol/dist packages/protocol/schema "${STAGE_DIR}/packages/protocol/"
-          cp packages/ui-core/package.json "${STAGE_DIR}/packages/ui-core/"
-          cp -r packages/ui-core/dist "${STAGE_DIR}/packages/ui-core/"
+      - name: Verify installer (silent /CURRENTUSER install, repair, uninstall)
+        shell: pwsh
+        run: ./packaging/windows/test-installer.ps1 -Version $env:QP_APP_VERSION
 
-          cp packages/daemon/package.json "${STAGE_DIR}/packages/daemon/"
-          cp -r packages/daemon/dist "${STAGE_DIR}/packages/daemon/"
+      - name: Collect release assets
+        shell: pwsh
+        run: |
+          $dist = 'artifacts/packaging/dist'
+          $zip = "$dist/QouchPotato-$($env:QP_APP_VERSION)-win-x64.zip"
+          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+          Copy-Item -LiteralPath "$dist/QouchPotato-Setup-$($env:QP_APP_VERSION)-x64.exe" -Destination release-assets/
+          Copy-Item -LiteralPath $zip -Destination release-assets/
+          # Same package under the name qp-updater downloads (UpdateEndpoints.PackageFileName: qouchpotato-<tag>.zip).
+          Copy-Item -LiteralPath $zip -Destination "release-assets/qouchpotato-$($env:TAG_NAME).zip"
+          Get-ChildItem release-assets | Format-Table Name, Length
 
-          cp packages/ui-launcher/package.json "${STAGE_DIR}/packages/ui-launcher/"
-          cp -r packages/ui-launcher/dist "${STAGE_DIR}/packages/ui-launcher/"
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
 
-          cp packages/ui-remote/package.json "${STAGE_DIR}/packages/ui-remote/"
-          cp -r packages/ui-remote/dist "${STAGE_DIR}/packages/ui-remote/"
+  sbom:
+    name: SBOM (CycloneDX)
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
 
-          mkdir -p release-artifacts
-          (cd release-stage && zip -r "../release-artifacts/qouchpotato-${TAG_NAME}.zip" "qouchpotato-${TAG_NAME}")
-          (cd release-artifacts && sha256sum "qouchpotato-${TAG_NAME}.zip" > SHA256SUMS.txt)
-          ls -lh release-artifacts/
+      - name: Generate SBOM (repository + lockfiles)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
-      - name: Upload release assets
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Attest, upload & publish release
+    needs: [release-please, build-windows, sbom]
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Compute SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          sha256sum -- * > "${RUNNER_TEMP}/SHA256SUMS.txt"
+          mv "${RUNNER_TEMP}/SHA256SUMS.txt" SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/QouchPotato-Setup-*-x64.exe
+            release-assets/QouchPotato-*-win-x64.zip
+            release-assets/qouchpotato-*.zip
+            release-assets/sbom.cdx.json
+
+      - name: Upload assets to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
-        run: |
-          gh release upload "${TAG_NAME}" \
-            "release-artifacts/qouchpotato-${TAG_NAME}.zip" \
-            "release-artifacts/SHA256SUMS.txt" \
-            --clobber
+        run: gh release upload "${TAG_NAME}" release-assets/* --clobber
+
+      - name: Publish release (draft → latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+        run: gh release edit "${TAG_NAME}" --draft=false --latest
