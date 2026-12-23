@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/toeck98/QouchPotato/compare/v0.2.2...v0.2.3) (2026-12-23)
+
+
+### Features
+
+* **core:** install context, data dirs, settings, secrets, logging ([d390037](https://github.com/toeck98/QouchPotato/commit/d390037b193888629807768b18982ffda6a81674))
+
 ## [0.2.2](https://github.com/toeck98/QouchPotato/compare/v0.2.1...v0.2.2) (2026-12-23)
 
 
