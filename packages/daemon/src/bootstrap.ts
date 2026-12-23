@@ -106,6 +106,9 @@ import {
   type ApiTokenSource,
   type EffectiveApiToken,
 } from "./security/api-token.js";
+import { generateMediaSigningKey, loadOrCreateMediaSigningKey, MediaUrlSigner } from "./security/media-signer.js";
+import { DEVICES_FILE_NAME, DeviceStore, PairingService, pairingLimitsFromSettings } from "./security/pairing.js";
+import { ImageProxy, type ImageProxyOptions } from "./services/image-proxy.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
 
@@ -216,6 +219,13 @@ export interface CreateDaemonOptions {
    */
   mediaAdapters?: MediaTelemetryAdapter[];
   mqttClientFactory?: MqttClientFactory;
+  /**
+   * `media.url_signing_key` (`bootstrapDaemon()` loads/creates it in the SecretStore). Default: an ephemeral random
+   * key, i.e. signed media URLs do not survive a restart.
+   */
+  mediaSigningKey?: string;
+  /** Image proxy overrides (upstream fetch, DNS lookup, limits), mainly for tests. */
+  imageProxyOptions?: Partial<Omit<ImageProxyOptions, "cacheDir">>;
 }
 
 export interface QouchPotatoDaemon {
@@ -244,6 +254,12 @@ export interface QouchPotatoDaemon {
   readonly configPath: string;
   readonly secrets: SecretStore;
   readonly settings: SettingsStore;
+  /** Paired devices (`<dataDir>/state/devices.json`; memory only for memory-backed simulate runs). */
+  readonly pairing: PairingService;
+  /** Signs `/img/v1/*` (and future `/video/v1/*`) URLs. */
+  readonly mediaSigner: MediaUrlSigner;
+  /** Image provider registry + disk cache (`<dataDir>/cache/images`). */
+  readonly imageProxy: ImageProxy;
   readonly logger: DaemonLogger;
   /** Snapshot for `GET /api/v1/diagnostics` (secret names only). */
   diagnostics(): Promise<DiagnosticsReport>;
@@ -435,6 +451,19 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       onError: (e) => log.warn(`[settings] saving failed: ${errMsg(e)}`),
     });
 
+  // ---- pairing + signed media (memory-only runs never write devices or cached images) ----
+  const pairing = new PairingService({
+    store: new DeviceStore({ file: memoryOnly ? null : path.join(installContext.dirs.state, DEVICES_FILE_NAME) }),
+    limits: () => pairingLimitsFromSettings(settings.get()),
+    onError: (e) => log.warn(`[pairing] saving devices failed: ${errMsg(e)}`),
+  });
+  const mediaSigningKey = options.mediaSigningKey ?? generateMediaSigningKey();
+  const mediaSigner = new MediaUrlSigner(mediaSigningKey);
+  const imageProxy = new ImageProxy({
+    ...options.imageProxyOptions,
+    cacheDir: memoryOnly ? null : installContext.dirs.cacheImages,
+  });
+
   const state = new StateStore({
     // `countries` drives the UIs' country pickers (no hardcoded copies that drift from the config).
     vpn: { mode: config.vpn.mode, countries: [...config.vpn.countries] },
@@ -472,6 +501,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   if (hasRedaction(log)) {
     log.addRedactedValues([
       apiToken,
+      mediaSigningKey,
       config.media.jellyfin.api_key,
       config.hyperion.token,
       config.mqtt.password,
@@ -581,6 +611,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       diagnostics: () => diagnostics(),
       staticUi: options.staticUi ?? defaultStaticUi(),
       identity: { instanceId, installMode: installContext.mode },
+      pairing,
+      mediaSigner,
+      imageProxy,
     },
   );
 
@@ -678,6 +711,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       };
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("api", () => api.stop());
+      await step("pairing", () => pairing.close());
       await step("mqtt", () => mqtt.dispose());
       await step("media", () => media.dispose());
       await step("bluetooth", () => bluetooth.dispose());
@@ -714,6 +748,11 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       for (const w of await settings.load()) log.warn(`[settings] ${w}`);
     } catch (e) {
       log.warn(`[settings] loading failed, using defaults: ${errMsg(e)}`);
+    }
+    try {
+      for (const w of await pairing.load()) log.warn(`[pairing] ${w}`);
+    } catch (e) {
+      log.warn(`[pairing] loading paired devices failed: ${errMsg(e)}`);
     }
   };
 
@@ -815,6 +854,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     configPath,
     secrets,
     settings,
+    pairing,
+    mediaSigner,
+    imageProxy,
     logger: log,
     diagnostics,
     start,
@@ -882,6 +924,18 @@ export async function bootstrapDaemon(options: BootstrapDaemonOptions = {}): Pro
       }
     }
 
+    // Signed media URLs: a persistent 256-bit key (generated once, never logged).
+    let mediaSigningKey = options.mediaSigningKey;
+    if (mediaSigningKey === undefined) {
+      const media = await loadOrCreateMediaSigningKey(secrets, { env, warn: (m) => log.warn(m) });
+      mediaSigningKey = media.key;
+      if (media.source === "generated") {
+        log.info(`[media] generated media.url_signing_key in the ${secrets.backend} secret store`);
+      } else if (media.source === "ephemeral") {
+        log.warn("[media] using an ephemeral media URL signing key (signed URLs stop working after a restart)");
+      }
+    }
+
     const secretValues: Partial<Record<SecretKey, string>> = {};
     for (const key of LEGACY_YAML_SECRET_KEYS) {
       if (key === "api.master_token") continue;
@@ -906,6 +960,7 @@ export async function bootstrapDaemon(options: BootstrapDaemonOptions = {}): Pro
       instanceId,
       resolvedApiToken,
       secretValues,
+      mediaSigningKey,
     });
   } catch (e) {
     if (ownsLogger) await (log as StructuredLogger).close();

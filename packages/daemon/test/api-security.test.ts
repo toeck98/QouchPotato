@@ -275,7 +275,8 @@ describe("CORS: same-origin by default", () => {
     });
     expect(pre.statusCode).toBe(204);
     expect(pre.headers["access-control-allow-origin"]).toBe("http://ha.local:8123");
-    expect(pre.headers["access-control-allow-methods"]).toBe("GET, POST, PATCH, OPTIONS");
+    // DELETE since PR 10 (`DELETE /api/v1/pairing/devices/:id`).
+    expect(pre.headers["access-control-allow-methods"]).toBe("GET, POST, PATCH, DELETE, OPTIONS");
     expect(pre.headers["access-control-allow-headers"]).toBe("Content-Type, Authorization, X-API-Token");
     const get = await api.app.inject({
       method: "GET",

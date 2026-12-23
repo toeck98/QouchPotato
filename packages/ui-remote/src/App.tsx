@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -33,8 +33,17 @@ import {
   Hand,
   X,
 } from "lucide-react";
-import { ambilightEffectsOf, vpnCountriesOf } from "@qouchpotato/ui-core";
+import {
+  ambilightEffectsOf,
+  defaultDeviceName,
+  type PairingCompleteResponse,
+  readPairCodeFromUrl,
+  scrubPairCodeFromUrl,
+  storeApiToken,
+  vpnCountriesOf,
+} from "@qouchpotato/ui-core";
 import { BluetoothView } from "./BluetoothView";
+import { exchangePairingCode, PairingForm, pairingErrorMessage } from "./PairingForm";
 import { haptic, useDaemon } from "./useDaemon";
 import type { AmbilightMode, AppId, RemoteKey } from "./types";
 
@@ -188,7 +197,77 @@ const COLOR_PRESETS: { label: string; rgb: [number, number, number]; css: string
 // App
 // ---------------------------------------------------------------------------
 
+/**
+ * Entry: a scanned pairing QR code (`?pair=<code>`) is scrubbed from the address bar right away and exchanged
+ * once for a device token (`POST /api/v1/pairing/complete`), which is stored like a scanned token; only then the
+ * remote connects. After a manual pairing the remote reconnects with the new token (fresh `key`).
+ */
 export default function App() {
+  const [pairCode] = useState(() => readPairCodeFromUrl());
+  const [exchanging, setExchanging] = useState(pairCode !== null);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const exchange = useRef<Promise<PairingCompleteResponse> | null>(null);
+
+  // Before the first paint: the one-time code must not linger in the URL bar, history or a home-screen bookmark.
+  useLayoutEffect(() => {
+    scrubPairCodeFromUrl();
+  }, []);
+
+  useEffect(() => {
+    if (!pairCode) return;
+    let active = true;
+    // One exchange per page load (StrictMode runs effects twice; a code works only once).
+    exchange.current ??= exchangePairingCode(pairCode, defaultDeviceName()).then((r) => {
+      storeApiToken(r.token);
+      return r;
+    });
+    exchange.current.then(
+      () => {
+        if (!active) return;
+        setPairError(null);
+        setExchanging(false);
+      },
+      (e: unknown) => {
+        if (!active) return;
+        setPairError(pairingErrorMessage(e));
+        setExchanging(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [pairCode]);
+
+  if (exchanging) {
+    return (
+      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-3 px-4 text-slate-300">
+        <div role="status" className="text-lg font-semibold">
+          Kopplung läuft …
+        </div>
+      </div>
+    );
+  }
+  return (
+    <RemoteApp
+      key={generation}
+      pairError={pairError}
+      onPaired={(r) => {
+        storeApiToken(r.token);
+        setPairError(null);
+        setGeneration((g) => g + 1);
+      }}
+    />
+  );
+}
+
+function RemoteApp({
+  pairError,
+  onPaired,
+}: {
+  pairError: string | null;
+  onPaired: (result: PairingCompleteResponse) => void;
+}) {
   const d = useDaemon();
   const { state, connected } = d;
   const [page, setPage] = useState<"remote" | "bluetooth">("remote");
@@ -252,7 +331,7 @@ export default function App() {
       </header>
 
       {/* Page navigation */}
-      <nav aria-label="Ansicht wechseln" className="grid grid-cols-2 gap-2">
+      <nav aria-label="Ansicht wechseln" className={`grid grid-cols-2 gap-2 ${d.unauthorized ? "hidden" : ""}`}>
         <Btn
           onPress={() => setPage("remote")}
           className={page === "remote" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
@@ -267,7 +346,10 @@ export default function App() {
         </Btn>
       </nav>
 
-      {page === "bluetooth" ? (
+      {d.unauthorized ? (
+        // No / rejected / revoked token: pair manually with the code shown on the TV.
+        <PairingForm onPaired={onPaired} initialError={pairError} />
+      ) : page === "bluetooth" ? (
         <BluetoothView
           bluetooth={state?.bluetooth}
           onScan={d.btScan}

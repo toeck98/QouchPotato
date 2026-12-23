@@ -34,6 +34,17 @@ QouchPotato ist eine **LAN-Appliance** für ein Heimnetz – kein Internet-Diens
   `api-token` wird nach `api.master_token` migriert und bleibt für Home Assistant/Skripte erhalten.
   `GET /api/v1/diagnostics` nennt nur die _Namen_ konfigurierter Secrets; Logs schwärzen Tokens, Keys,
   Passwörter, `Authorization`/`Cookie`-Header und `?token=`-Parameter (`[REDACTED]`).
+- **Geräte-Kopplung & Rollen.** Der Master-Token verlässt den TV nicht: „Handy koppeln“ zeigt einen einmaligen
+  6-stelligen Code (genau ein aktiver Code, gültig `settings.pairing.pin_ttl_s`, nach
+  `settings.pairing.max_attempts` Fehlversuchen ungültig, `POST /api/v1/pairing/complete` max. 10/min pro IP).
+  Gekoppelte Geräte erhalten eigene 256-Bit-Tokens mit Rolle `device` (Handy) bzw. `ha` (Home Assistant);
+  Pairing-Verwaltung und Settings-Änderungen bleiben `master` vorbehalten. `<Daten>/state/devices.json` (`0600`)
+  speichert nur Salt + SHA-256-Hash, nie den Token. Widerrufen (`DELETE /api/v1/pairing/devices/:id`) trennt
+  offene WebSockets des Geräts sofort (`BYE token_revoked`).
+- **Signierte Medien-URLs.** `/img/v1/*` braucht keinen Bearer-Token, aber eine kurzlebige HMAC-Signatur
+  (`media.url_signing_key` im Secret-Store). Der Bild-Proxy lädt nur von registrierten Providern und deren
+  Host-Allowlist, blockiert private/Loopback/Link-Local/Metadata-Adressen (auch nach Redirects und DNS) und liefert
+  nur JPEG/PNG/WebP/AVIF/GIF (kein SVG/HTML, max. 10 MiB).
 - **CORS same-origin.** Ohne Einträge in `server.cors_origins` werden keine CORS-Header gesendet; nur die
   tatsächlich benötigten Origins eintragen.
 - **DNS-Rebinding-Schutz.** Unbekannte `Host`-Header werden mit `400` abgewiesen; zusätzliche Hostnamen unter

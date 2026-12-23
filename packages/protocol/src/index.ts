@@ -8,4 +8,5 @@ export * from "./settings.js";
 export * from "./diagnostics.js";
 export * from "./commands.js";
 export * from "./ws.js";
+export * from "./pairing.js";
 export * from "./json-schema.js";
