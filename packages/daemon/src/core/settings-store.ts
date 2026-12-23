@@ -1,8 +1,15 @@
 import * as nodeFs from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import {
+  SETTINGS_SCHEMA_VERSION,
+  type Settings,
+  SETTINGS_SECTIONS,
+  defaultSettings,
+  settingsSchema,
+} from "@qouchpotato/protocol";
+import type { z } from "zod";
 import { deepMerge } from "../config/loader.js";
-import type { DeepPartial, DeepReadonly } from "../state/types.js";
+import type { DeepReadonly } from "../state/types.js";
 import { type AtomicWriteFs, atomicWriteFile } from "./atomic-write.js";
 
 /**
@@ -16,130 +23,30 @@ import { type AtomicWriteFs, atomicWriteFile } from "./atomic-write.js";
  *
  * Settings never contain secrets: credentials belong in the SecretStore (server URLs with embedded
  * `user:password@` are rejected).
+ *
+ * The schemas themselves live in `@qouchpotato/protocol` (shared with the UIs and the JSON Schema export) and
+ * are re-exported here unchanged.
  */
 
-export const SETTINGS_SCHEMA_VERSION = 1;
+export {
+  SETTINGS_SCHEMA_VERSION,
+  SETTINGS_SECTIONS,
+  defaultSettings,
+  immichSettingsSchema,
+  jellyfinSettingsSchema,
+  musicSettingsSchema,
+  pairingSettingsSchema,
+  settingsSchema,
+  trailerSettingsSchema,
+  uiSettingsSchema,
+  updateSettingsSchema,
+  type Settings,
+  type SettingsPatch,
+  type SettingsSection,
+} from "@qouchpotato/protocol";
+
 export const SETTINGS_FILE_NAME = "settings.json";
 export const DEFAULT_SETTINGS_DEBOUNCE_MS = 500;
-
-/** `""` or an `http(s)://` URL without embedded credentials. */
-const serverUrl = z
-  .string()
-  .trim()
-  .max(2048)
-  .refine((v) => {
-    if (v === "") return true;
-    try {
-      const u = new URL(v);
-      return (u.protocol === "http:" || u.protocol === "https:") && u.username === "" && u.password === "";
-    } catch {
-      return false;
-    }
-  }, "must be empty or an http(s) URL without credentials")
-  .default("");
-
-const isoTimestamp = z.iso.datetime({ offset: true });
-
-export const updateSettingsSchema = z
-  .object({
-    channel: z.enum(["stable", "beta"]).default("stable"),
-    auto_check: z.boolean().default(true),
-    auto_install: z.boolean().default(false),
-    check_interval_hours: z.number().int().min(1).max(168).default(24),
-    /** Minimum idle time before an update may be installed automatically. */
-    idle_minutes: z.number().int().min(1).max(1440).default(30),
-    /** Version the user chose to skip. */
-    deferred_version: z.string().trim().min(1).max(64).nullable().default(null),
-    last_check_at: isoTimestamp.nullable().default(null),
-  })
-  .strict();
-
-export const uiSettingsSchema = z
-  .object({
-    language: z.enum(["de", "en"]).default("de"),
-    animations: z.enum(["full", "reduced"]).default("full"),
-    /** TV overscan compensation in percent of each screen edge. */
-    safe_area_pct: z.number().min(0).max(15).default(0),
-    /** Shift static UI elements slightly over time (OLED burn-in protection). */
-    pixel_shift_enabled: z.boolean().default(true),
-  })
-  .strict();
-
-export const jellyfinSettingsSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    server_url: serverUrl,
-    player_mode: z.enum(["auto", "jmp", "mpv"]).default("auto"),
-    active_profile_id: z.string().trim().min(1).max(128).nullable().default(null),
-  })
-  .strict();
-
-export const immichSettingsSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    server_url: serverUrl,
-    album_ids: z.array(z.string().trim().min(1).max(128)).max(200).default([]),
-    memories_enabled: z.boolean().default(true),
-    slide_duration_s: z.number().int().min(3).max(300).default(10),
-    idle_start_minutes: z.number().int().min(1).max(240).default(10),
-    max_duration_minutes: z.number().int().min(1).max(1440).default(60),
-  })
-  .strict();
-
-export const musicSettingsSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    resume_on_return: z.enum(["ask", "auto", "never"]).default("ask"),
-    on_game: z.enum(["pause", "keep"]).default("pause"),
-  })
-  .strict();
-
-export const trailerSettingsSchema = z
-  .object({
-    enabled: z.boolean().default(true),
-    cache_enabled: z.boolean().default(true),
-    max_height: z.number().int().min(144).max(2160).default(1080),
-    max_cache_gb: z.number().min(0.5).max(1000).default(5),
-    retention_days: z.number().int().min(1).max(365).default(30),
-    start_muted: z.boolean().default(true),
-    debounce_ms: z.number().int().min(0).max(10_000).default(800),
-    cinema_idle_s: z.number().int().min(0).max(600).default(8),
-    /** No trailer downloads while the VPN tunnel is up. */
-    pause_on_vpn: z.boolean().default(true),
-  })
-  .strict();
-
-export const pairingSettingsSchema = z
-  .object({
-    pin_ttl_s: z.number().int().min(30).max(900).default(120),
-    max_attempts: z.number().int().min(1).max(20).default(5),
-  })
-  .strict();
-
-export const settingsSchema = z
-  .object({
-    schema_version: z.literal(SETTINGS_SCHEMA_VERSION).default(SETTINGS_SCHEMA_VERSION),
-    updates: updateSettingsSchema.prefault({}),
-    ui: uiSettingsSchema.prefault({}),
-    jellyfin: jellyfinSettingsSchema.prefault({}),
-    immich: immichSettingsSchema.prefault({}),
-    music: musicSettingsSchema.prefault({}),
-    trailers: trailerSettingsSchema.prefault({}),
-    pairing: pairingSettingsSchema.prefault({}),
-  })
-  .strict();
-
-export type Settings = z.output<typeof settingsSchema>;
-export type SettingsPatch = DeepPartial<Settings>;
-export type SettingsSection = Exclude<keyof Settings, "schema_version">;
-export const SETTINGS_SECTIONS = Object.keys(settingsSchema.shape).filter(
-  (k) => k !== "schema_version",
-) as SettingsSection[];
-
-/** Fresh copy of the defaults. */
-export function defaultSettings(): Settings {
-  return settingsSchema.parse({});
-}
 
 // ---------------------------------------------------------------------------
 // Errors

@@ -1,0 +1,325 @@
+{
+  "$id": "https://qouchpotato.local/schema/v2/ws-client-message.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "oneOf": [
+        {
+          "properties": {
+            "client_kind": {
+              "enum": [
+                "launcher",
+                "remote",
+                "ha",
+                "other"
+              ],
+              "type": "string"
+            },
+            "client_name": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "client_version": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "protocol_version": {
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "HELLO",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "topics": {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            },
+            "type": {
+              "const": "SUBSCRIBE",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              ]
+            },
+            "method": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "params": {},
+            "type": {
+              "const": "REQUEST",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "ts": {
+              "type": "number"
+            },
+            "type": {
+              "const": "PING",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "oneOf": [
+        {
+          "properties": {
+            "payload": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "enum": [
+                    "UP",
+                    "DOWN",
+                    "LEFT",
+                    "RIGHT",
+                    "ENTER",
+                    "BACK",
+                    "HOME",
+                    "PLAY_PAUSE",
+                    "STOP",
+                    "NEXT",
+                    "PREV",
+                    "VOL_UP",
+                    "VOL_DOWN",
+                    "MUTE",
+                    "RED",
+                    "GREEN",
+                    "YELLOW",
+                    "BLUE"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            },
+            "type": {
+              "const": "INPUT_KEY",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "payload": {
+              "additionalProperties": false,
+              "properties": {
+                "submit": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "maxLength": 4000,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": {
+              "const": "INPUT_TEXT",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "payload": {
+              "additionalProperties": false,
+              "properties": {
+                "app": {
+                  "enum": [
+                    "launcher",
+                    "youtube",
+                    "jellyfin",
+                    "steam",
+                    "emulationstation"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "app"
+              ],
+              "type": "object"
+            },
+            "type": {
+              "const": "LAUNCH_APP",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "payload": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "connect",
+                    "disconnect"
+                  ],
+                  "type": "string"
+                },
+                "country": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "type": {
+              "const": "VPN_ACTION",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "payload": {
+              "additionalProperties": false,
+              "properties": {
+                "brightness": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "color_rgb": {
+                  "items": false,
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "prefixItems": [
+                    {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "readOnly": true,
+                  "type": "array"
+                },
+                "effect": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "enum": [
+                    "ambilight",
+                    "bias_light",
+                    "effect",
+                    "off"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": {
+              "const": "AMBILIGHT_ACTION",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  ],
+  "title": "WebSocket client → daemon message"
+}

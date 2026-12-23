@@ -27,6 +27,8 @@ export type ServiceSummary = Record<string, Record<string, string | number | boo
 
 export interface DiagnosticsReport {
   version: string;
+  /** Stable appliance id (`<dataDir>/state/instance-id`, same as `GET /api/v1/capabilities`). */
+  instance_id: string;
   install_mode: InstallMode;
   data_dir: string;
   config_path: string;
@@ -41,6 +43,7 @@ export interface DiagnosticsReport {
 }
 
 export interface DiagnosticsSources {
+  instanceId: string;
   installMode: InstallMode;
   dataDir: string;
   configPath: string;
@@ -62,6 +65,7 @@ export async function collectDiagnostics(src: DiagnosticsSources): Promise<Diagn
   }
   return {
     version: DAEMON_VERSION,
+    instance_id: src.instanceId,
     install_mode: src.installMode,
     data_dir: src.dataDir,
     config_path: src.configPath,

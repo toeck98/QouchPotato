@@ -33,9 +33,10 @@ import {
   Hand,
   X,
 } from "lucide-react";
+import { ambilightEffectsOf, vpnCountriesOf } from "@qouchpotato/ui-core";
 import { BluetoothView } from "./BluetoothView";
 import { haptic, useDaemon } from "./useDaemon";
-import { VPN_COUNTRIES, type AmbilightMode, type AppId, type RemoteKey } from "./types";
+import type { AmbilightMode, AppId, RemoteKey } from "./types";
 
 // ---------------------------------------------------------------------------
 // Small building blocks
@@ -174,8 +175,6 @@ const MODES: { id: AmbilightMode; label: string }[] = [
   { id: "effect", label: "Effect" },
   { id: "off", label: "Off" },
 ];
-/** Fallback when the daemon has not reported `ambilight.effects` (yet). */
-const FALLBACK_EFFECTS = ["Knight Rider", "Rainbow Swirl"];
 const COLOR_PRESETS: { label: string; rgb: [number, number, number]; css: string }[] = [
   { label: "Warmweiß", rgb: [255, 147, 41], css: "rgb(255,147,41)" },
   { label: "Neutralweiß", rgb: [255, 214, 170], css: "rgb(255,214,170)" },
@@ -200,7 +199,10 @@ export default function App() {
 
   const key = (k: RemoteKey) => () => d.sendKey(k);
   const amb = state?.ambilight;
-  const effects = amb?.effects?.length ? amb.effects : FALLBACK_EFFECTS;
+  // Both lists come from the daemon (Hyperion `serverinfo.effects`, config `vpn.countries`); the protocol
+  // defaults are only used while the daemon has not reported them (yet).
+  const effects = ambilightEffectsOf(state);
+  const countries = vpnCountriesOf(state);
   const vpn = state?.vpn;
   const brightness = sliderValue ?? amb?.brightness ?? 0;
 
@@ -398,7 +400,7 @@ export default function App() {
               )}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              {VPN_COUNTRIES.map((c) => (
+              {countries.map((c) => (
                 <Btn
                   key={c}
                   onPress={() => d.vpnConnect(c)}

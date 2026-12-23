@@ -1,0 +1,978 @@
+{
+  "$id": "https://qouchpotato.local/schema/v2/ws-server-message.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "properties": {
+        "capabilities": {
+          "properties": {
+            "auth_required": {
+              "type": "boolean"
+            },
+            "features": {
+              "additionalProperties": {
+                "type": "boolean"
+              },
+              "properties": {
+                "broker": {
+                  "type": "boolean"
+                },
+                "immich": {
+                  "type": "boolean"
+                },
+                "pairing": {
+                  "type": "boolean"
+                },
+                "self_update": {
+                  "type": "boolean"
+                },
+                "trailers": {
+                  "type": "boolean"
+                },
+                "twitch": {
+                  "type": "boolean"
+                },
+                "ytmusic": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "pairing",
+                "self_update",
+                "broker",
+                "trailers",
+                "immich",
+                "ytmusic",
+                "twitch"
+              ],
+              "type": "object"
+            },
+            "install_mode": {
+              "enum": [
+                "system",
+                "user",
+                "dev"
+              ],
+              "type": "string"
+            },
+            "instance_id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "platform": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "protocol_version": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "version": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "protocol_version",
+            "instance_id",
+            "version",
+            "install_mode",
+            "platform",
+            "auth_required",
+            "features"
+          ],
+          "type": "object"
+        },
+        "instance_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "protocol_version": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "server_version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "HELLO_ACK",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "protocol_version",
+        "instance_id",
+        "server_version",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "properties": {
+            "active_app": {
+              "enum": [
+                "launcher",
+                "youtube",
+                "jellyfin",
+                "steam",
+                "emulationstation"
+              ],
+              "type": "string"
+            },
+            "ambilight": {
+              "properties": {
+                "active_effect": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "brightness": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "color_rgb": {
+                  "anyOf": [
+                    {
+                      "items": false,
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "prefixItems": [
+                        {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ],
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "effects": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "grabber_active": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "enum": [
+                    "ambilight",
+                    "bias_light",
+                    "effect",
+                    "off"
+                  ],
+                  "type": "string"
+                },
+                "reachable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "reachable",
+                "enabled",
+                "grabber_active",
+                "brightness",
+                "mode",
+                "active_effect",
+                "effects",
+                "color_rgb"
+              ],
+              "type": "object"
+            },
+            "bluetooth": {
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                },
+                "devices": {
+                  "items": {
+                    "properties": {
+                      "battery_percent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "category": {
+                        "enum": [
+                          "gamepad",
+                          "audio",
+                          "remote",
+                          "keyboard",
+                          "mouse",
+                          "other"
+                        ],
+                        "type": "string"
+                      },
+                      "connected": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "paired": {
+                        "type": "boolean"
+                      },
+                      "rssi": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "category",
+                      "paired",
+                      "connected",
+                      "battery_percent",
+                      "rssi"
+                    ],
+                    "type": "object"
+                  },
+                  "readOnly": true,
+                  "type": "array"
+                },
+                "powered": {
+                  "type": "boolean"
+                },
+                "scanning": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "available",
+                "powered",
+                "scanning",
+                "devices"
+              ],
+              "type": "object"
+            },
+            "media": {
+              "properties": {
+                "artist_or_series": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_sec": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "playback_rate": {
+                  "type": "number"
+                },
+                "position_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "position_sec": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "state": {
+                  "enum": [
+                    "idle",
+                    "playing",
+                    "paused"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "title",
+                "artist_or_series",
+                "position_sec",
+                "duration_sec",
+                "position_at",
+                "playback_rate"
+              ],
+              "type": "object"
+            },
+            "tv_cec_connected": {
+              "type": "boolean"
+            },
+            "vpn": {
+              "properties": {
+                "city": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "connected": {
+                  "type": "boolean"
+                },
+                "countries": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "country": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ip": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isp": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "mode": {
+                  "enum": [
+                    "wireguard_service",
+                    "nordvpn_cli"
+                  ],
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "nordvpn",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "connected",
+                "provider",
+                "mode",
+                "country",
+                "city",
+                "ip",
+                "isp"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "active_app",
+            "tv_cec_connected",
+            "media",
+            "vpn",
+            "ambilight"
+          ],
+          "type": "object"
+        },
+        "type": {
+          "const": "SNAPSHOT",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "seq",
+        "state"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "base_seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "items": {
+            "oneOf": [
+              {
+                "properties": {
+                  "op": {
+                    "const": "add",
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "value": {}
+                },
+                "required": [
+                  "op",
+                  "path",
+                  "value"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "op": {
+                    "const": "remove",
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "op": {
+                    "const": "replace",
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "value": {}
+                },
+                "required": [
+                  "op",
+                  "path",
+                  "value"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "const": "PATCH",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "seq",
+        "base_seq",
+        "ops"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {},
+        "type": {
+          "const": "RESPONSE",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "ok"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "payload": {},
+        "ts": {
+          "type": "string"
+        },
+        "type": {
+          "const": "EVENT",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "name",
+        "payload",
+        "ts"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "shutdown",
+            "update",
+            "token_revoked",
+            "protocol_mismatch",
+            "idle_timeout"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "const": "BYE",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "ts": {
+          "type": "number"
+        },
+        "type": {
+          "const": "PONG",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "properties": {
+            "active_app": {
+              "enum": [
+                "launcher",
+                "youtube",
+                "jellyfin",
+                "steam",
+                "emulationstation"
+              ],
+              "type": "string"
+            },
+            "ambilight": {
+              "properties": {
+                "active_effect": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "brightness": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "color_rgb": {
+                  "anyOf": [
+                    {
+                      "items": false,
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "prefixItems": [
+                        {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ],
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "effects": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "grabber_active": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "enum": [
+                    "ambilight",
+                    "bias_light",
+                    "effect",
+                    "off"
+                  ],
+                  "type": "string"
+                },
+                "reachable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "reachable",
+                "enabled",
+                "grabber_active",
+                "brightness",
+                "mode",
+                "active_effect",
+                "effects",
+                "color_rgb"
+              ],
+              "type": "object"
+            },
+            "bluetooth": {
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                },
+                "devices": {
+                  "items": {
+                    "properties": {
+                      "battery_percent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "category": {
+                        "enum": [
+                          "gamepad",
+                          "audio",
+                          "remote",
+                          "keyboard",
+                          "mouse",
+                          "other"
+                        ],
+                        "type": "string"
+                      },
+                      "connected": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "paired": {
+                        "type": "boolean"
+                      },
+                      "rssi": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "category",
+                      "paired",
+                      "connected",
+                      "battery_percent",
+                      "rssi"
+                    ],
+                    "type": "object"
+                  },
+                  "readOnly": true,
+                  "type": "array"
+                },
+                "powered": {
+                  "type": "boolean"
+                },
+                "scanning": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "available",
+                "powered",
+                "scanning",
+                "devices"
+              ],
+              "type": "object"
+            },
+            "media": {
+              "properties": {
+                "artist_or_series": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_sec": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "playback_rate": {
+                  "type": "number"
+                },
+                "position_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "position_sec": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "state": {
+                  "enum": [
+                    "idle",
+                    "playing",
+                    "paused"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "title",
+                "artist_or_series",
+                "position_sec",
+                "duration_sec",
+                "position_at",
+                "playback_rate"
+              ],
+              "type": "object"
+            },
+            "tv_cec_connected": {
+              "type": "boolean"
+            },
+            "vpn": {
+              "properties": {
+                "city": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "connected": {
+                  "type": "boolean"
+                },
+                "countries": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "country": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ip": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isp": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "mode": {
+                  "enum": [
+                    "wireguard_service",
+                    "nordvpn_cli"
+                  ],
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "nordvpn",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "connected",
+                "provider",
+                "mode",
+                "country",
+                "city",
+                "ip",
+                "isp"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "active_app",
+            "tv_cec_connected",
+            "media",
+            "vpn",
+            "ambilight"
+          ],
+          "type": "object"
+        },
+        "type": {
+          "const": "STATE_UPDATED",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "properties": {
+            "command": {
+              "enum": [
+                "toggle_vpn_overlay"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        "type": {
+          "const": "UI_COMMAND",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "message"
+          ],
+          "type": "object"
+        },
+        "type": {
+          "const": "ERROR",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "WebSocket daemon → client message"
+}

@@ -1,0 +1,102 @@
+/**
+ * Protocol constants and enumerations shared by the daemon, the UIs and external clients (Home Assistant).
+ * This module has no runtime dependencies (no Zod), so browser bundles that only need constants stay small.
+ */
+
+/** Current WebSocket/REST protocol generation. v1 = legacy `STATE_UPDATED` pushes, v2 = HELLO/SNAPSHOT/PATCH. */
+export const PROTOCOL_VERSION = 2 as const;
+export type ProtocolVersion = 1 | typeof PROTOCOL_VERSION;
+/** Every protocol version this package can speak (lowest first). */
+export const SUPPORTED_PROTOCOL_VERSIONS = [1, PROTOCOL_VERSION] as const;
+
+export const APP_IDS = ["launcher", "youtube", "jellyfin", "steam", "emulationstation"] as const;
+export type AppId = (typeof APP_IDS)[number];
+
+export const REMOTE_KEYS = [
+  "UP",
+  "DOWN",
+  "LEFT",
+  "RIGHT",
+  "ENTER",
+  "BACK",
+  "HOME",
+  "PLAY_PAUSE",
+  "STOP",
+  "NEXT",
+  "PREV",
+  "VOL_UP",
+  "VOL_DOWN",
+  "MUTE",
+  "RED",
+  "GREEN",
+  "YELLOW",
+  "BLUE",
+] as const;
+export type RemoteKey = (typeof REMOTE_KEYS)[number];
+
+export const SYSTEM_POWER_ACTIONS = ["suspend", "reboot", "poweroff", "tv_on", "tv_standby"] as const;
+export type SystemPowerAction = (typeof SYSTEM_POWER_ACTIONS)[number];
+/** UI name of {@link SystemPowerAction}. */
+export type PowerAction = SystemPowerAction;
+
+/** Commands the daemon pushes to the UIs (v1: `UI_COMMAND`, v2: `EVENT { name: "ui_command" }`). */
+export const UI_COMMANDS = ["toggle_vpn_overlay"] as const;
+export type UiCommand = (typeof UI_COMMANDS)[number];
+
+export const MEDIA_PLAYBACK_STATES = ["idle", "playing", "paused"] as const;
+export type MediaPlaybackState = (typeof MEDIA_PLAYBACK_STATES)[number];
+
+export const VPN_MODES = ["wireguard_service", "nordvpn_cli"] as const;
+export type VpnMode = (typeof VPN_MODES)[number];
+
+export const AMBILIGHT_MODES = ["ambilight", "bias_light", "effect", "off"] as const;
+export type AmbilightMode = (typeof AMBILIGHT_MODES)[number];
+
+export const BLUETOOTH_DEVICE_CATEGORIES = ["gamepad", "audio", "remote", "keyboard", "mouse", "other"] as const;
+export type BluetoothDeviceCategory = (typeof BLUETOOTH_DEVICE_CATEGORIES)[number];
+
+export const INSTALL_MODES = ["system", "user", "dev"] as const;
+export type InstallMode = (typeof INSTALL_MODES)[number];
+
+export const SECRET_BACKENDS = ["dpapi", "file", "memory"] as const;
+export type SecretBackend = (typeof SECRET_BACKENDS)[number];
+
+/** `HELLO.client_kind`. */
+export const CLIENT_KINDS = ["launcher", "remote", "ha", "other"] as const;
+export type ClientKind = (typeof CLIENT_KINDS)[number];
+
+/** `BYE.reason`: why the daemon closes a v2 connection. */
+export const BYE_REASONS = ["shutdown", "update", "token_revoked", "protocol_mismatch", "idle_timeout"] as const;
+export type ByeReason = (typeof BYE_REASONS)[number];
+
+/**
+ * `SUBSCRIBE.topics`. `state` = SNAPSHOT + PATCH, `events` = EVENT messages (UI commands, …), `diagnostics` is
+ * reserved for live diagnostics. Unknown topics are ignored by the daemon (forward compatibility).
+ */
+export const WS_TOPICS = ["state", "events", "diagnostics"] as const;
+export type WsTopic = (typeof WS_TOPICS)[number];
+/** Topics used when `SUBSCRIBE.topics` is omitted. */
+export const DEFAULT_WS_TOPICS: readonly WsTopic[] = ["state", "events"];
+
+/** Well-known `CapabilitiesResponse.features` flags (the record accepts further boolean flags). */
+export const FEATURE_FLAGS = ["pairing", "self_update", "broker", "trailers", "immich", "ytmusic", "twitch"] as const;
+export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
+
+/** `EVENT.name` of a UI command push. */
+export const UI_COMMAND_EVENT = "ui_command";
+
+/**
+ * Fallback VPN countries for UIs talking to a daemon that does not report `vpn.countries` yet (≤ 0.2.x).
+ * Mirrors `vpn.countries` of `config/default.yaml`.
+ */
+export const DEFAULT_VPN_COUNTRIES: readonly string[] = [
+  "Germany",
+  "United States",
+  "Switzerland",
+  "Netherlands",
+  "United Kingdom",
+  "Austria",
+];
+
+/** Fallback Hyperion effects while the daemon has not reported `ambilight.effects` (yet). */
+export const DEFAULT_AMBILIGHT_EFFECTS: readonly string[] = ["Knight Rider", "Rainbow Swirl"];

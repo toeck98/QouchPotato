@@ -155,6 +155,14 @@ beim Start automatisch nach `api.master_token` übernommen und bleibt erhalten. 
 (`<Daten>/state/settings.json`) laufen über `GET`/`PATCH /api/v1/settings`; `GET /api/v1/diagnostics` liefert
 Version, Pfade, Dienststatus, die _Namen_ konfigurierter Secrets und die letzten (geschwärzten) Fehler.
 
+**Protokoll v2:** Alle DTOs (State, Capabilities, Settings, Diagnostics, WebSocket-Nachrichten) sind in
+`packages/protocol` als Zod-Schemas definiert; JSON-Schemas für Home Assistant & Co. liegen in
+`packages/protocol/schema/` (neu erzeugen: `pnpm gen:protocol-schema`). `GET /api/v1/capabilities` (mit Token) liefert
+Protokollversion, die dauerhafte `instance_id` (`<Daten>/state/instance-id`), Version, Installationsart und
+Feature-Flags. Auf `/ws` bleiben bestehende Clients bei v1 (`STATE_UPDATED`); wer `HELLO { protocol_version: 2 }`
+schickt, bekommt `HELLO_ACK`, nach `SUBSCRIBE` einen `SNAPSHOT { seq }` und danach RFC-6902-`PATCH`es, dazu
+`REQUEST`/`RESPONSE`, `EVENT` und beim Beenden `BYE`. Beide UIs nutzen dafür `packages/ui-core`.
+
 Wichtige Abschnitte von `config/default.yaml`:
 
 | Abschnitt   | Inhalt                                                                                                                           |
@@ -283,7 +291,10 @@ Environment variables: `QOUCHPOTATO_CONFIG`, `QOUCHPOTATO_DATA_DIR`, `QOUCHPOTAT
 All writable data lives in one data directory (`--data-dir`, else `install.json`, else `%LOCALAPPDATA%\QouchPotato`
 on Windows / `$XDG_CONFIG_HOME/qouchpotato` elsewhere). Secrets go to `<dataDir>/secrets` (DPAPI on Windows,
 `0600` files otherwise; precedence env > secret store > YAML). UI settings: `GET`/`PATCH /api/v1/settings`;
-support snapshot: `GET /api/v1/diagnostics` (secret names only, redacted errors).
+support snapshot: `GET /api/v1/diagnostics` (secret names only, redacted errors). Protocol v2: DTO schemas in
+`packages/protocol` (JSON Schema export in `packages/protocol/schema/`), `GET /api/v1/capabilities` with a persistent
+`instance_id`, and `/ws` negotiation via `HELLO` → `HELLO_ACK` → `SUBSCRIBE` → `SNAPSHOT`/`PATCH` (clients without
+`HELLO` keep the v1 `STATE_UPDATED` stream).
 Run it on your LAN only — see [SECURITY.md](SECURITY.md).
 
 **Breaking change (secure defaults):** authentication is always on. Precedence: `QOUCHPOTATO_API_TOKEN` >

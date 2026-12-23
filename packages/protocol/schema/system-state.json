@@ -1,0 +1,291 @@
+{
+  "$id": "https://qouchpotato.local/schema/v2/system-state.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "active_app": {
+      "enum": [
+        "launcher",
+        "youtube",
+        "jellyfin",
+        "steam",
+        "emulationstation"
+      ],
+      "type": "string"
+    },
+    "ambilight": {
+      "properties": {
+        "active_effect": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "brightness": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "color_rgb": {
+          "anyOf": [
+            {
+              "items": false,
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              ],
+              "readOnly": true,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "grabber_active": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "ambilight",
+            "bias_light",
+            "effect",
+            "off"
+          ],
+          "type": "string"
+        },
+        "reachable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reachable",
+        "enabled",
+        "grabber_active",
+        "brightness",
+        "mode",
+        "active_effect",
+        "effects",
+        "color_rgb"
+      ],
+      "type": "object"
+    },
+    "bluetooth": {
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "devices": {
+          "items": {
+            "properties": {
+              "battery_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "category": {
+                "enum": [
+                  "gamepad",
+                  "audio",
+                  "remote",
+                  "keyboard",
+                  "mouse",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "connected": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "paired": {
+                "type": "boolean"
+              },
+              "rssi": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "category",
+              "paired",
+              "connected",
+              "battery_percent",
+              "rssi"
+            ],
+            "type": "object"
+          },
+          "readOnly": true,
+          "type": "array"
+        },
+        "powered": {
+          "type": "boolean"
+        },
+        "scanning": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "available",
+        "powered",
+        "scanning",
+        "devices"
+      ],
+      "type": "object"
+    },
+    "media": {
+      "properties": {
+        "artist_or_series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_sec": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "playback_rate": {
+          "type": "number"
+        },
+        "position_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position_sec": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "playing",
+            "paused"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "title",
+        "artist_or_series",
+        "position_sec",
+        "duration_sec",
+        "position_at",
+        "playback_rate"
+      ],
+      "type": "object"
+    },
+    "tv_cec_connected": {
+      "type": "boolean"
+    },
+    "vpn": {
+      "properties": {
+        "city": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "countries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "country": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "wireguard_service",
+            "nordvpn_cli"
+          ],
+          "type": "string"
+        },
+        "provider": {
+          "const": "nordvpn",
+          "type": "string"
+        }
+      },
+      "required": [
+        "connected",
+        "provider",
+        "mode",
+        "country",
+        "city",
+        "ip",
+        "isp"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "active_app",
+    "tv_cec_connected",
+    "media",
+    "vpn",
+    "ambilight"
+  ],
+  "title": "QouchPotato state as accepted by clients",
+  "type": "object"
+}

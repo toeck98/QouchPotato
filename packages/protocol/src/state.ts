@@ -1,0 +1,190 @@
+import { z } from "zod";
+import {
+  AMBILIGHT_MODES,
+  APP_IDS,
+  type AmbilightMode,
+  type AppId,
+  BLUETOOTH_DEVICE_CATEGORIES,
+  type BluetoothDeviceCategory,
+  MEDIA_PLAYBACK_STATES,
+  type MediaPlaybackState,
+  VPN_MODES,
+  type VpnMode,
+} from "./constants.js";
+import type { Equals } from "./type-utils.js";
+
+/**
+ * Daemon state DTO: `GET /api/v1/state`, v1 `STATE_UPDATED.payload`, v2 `SNAPSHOT.state` (+ `PATCH` ops on it).
+ *
+ * Two views of the same document:
+ * - {@link DaemonState}: exactly what this daemon version emits (every field present).
+ * - {@link SystemState}: what clients must accept; fields added after 0.2 (`bluetooth` on very old daemons,
+ *   `vpn.countries`) are optional so UIs keep working against older daemons.
+ *
+ * The interfaces are the source of truth for TypeScript (readonly where the daemon hands out frozen data); the
+ * Zod schemas below are checked against them at compile time (see the `Equals` assertions).
+ */
+
+export type RgbColor = readonly [number, number, number];
+
+export interface BluetoothDevice {
+  id: string;
+  name: string;
+  category: BluetoothDeviceCategory;
+  paired: boolean;
+  connected: boolean;
+  battery_percent: number | null;
+  rssi: number | null;
+}
+
+export interface BluetoothState {
+  available: boolean;
+  powered: boolean;
+  scanning: boolean;
+  devices: readonly BluetoothDevice[];
+}
+
+export interface MediaState {
+  state: MediaPlaybackState;
+  title: string | null;
+  artist_or_series: string | null;
+  position_sec: number;
+  duration_sec: number;
+  /** ISO timestamp of the last position update (`null` while idle); basis for client-side interpolation. */
+  position_at: string | null;
+  /** Playback speed (1.0 normal, 0 while paused/idle): `position_sec + (now - position_at) * playback_rate`. */
+  playback_rate: number;
+}
+
+/** VPN block as clients see it (`countries` is absent on daemons ≤ 0.2.x). */
+export interface VpnState {
+  connected: boolean;
+  provider: "nordvpn";
+  mode: VpnMode;
+  country: string | null;
+  city: string | null;
+  ip: string | null;
+  isp: string | null;
+  /** Countries the daemon can connect to (`vpn.countries` of the config); drives the UIs' country pickers. */
+  countries?: string[];
+}
+
+export interface DaemonVpnState extends VpnState {
+  countries: string[];
+}
+
+export interface AmbilightState {
+  reachable: boolean;
+  enabled: boolean;
+  grabber_active: boolean;
+  /** 0-100 */
+  brightness: number;
+  mode: AmbilightMode;
+  active_effect: string | null;
+  /** Effect names reported by Hyperion/HyperHDR `serverinfo.effects` (empty until known). */
+  effects: string[];
+  color_rgb: RgbColor | null;
+}
+
+/** State document as accepted by clients (tolerant towards older daemons). */
+export interface SystemState {
+  active_app: AppId;
+  tv_cec_connected: boolean;
+  media: MediaState;
+  vpn: VpnState;
+  ambilight: AmbilightState;
+  bluetooth?: BluetoothState;
+}
+
+/** State document exactly as emitted by this daemon version. */
+export interface DaemonState extends SystemState {
+  vpn: DaemonVpnState;
+  bluetooth: BluetoothState;
+}
+
+// ---------------------------------------------------------------------------
+// Zod schemas
+// ---------------------------------------------------------------------------
+
+const nullableString = z.string().nullable();
+const rgbChannel = z.number().int().min(0).max(255);
+
+export const appIdSchema = z.enum(APP_IDS);
+export const rgbColorSchema = z.tuple([rgbChannel, rgbChannel, rgbChannel]).readonly();
+
+export const bluetoothDeviceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  category: z.enum(BLUETOOTH_DEVICE_CATEGORIES),
+  paired: z.boolean(),
+  connected: z.boolean(),
+  battery_percent: z.number().nullable(),
+  rssi: z.number().nullable(),
+});
+
+export const bluetoothStateSchema = z.object({
+  available: z.boolean(),
+  powered: z.boolean(),
+  scanning: z.boolean(),
+  devices: z.array(bluetoothDeviceSchema).readonly(),
+});
+
+export const mediaStateSchema = z.object({
+  state: z.enum(MEDIA_PLAYBACK_STATES),
+  title: nullableString,
+  artist_or_series: nullableString,
+  position_sec: z.number().min(0),
+  duration_sec: z.number().min(0),
+  position_at: nullableString,
+  playback_rate: z.number(),
+});
+
+const vpnBase = {
+  connected: z.boolean(),
+  provider: z.literal("nordvpn"),
+  mode: z.enum(VPN_MODES),
+  country: nullableString,
+  city: nullableString,
+  ip: nullableString,
+  isp: nullableString,
+};
+
+export const vpnStateSchema = z.object({ ...vpnBase, countries: z.array(z.string()).optional() });
+export const daemonVpnStateSchema = z.object({ ...vpnBase, countries: z.array(z.string()) });
+
+export const ambilightStateSchema = z.object({
+  reachable: z.boolean(),
+  enabled: z.boolean(),
+  grabber_active: z.boolean(),
+  brightness: z.number().min(0).max(100),
+  mode: z.enum(AMBILIGHT_MODES),
+  active_effect: nullableString,
+  effects: z.array(z.string()),
+  color_rgb: rgbColorSchema.nullable(),
+});
+
+/** Client view of the state document (see {@link SystemState}). */
+export const systemStateSchema = z.object({
+  active_app: appIdSchema,
+  tv_cec_connected: z.boolean(),
+  media: mediaStateSchema,
+  vpn: vpnStateSchema,
+  ambilight: ambilightStateSchema,
+  bluetooth: bluetoothStateSchema.optional(),
+});
+
+/** Exactly what this daemon version emits (see {@link DaemonState}). */
+export const daemonStateSchema = z.object({
+  ...systemStateSchema.shape,
+  vpn: daemonVpnStateSchema,
+  bluetooth: bluetoothStateSchema,
+});
+
+/** Alias used by the WebSocket v2 docs (`SNAPSHOT.state`). */
+export const stateSnapshotSchema = systemStateSchema;
+
+// Compile-time drift guards: the interfaces above and the schema outputs must describe the same shape.
+const _systemStateMatches: Equals<z.output<typeof systemStateSchema>, SystemState> = true;
+const _daemonStateMatches: Equals<z.output<typeof daemonStateSchema>, DaemonState> = true;
+void _systemStateMatches;
+void _daemonStateMatches;

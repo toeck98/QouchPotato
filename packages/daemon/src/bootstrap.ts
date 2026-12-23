@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +31,7 @@ import {
   type InstallContext,
   type InstallMode,
 } from "./core/install-context.js";
+import { instanceIdPath, loadOrCreateInstanceId, readInstanceIdSync } from "./core/instance-id.js";
 import {
   createLogger,
   hasRecentErrors,
@@ -157,6 +159,12 @@ export interface CreateDaemonOptions {
   logLevel?: string;
   /** Close `logger` on `stop()` (default: only a logger created by the daemon itself). */
   closeLoggerOnStop?: boolean;
+  /**
+   * Persistent appliance id (`bootstrapDaemon()` loads/creates `<dataDir>/state/instance-id`). Default: the
+   * stored id if one exists, otherwise a new UUID that `start()` persists – except with a memory-only secret
+   * store (simulate runs), where the id stays ephemeral and nothing is written.
+   */
+  instanceId?: string;
   /** Pre-resolved API token (from `bootstrapDaemon()`); skips the synchronous PR 03 resolution. */
   resolvedApiToken?: EffectiveApiToken;
   /** Resolved secret values (env > SecretStore > YAML), applied to the legacy config fields. */
@@ -230,6 +238,8 @@ export interface QouchPotatoDaemon {
   /** Where the effective API token came from (the token itself is deliberately not exposed). */
   readonly apiToken: { readonly source: ApiTokenSource; readonly path?: string; readonly created?: boolean };
   readonly installContext: InstallContext;
+  /** Persistent appliance id (`GET /api/v1/capabilities`, `HELLO_ACK`, diagnostics). */
+  readonly instanceId: string;
   /** Effective config file (override or `config/default.yaml`; `(inline config)` for injected configs). */
   readonly configPath: string;
   readonly secrets: SecretStore;
@@ -409,6 +419,14 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     : loadedConfig;
 
   const secrets = options.secretStore ?? defaultSecretStore(options, installContext, log);
+
+  // ---- instance id: injected > stored > new (persisted by start(), never for memory-only runs) ----
+  const memoryOnly = secrets.backend === "memory";
+  const instanceIdFile = instanceIdPath(installContext.dirs.state);
+  const storedInstanceId = options.instanceId ?? (memoryOnly ? null : readInstanceIdSync(instanceIdFile));
+  const instanceId = storedInstanceId ?? randomUUID();
+  const persistInstanceId = storedInstanceId === null && !memoryOnly;
+
   const settings =
     options.settingsStore ??
     new SettingsStore({
@@ -418,7 +436,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     });
 
   const state = new StateStore({
-    vpn: { mode: config.vpn.mode },
+    // `countries` drives the UIs' country pickers (no hardcoded copies that drift from the config).
+    vpn: { mode: config.vpn.mode, countries: [...config.vpn.countries] },
     ambilight: { brightness: config.hyperion.default_brightness },
   });
 
@@ -561,6 +580,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       settings,
       diagnostics: () => diagnostics(),
       staticUi: options.staticUi ?? defaultStaticUi(),
+      identity: { instanceId, installMode: installContext.mode },
     },
   );
 
@@ -582,6 +602,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const ring = hasRecentErrors(log) ? log : null;
   const diagnostics = (): Promise<DiagnosticsReport> =>
     collectDiagnostics({
+      instanceId,
       installMode: installContext.mode,
       dataDir: installContext.dataDir,
       configPath,
@@ -682,6 +703,12 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       for (const w of ensureDataDirs(installContext).warnings) log.warn(`[data] ${w}`);
     } catch (e) {
       log.warn(`[data] cannot create the data directories under ${installContext.dataDir}: ${errMsg(e)}`);
+    }
+    if (persistInstanceId) {
+      const r = await loadOrCreateInstanceId(instanceIdFile, { generate: () => instanceId });
+      for (const w of r.warnings) log.warn(`[install] ${w}`);
+      if (r.id !== instanceId)
+        log.warn(`[install] ${instanceIdFile} appeared during startup; using it after a restart`);
     }
     try {
       for (const w of await settings.load()) log.warn(`[settings] ${w}`);
@@ -784,6 +811,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ...(tokenInfo.created !== undefined ? { created: tokenInfo.created } : {}),
     },
     installContext,
+    instanceId,
     configPath,
     secrets,
     settings,
@@ -841,6 +869,19 @@ export async function bootstrapDaemon(options: BootstrapDaemonOptions = {}): Pro
       ...(options.apiTokenFs ? { fs: options.apiTokenFs } : {}),
     });
 
+    // Stable appliance id: created once in <dataDir>/state/instance-id (memory-only simulate runs: ephemeral).
+    let instanceId = options.instanceId;
+    if (instanceId === undefined) {
+      if (secrets.backend === "memory") {
+        instanceId = randomUUID();
+      } else {
+        const r = await loadOrCreateInstanceId(instanceIdPath(ctx.dirs.state));
+        for (const w of r.warnings) log.warn(`[install] ${w}`);
+        if (r.source === "generated") log.info(`[install] generated instance id ${r.id}`);
+        instanceId = r.id;
+      }
+    }
+
     const secretValues: Partial<Record<SecretKey, string>> = {};
     for (const key of LEGACY_YAML_SECRET_KEYS) {
       if (key === "api.master_token") continue;
@@ -862,6 +903,7 @@ export async function bootstrapDaemon(options: BootstrapDaemonOptions = {}): Pro
       logger: log,
       closeLoggerOnStop: options.closeLoggerOnStop ?? ownsLogger,
       secretStore: secrets,
+      instanceId,
       resolvedApiToken,
       secretValues,
     });

@@ -26,6 +26,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@qouchpotato/ui-core": "workspace:*",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

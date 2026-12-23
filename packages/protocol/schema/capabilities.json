@@ -1,0 +1,86 @@
+{
+  "$id": "https://qouchpotato.local/schema/v2/capabilities.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "auth_required": {
+      "type": "boolean"
+    },
+    "features": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "properties": {
+        "broker": {
+          "type": "boolean"
+        },
+        "immich": {
+          "type": "boolean"
+        },
+        "pairing": {
+          "type": "boolean"
+        },
+        "self_update": {
+          "type": "boolean"
+        },
+        "trailers": {
+          "type": "boolean"
+        },
+        "twitch": {
+          "type": "boolean"
+        },
+        "ytmusic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pairing",
+        "self_update",
+        "broker",
+        "trailers",
+        "immich",
+        "ytmusic",
+        "twitch"
+      ],
+      "type": "object"
+    },
+    "install_mode": {
+      "enum": [
+        "system",
+        "user",
+        "dev"
+      ],
+      "type": "string"
+    },
+    "instance_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "platform": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "protocol_version": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "version": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "protocol_version",
+    "instance_id",
+    "version",
+    "install_mode",
+    "platform",
+    "auth_required",
+    "features"
+  ],
+  "title": "GET /api/v1/capabilities",
+  "type": "object"
+}

@@ -1,0 +1,19 @@
+// QouchPotato UI core – shared daemon client and React hooks for ui-launcher and ui-remote.
+
+// Wire types are re-exported so the UIs import everything daemon-related from one place.
+export type * from "@qouchpotato/protocol";
+export {
+  APP_IDS,
+  DEFAULT_AMBILIGHT_EFFECTS,
+  DEFAULT_VPN_COUNTRIES,
+  PROTOCOL_VERSION,
+  REMOTE_KEYS,
+  SYSTEM_POWER_ACTIONS,
+  UI_COMMANDS,
+} from "@qouchpotato/protocol";
+
+export * from "./http.js";
+export * from "./token.js";
+export * from "./client.js";
+export * from "./state-helpers.js";
+export * from "./react.js";

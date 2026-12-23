@@ -25,9 +25,10 @@ import { BluetoothPage } from "./BluetoothPage";
 import { Clock } from "./Clock";
 import { Focusable } from "./Focusable";
 import { MediaProgress } from "./MediaProgress";
+import { vpnCountriesOf } from "@qouchpotato/ui-core";
 import { DAEMON_URL, useDaemon } from "./useDaemon";
 import { useGamepadNavigation } from "./useGamepadNavigation";
-import { VPN_COUNTRIES, type AmbilightMode, type AppId, type SystemState } from "./types";
+import type { AmbilightMode, AppId, SystemState } from "./types";
 
 const REMOTE_URL: string = (import.meta.env.VITE_REMOTE_URL as string | undefined) || `${DAEMON_URL}/remote`;
 
@@ -181,6 +182,8 @@ function VpnDrawer({
     focusSelf();
   }, [focusSelf]);
   const vpn = state?.vpn;
+  // Countries come from the daemon config (`vpn.countries`); defaults only while it has not reported them.
+  const countries = vpnCountriesOf(state);
   return (
     <FocusContext.Provider value={focusKey}>
       <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
@@ -215,7 +218,7 @@ function VpnDrawer({
             )}
           </div>
           <div className="flex flex-col gap-[0.8rem]">
-            {VPN_COUNTRIES.map((c) => {
+            {countries.map((c) => {
               const active = vpn?.connected && vpn.country === c;
               return (
                 <Focusable

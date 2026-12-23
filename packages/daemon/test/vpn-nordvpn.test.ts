@@ -186,6 +186,7 @@ describe("NordVpnService WireGuard mode", () => {
       city: "Frankfurt",
       ip: "81.1.2.3",
       isp: "M247",
+      countries: [], // seeded from config.vpn.countries by createDaemon(), not by the service
     });
     expect(service.activeTunnelName).toBe("nordlynx-germany");
     expect(events).toEqual(["connected:Germany"]);
