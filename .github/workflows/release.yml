@@ -81,7 +81,7 @@ jobs:
           STAGE_DIR="release-stage/qouchpotato-${TAG_NAME}"
           mkdir -p "${STAGE_DIR}/packages/daemon" "${STAGE_DIR}/packages/ui-launcher" "${STAGE_DIR}/packages/ui-remote"
 
-          cp package.json pnpm-workspace.yaml pnpm-lock.yaml README.md "${STAGE_DIR}/"
+          cp package.json pnpm-workspace.yaml pnpm-lock.yaml README.md LICENSE THIRD_PARTY_NOTICES.md "${STAGE_DIR}/"
           if [ -f CHANGELOG.md ]; then cp CHANGELOG.md "${STAGE_DIR}/"; fi
           cp -r config deploy "${STAGE_DIR}/"
 
