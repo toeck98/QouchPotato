@@ -3,7 +3,7 @@
 [![CI](https://github.com/toeck98/QouchPotato/actions/workflows/ci.yml/badge.svg)](https://github.com/toeck98/QouchPotato/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/toeck98/QouchPotato)](https://github.com/toeck98/QouchPotato/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Node >=24](https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node >=22](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 
 **QouchPotato** macht aus einem x86-Windows-11-PC eine modulare **HomeTheater-Appliance**: Ein Daemon vereint
 10-Foot-Launcher, YouTube TV, Jellyfin, Steam/ES-DE, Bluetooth-Controller, LG-SIMPLINK-Fernbedienung (HDMI-CEC),
@@ -83,7 +83,7 @@ Monorepo (pnpm workspaces): `packages/daemon` (Core), `packages/ui-launcher` (10
 
 **Software**
 
-- Windows 11, **Node.js 24 LTS**, [pnpm](https://pnpm.io/) (nur für Entwicklung bzw. `pnpm install --prod`)
+- Windows 11, **Node.js 24 LTS** (Appliance-Ziel; Entwicklung/CI laufen auch mit Node 22), [pnpm](https://pnpm.io/) (nur für Entwicklung bzw. `pnpm install --prod`)
 - Microsoft **Edge** (YouTube TV)
 - **Jellyfin Media Player** (bringt mpv mit)
 - **Steam** und **ES-DE** (EmulationStation Desktop Edition) – optional

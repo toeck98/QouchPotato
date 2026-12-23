@@ -42,6 +42,7 @@ jobs:
             revert
           requireScope: false
 
+  # Node 22 temporarily kept alongside Node 24 until repo ruleset 29248884 drops Node 22 contexts
   quality-linux:
     name: Quality (Linux / Node ${{ matrix.node-version }})
     permissions:
@@ -53,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [24]
+        node-version: [22, 24]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,11 +126,16 @@ jobs:
       - name: Build all packages
         run: pnpm build
 
+  # Node 22 temporarily kept alongside Node 24 until repo ruleset 29248884 drops Node 22 contexts
   verify-windows:
-    name: Verify (Windows / Node 24 + PowerShell)
+    name: Verify (Windows / Node ${{ matrix.node-version }} + PowerShell)
     permissions:
       contents: read
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,10 +145,10 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node-version }}
           cache: pnpm
 
       - name: Install dependencies
