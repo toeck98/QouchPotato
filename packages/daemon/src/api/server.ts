@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import type { IncomingHttpHeaders } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -22,6 +22,9 @@ import {
   type InstallMode,
   keyBodySchema,
   launchBodySchema,
+  PAIRING_COMPLETED_EVENT,
+  PAIRING_REVOKED_EVENT,
+  pairingCompleteBodySchema,
   PROTOCOL_VERSION,
   pingMessageSchema,
   type RequestMessage,
@@ -47,9 +50,23 @@ import { SettingsValidationError } from "../core/settings-store.js";
 import type { RemoteKey } from "../platform/win32-input.js";
 import { API_TOKEN_ENV } from "../security/api-token.js";
 import { HostAllowlist, type HostAllowlistOptions } from "../security/host-allowlist.js";
+import { MediaUrlSigner } from "../security/media-signer.js";
+import {
+  type ApiPermission,
+  type AuthContext,
+  createMemoryPairingService,
+  type DeviceRole,
+  MASTER_AUTH,
+  PairingError,
+  type PairingService,
+  pairingLimitsFromSettings,
+  roleAllows,
+  routePermission,
+} from "../security/pairing.js";
 import type { AppLaunchResult } from "../services/app-manager.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
+import { ImageProxy, ImageProxyError, MAX_IMAGE_REF_LENGTH, PROVIDER_NAME_PATTERN } from "../services/image-proxy.js";
 import { NordVpnError } from "../services/vpn-nordvpn.js";
 import type { StateStore } from "../state/state-store.js";
 import type { AmbilightState, AppId, BluetoothState, StateSnapshot, VpnState } from "../state/types.js";
@@ -218,6 +235,15 @@ export interface DaemonApiDeps {
   hostAllowlist?: Omit<HostAllowlistOptions, "allowedHosts">;
   /** Appliance identity for capabilities / `HELLO_ACK` (default: an ephemeral id, install mode `dev`). */
   identity?: ApiIdentity;
+  /**
+   * Device pairing + device tokens (`/api/v1/pairing/*`). Default: an in-memory service (devices are lost on
+   * restart) whose code TTL / attempt limit follow `settings.pairing`.
+   */
+  pairing?: PairingService;
+  /** Signs/verifies media URLs (`/img/v1/*`). Default: an ephemeral random key (URLs die with the process). */
+  mediaSigner?: MediaUrlSigner;
+  /** Provider registry + cache behind `/img/v1/*`. Default: no providers, no disk cache. */
+  imageProxy?: ImageProxy;
 }
 
 /** Per-client-IP request budgets per `timeWindowMs` for the sensitive REST routes. */
@@ -231,6 +257,10 @@ export interface ApiRateLimits {
   bluetooth: number;
   /** `PATCH /api/v1/settings` (every accepted patch is a disk write) */
   settings: number;
+  /** `POST /api/v1/pairing/complete` (unauthenticated: guards the 6-digit code against guessing) */
+  pairing: number;
+  /** `GET /img/v1/*` (signed image proxy) */
+  images: number;
 }
 
 export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
@@ -240,7 +270,30 @@ export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
   input: 600,
   bluetooth: 60,
   settings: 120,
+  pairing: 10,
+  images: 600,
 });
+
+/** Body limit of `POST /api/v1/pairing/complete`. */
+export const PAIRING_BODY_LIMIT = 1024;
+
+/** Public pairing route: exchanges a 6-digit code for a device token (no API token required). */
+export const PAIRING_COMPLETE_PATH = "/api/v1/pairing/complete";
+
+/** Signed image proxy route (no API token: `<img>` cannot send headers; the URL signature authorises it). */
+export const IMAGE_PROXY_ROUTE = "/img/v1/:provider/:ref";
+/** Upper bound of `Cache-Control: max-age` for proxied images (also capped by the signature expiry). */
+export const IMAGE_MAX_AGE_S = 86_400;
+
+/** CSP of proxied images: nothing may execute even if one is opened directly. */
+export const IMAGE_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** Who sent the request (`null` on public routes such as `/health`, the UIs, pairing completion, images). */
+    auth: AuthContext | null;
+  }
+}
 
 /** Body limit of `PATCH /api/v1/settings` (the whole settings document is a few KiB). */
 export const SETTINGS_BODY_LIMIT = 64 * 1024;
@@ -344,6 +397,18 @@ export function mapError(err: unknown): MappedError {
     return { status, code: err.code, message: err.message };
   }
   if (err instanceof SystemPowerError) return { status: 501, code: "unsupported", message: err.message };
+  if (err instanceof PairingError) {
+    const status =
+      err.code === "pairing_locked"
+        ? 429
+        : err.code === "too_many_devices"
+          ? 409
+          : err.code === "not_found"
+            ? 404
+            : 401;
+    return { status, code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) };
+  }
+  if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
   const message = err instanceof Error ? err.message : String(err);
   return { status: 500, code: "internal_error", message };
 }
@@ -452,9 +517,14 @@ export interface WsClientInfo {
   readonly topics: ReadonlySet<WsTopic>;
   readonly clientName?: string;
   readonly clientKind?: string;
+  /** Role of the token the socket authenticated with (`master` also in the insecure no-auth mode). */
+  readonly role: DeviceRole;
+  /** Paired device behind the socket (`null`: master token) – revoking the device closes exactly these. */
+  readonly deviceId: string | null;
 }
 
 interface WsClientState {
+  auth: AuthContext;
   protocol: 1 | 2;
   topics: Set<WsTopic>;
   /** `seq` of the last SNAPSHOT/PATCH this client received (`null`: not subscribed to `state`). */
@@ -483,6 +553,18 @@ const BYE_CLOSE_CODES: Readonly<Record<ByeReason, number>> = Object.freeze({
 });
 
 const isKnownTopic = (t: string): t is WsTopic => (WS_TOPICS as readonly string[]).includes(t);
+
+/** Permission per v2 `REQUEST` method (same policy as the corresponding REST routes). */
+const REQUEST_METHOD_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object.freeze({
+  "state.get": "state.read",
+  "capabilities.get": "state.read",
+  "apps.launch": "apps",
+  "input.key": "input",
+  "input.text": "input",
+  "vpn.connect": "vpn",
+  "vpn.disconnect": "vpn",
+  "ambilight.set": "ambilight",
+});
 
 // ---------------------------------------------------------------------------
 // Server
@@ -534,6 +616,11 @@ export class DaemonApiServer {
   private readonly wsPerIp = new Map<string, number>();
   private readonly wsAlive = new WeakMap<WebSocket, boolean>();
   private readonly wsClients = new WeakMap<WebSocket, WsClientState>();
+  /** Identity established during the HTTP upgrade, handed to the `connection` handler. */
+  private readonly upgradeAuth = new WeakMap<IncomingMessage, AuthContext>();
+  readonly pairing: PairingService;
+  readonly mediaSigner: MediaUrlSigner;
+  readonly imageProxy: ImageProxy;
   /** State generation for v2 SNAPSHOT/PATCH; +1 per effective state change. */
   private stateSeq = 0;
   private readonly identity: Required<Omit<ApiIdentity, "features">> & { features: FeatureFlags };
@@ -558,9 +645,13 @@ export class DaemonApiServer {
       version: deps.identity?.version ?? DAEMON_VERSION,
       installMode: deps.identity?.installMode ?? "dev",
       platform: deps.identity?.platform ?? process.platform,
-      features: { ...defaultFeatureFlags(), ...deps.identity?.features } as FeatureFlags,
+      // Pairing is built into the API (PR 10); `identity.features` can still override flags explicitly.
+      features: { ...defaultFeatureFlags(), pairing: true, ...deps.identity?.features } as FeatureFlags,
     };
     this.deps = { ...deps, power: deps.power ?? new WindowsSystemPowerController() };
+    this.pairing = deps.pairing ?? createMemoryPairingService(() => pairingLimitsFromSettings(deps.settings?.get()));
+    this.mediaSigner = deps.mediaSigner ?? new MediaUrlSigner(randomBytes(32));
+    this.imageProxy = deps.imageProxy ?? new ImageProxy({ cacheDir: null });
     this.app = Fastify({ logger: deps.logger ?? false });
     this.wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
 
@@ -683,6 +774,32 @@ export class DaemonApiServer {
   }
 
   /**
+   * Identity behind a token: the master token → `master`, a paired device token → its role, otherwise `null`.
+   * With authentication disabled (`allow_insecure_no_auth`) every caller is master-equivalent.
+   */
+  authenticate(token: string | undefined | null): AuthContext | null {
+    if (!this.authEnabled) return MASTER_AUTH;
+    if (tokensEqual(token, this.authToken)) return MASTER_AUTH;
+    return this.pairing.authenticate(token);
+  }
+
+  /**
+   * Revokes a paired device: removes its token hash (persisted before anything else happens) and closes every
+   * WebSocket it holds with `BYE { reason: "token_revoked" }` (v2) / close code 1008 (v1). Returns `null` for
+   * unknown ids, else the number of closed sockets.
+   */
+  async revokeDevice(deviceId: string): Promise<number | null> {
+    if (!(await this.pairing.revoke(deviceId))) return null;
+    const disconnected = await this.closeWithBye("token_revoked", {
+      message: "device pairing revoked",
+      filter: (c) => c.deviceId === deviceId,
+      graceMs: 500,
+    });
+    this.broadcastEvent(PAIRING_REVOKED_EVENT, { device_id: deviceId }, (c) => c.role === "master");
+    return disconnected;
+  }
+
+  /**
    * Pushes a UI command (e.g. `toggle_vpn_overlay` for the blue remote key) to every connected UI.
    * Returns the number of clients the command was sent to.
    */
@@ -693,10 +810,19 @@ export class DaemonApiServer {
     return v1 + this.broadcastEvent(UI_COMMAND_EVENT, { command });
   }
 
-  /** Sends `EVENT { name, payload, ts }` to every v2 client subscribed to `events`. Returns the client count. */
-  broadcastEvent(name: string, payload: unknown): number {
+  /**
+   * Sends `EVENT { name, payload, ts }` to every v2 client subscribed to `events` (and matching `filter`, e.g. only
+   * master connections). Returns the client count.
+   */
+  broadcastEvent(name: string, payload: unknown, filter?: (client: WsClientInfo) => boolean): number {
     const event: ServerMessage = { type: "EVENT", name, payload, ts: new Date().toISOString() };
-    return this.broadcast(event, (c) => c.protocol === 2 && c.topics.has("events"));
+    return this.broadcast(
+      event,
+      (c) =>
+        c.protocol === 2 &&
+        c.topics.has("events") &&
+        (!filter || filter({ protocol: c.protocol, topics: c.topics, role: c.auth.role, deviceId: c.auth.deviceId })),
+    );
   }
 
   /**
@@ -873,7 +999,7 @@ export class DaemonApiServer {
       if (this.corsOrigins !== null) reply.header("Vary", "Origin");
       if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins)) {
         reply.header("Access-Control-Allow-Origin", this.corsOrigins === null ? "*" : origin);
-        reply.header("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
+        reply.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
         reply.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Token");
         reply.header("Access-Control-Max-Age", "600");
       }
@@ -890,17 +1016,41 @@ export class DaemonApiServer {
     return pathname === undefined || pathname === "/api" || pathname.startsWith("/api/");
   }
 
-  /** Token auth for `/api/v1/*` (off only with `allow_insecure_no_auth`). `/health` and the static UIs stay public. */
+  /**
+   * Token auth + role policy for `/api/v1/*` (auth off only with `allow_insecure_no_auth`, which makes every
+   * caller master-equivalent). `/health`, the static UIs, `POST /api/v1/pairing/complete` (the code is the
+   * credential) and the signed `/img/v1/*` routes are public. Authenticated requests carry `req.auth`; a role
+   * without the route's permission gets 403 `forbidden` (unlisted routes are master-only).
+   */
   private registerAuth(): void {
-    if (!this.authEnabled) return;
+    this.app.decorateRequest("auth", null);
     this.app.addHook("onRequest", async (req, reply) => {
-      if (!this.isProtectedApiRequest(req.routeOptions.url, req.url)) return;
-      if (tokensEqual(extractRequestToken(req.headers), this.authToken)) return;
-      return reply
-        .code(401)
-        .header("WWW-Authenticate", 'Bearer realm="QouchPotato"')
-        .send({ ok: false, error: "unauthorized", message: "Missing or invalid API token" });
+      const routeUrl = req.routeOptions.url;
+      if (!this.isProtectedApiRequest(routeUrl, req.url)) return;
+      if (req.method === "POST" && routeUrl === PAIRING_COMPLETE_PATH) return;
+      const auth = this.authenticate(extractRequestToken(req.headers));
+      if (!auth) {
+        return reply
+          .code(401)
+          .header("WWW-Authenticate", 'Bearer realm="QouchPotato"')
+          .send({ ok: false, error: "unauthorized", message: "Missing or invalid API token" });
+      }
+      req.auth = auth;
+      // Unmatched URLs fall through to the 404 handler.
+      if (routeUrl === undefined) return;
+      if (!roleAllows(auth.role, routePermission(req.method, routeUrl))) {
+        return reply
+          .code(403)
+          .send({ ok: false, error: "forbidden", message: `Role "${auth.role}" may not use this endpoint` });
+      }
     });
+  }
+
+  /** Throws 403 `forbidden` unless the WebSocket's role has `permission`. */
+  private requirePermission(client: WsClientState, permission: ApiPermission): void {
+    if (!roleAllows(client.auth.role, permission)) {
+      throw new ApiError(403, "forbidden", `Role "${client.auth.role}" may not do this`);
+    }
   }
 
   /** Mounts the UI bundles. Real files via @fastify/static, SPA routes via the not-found handler. */
@@ -981,10 +1131,13 @@ export class DaemonApiServer {
           input: limiter(limits.input),
           bluetooth: limiter(limits.bluetooth),
           settings: limiter(limits.settings),
+          pairing: limiter(limits.pairing),
+          images: limiter(limits.images),
         }
       : null;
-    const limited = (group: "power" | "input" | "bluetooth" | "settings"): RouteShorthandOptions =>
-      limiters ? { onRequest: limiters[group] } : {};
+    const limited = (
+      group: "power" | "input" | "bluetooth" | "settings" | "pairing" | "images",
+    ): RouteShorthandOptions => (limiters ? { onRequest: limiters[group] } : {});
     // Liveness probe (watchdogs, deploy scripts): always public, reveals nothing about the appliance state.
     app.get(HEALTH_PATH, async () => ({
       ok: true,
@@ -1091,6 +1244,67 @@ export class DaemonApiServer {
       const { id } = parse(bluetoothDeviceBodySchema, req.body);
       return { ok: true, bluetooth: await bt.remove(id) };
     });
+
+    this.registerPairingRoutes(app, limited);
+    this.registerImageRoute(app, limited);
+  }
+
+  // ---- pairing (master: start/list/revoke; public: complete) ----------------
+
+  private registerPairingRoutes(app: FastifyInstance, limited: (group: "pairing") => RouteShorthandOptions): void {
+    // One active code at a time: a new start invalidates the previous code.
+    app.post("/api/v1/pairing/start", async () => ({ ok: true, ...this.pairing.start() }));
+
+    // Public (the 6-digit code is the credential) but rate limited per IP; the role can never be `master`.
+    app.post(PAIRING_COMPLETE_PATH, { ...limited("pairing"), bodyLimit: PAIRING_BODY_LIMIT }, async (req, reply) => {
+      const body = parse(pairingCompleteBodySchema, req.body);
+      const paired = await this.pairing.complete(body);
+      this.broadcastEvent(
+        PAIRING_COMPLETED_EVENT,
+        { device_id: paired.device_id, name: paired.name, role: paired.role, created_at: paired.created_at },
+        (c) => c.role === "master",
+      );
+      return reply
+        .code(201)
+        .header("Cache-Control", "no-store")
+        .send({ ok: true, ...paired });
+    });
+
+    app.get("/api/v1/pairing/devices", async () => ({ ok: true, devices: this.pairing.list() }));
+
+    app.delete("/api/v1/pairing/devices/:id", async (req) => {
+      const { id } = req.params as { id: string };
+      const disconnected = await this.revokeDevice(id);
+      if (disconnected === null) throw new ApiError(404, "not_found", "Unknown device");
+      return { ok: true, revoked: true, device_id: id, disconnected };
+    });
+  }
+
+  // ---- signed image proxy ----------------------------------------------------
+
+  private registerImageRoute(app: FastifyInstance, limited: (group: "images") => RouteShorthandOptions): void {
+    app.get(IMAGE_PROXY_ROUTE, limited("images"), async (req, reply) => {
+      const { provider, ref } = req.params as { provider: string; ref: string };
+      const query = req.query as Record<string, unknown>;
+      const exp = typeof query["exp"] === "string" ? query["exp"] : undefined;
+      const sig = typeof query["sig"] === "string" ? query["sig"] : undefined;
+      // The signature is checked before anything else: unsigned requests learn nothing about providers.
+      if (
+        !PROVIDER_NAME_PATTERN.test(provider) ||
+        ref.length > MAX_IMAGE_REF_LENGTH ||
+        !this.mediaSigner.verify("img", `${provider}:${ref}`, exp, sig)
+      ) {
+        throw new ApiError(403, "invalid_signature", "Missing, invalid or expired media signature");
+      }
+      const image = await this.imageProxy.get(provider, ref);
+      const maxAge = Math.min(IMAGE_MAX_AGE_S, this.mediaSigner.remainingSec(exp as string));
+      return reply
+        .header("Content-Type", image.contentType)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", `private, max-age=${maxAge}`)
+        .header("Content-Security-Policy", IMAGE_CONTENT_SECURITY_POLICY)
+        .send(image.body);
+    });
   }
 
   // ---- WebSocket -----------------------------------------------------------
@@ -1127,13 +1341,13 @@ export class DaemonApiServer {
         reject(socket, "403 Forbidden");
         return;
       }
-      if (this.authEnabled) {
-        const provided = url.searchParams.get("token") ?? extractRequestToken(req.headers);
-        if (!tokensEqual(provided, this.authToken)) {
-          reject(socket, "401 Unauthorized", 'WWW-Authenticate: Bearer realm="QouchPotato"\r\n');
-          return;
-        }
+      // Master token or a paired device token; the identity stays attached to the socket (role checks, revocation).
+      const auth = this.authenticate(url.searchParams.get("token") ?? extractRequestToken(req.headers));
+      if (!auth) {
+        reject(socket, "401 Unauthorized", 'WWW-Authenticate: Bearer realm="QouchPotato"\r\n');
+        return;
       }
+      this.upgradeAuth.set(req, auth);
       // Connection limit per client IP. Counted from the accepted upgrade until the TCP socket closes, so
       // parallel handshakes and failed upgrades are accounted for as well.
       const ip = req.socket.remoteAddress ?? "unknown";
@@ -1151,14 +1365,20 @@ export class DaemonApiServer {
       this.wss.handleUpgrade(req, socket, head, (ws) => this.wss.emit("connection", ws, req));
     });
 
-    this.wss.on("connection", (ws) => {
+    this.wss.on("connection", (ws, req: IncomingMessage | undefined) => {
+      const auth = (req && this.upgradeAuth.get(req)) ?? null;
+      // A device revoked while its upgrade was in flight must not slip through.
+      if (!auth || (auth.deviceId !== null && !this.pairing.has(auth.deviceId))) {
+        ws.close(BYE_CLOSE_CODES.token_revoked, "token_revoked");
+        return;
+      }
       this.wsAlive.set(ws, true);
       ws.on("pong", () => this.wsAlive.set(ws, true));
       ws.on("error", () => ws.terminate());
       ws.on("message", (data, isBinary) => void this.onMessage(ws, data.toString(), isBinary));
       // Every connection starts in protocol v1: legacy clients expect the full state right away. v2 clients
       // switch with HELLO and then receive SNAPSHOT/PATCH instead of STATE_UPDATED.
-      this.wsClients.set(ws, { protocol: 1, topics: new Set(), stateSeq: null });
+      this.wsClients.set(ws, { auth, protocol: 1, topics: new Set(), stateSeq: null });
       this.sendTo(ws, { type: "STATE_UPDATED", payload: this.deps.state.getState() });
     });
   }
@@ -1169,6 +1389,8 @@ export class DaemonApiServer {
     return {
       protocol: c.protocol,
       topics: new Set(c.topics),
+      role: c.auth.role,
+      deviceId: c.auth.deviceId,
       ...(c.clientName !== undefined ? { clientName: c.clientName } : {}),
       ...(c.clientKind !== undefined ? { clientKind: c.clientKind } : {}),
     };
@@ -1229,20 +1451,27 @@ export class DaemonApiServer {
         throw new ApiError(400, "unknown_type", `Unknown message type "${type}"`);
       }
       const msg = parse(commandMessageSchema, json, "");
+      const client = this.wsClients.get(ws);
+      if (!client) return;
       switch (msg.type) {
         case "INPUT_KEY":
+          this.requirePermission(client, "input");
           this.sendKey(msg.payload.key);
           break;
         case "INPUT_TEXT":
+          this.requirePermission(client, "input");
           this.sendText(msg.payload.text, msg.payload.submit ?? false);
           break;
         case "LAUNCH_APP":
+          this.requirePermission(client, "apps");
           await this.launchApp(msg.payload.app);
           break;
         case "VPN_ACTION":
+          this.requirePermission(client, "vpn");
           await this.vpnAction(msg.payload.action, msg.payload.country);
           break;
         case "AMBILIGHT_ACTION":
+          this.requirePermission(client, "ambilight");
           await this.ambilightAction(msg.payload as AmbilightPatch);
           break;
       }
@@ -1307,7 +1536,7 @@ export class DaemonApiServer {
         this.requireV2(client);
         const req = parse(requestMessageSchema, json, "");
         try {
-          const result = await this.handleRequest(req);
+          const result = await this.handleRequest(client, req);
           this.sendTo(ws, { type: "RESPONSE", id: req.id, ok: true, ...(result !== undefined ? { result } : {}) });
         } catch (err) {
           const mapped = mapError(err);
@@ -1335,8 +1564,15 @@ export class DaemonApiServer {
   }
 
   /** v2 RPC: same validation and behaviour as the corresponding REST routes. */
-  private async handleRequest(req: RequestMessage): Promise<unknown> {
+  private async handleRequest(client: WsClientState, req: RequestMessage): Promise<unknown> {
     const p = req.params;
+    // Unknown methods are master-only like unlisted routes (they end in `unknown_method` anyway).
+    const permission = Object.hasOwn(REQUEST_METHOD_PERMISSIONS, req.method)
+      ? (REQUEST_METHOD_PERMISSIONS[req.method] as ApiPermission)
+      : null;
+    if (!roleAllows(client.auth.role, permission)) {
+      throw new ApiError(403, "forbidden", `Role "${client.auth.role}" may not do this`);
+    }
     switch (req.method) {
       case "state.get":
         parse(emptyParamsSchema, p, "params");

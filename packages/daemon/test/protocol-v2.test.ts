@@ -239,7 +239,7 @@ describe("GET /api/v1/capabilities", () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it("reports protocol v2, the instance id, install mode and all PR 09 feature flags off", async () => {
+  it("reports protocol v2, the instance id, install mode, pairing on (PR 10) and the other flags off", async () => {
     api = new DaemonApiServer(
       { server: { host: "127.0.0.1", port: 0, auth_token: TOKEN } },
       makeDeps() as unknown as DaemonApiDeps,
@@ -255,7 +255,7 @@ describe("GET /api/v1/capabilities", () => {
       platform: process.platform,
       auth_required: true,
       features: {
-        pairing: false,
+        pairing: true,
         self_update: false,
         broker: false,
         trailers: false,

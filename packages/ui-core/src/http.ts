@@ -77,6 +77,8 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
+export type DaemonHttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
+
 export interface DaemonRequestOptions {
   body?: unknown;
   signal?: AbortSignal;
@@ -116,9 +118,10 @@ export class DaemonHttp {
 
   /**
    * Low-level call returning the raw `Response` (non-2xx responses resolve). GETs send exactly
-   * `{ headers?: Authorization, signal }`; requests with a body add `method` and the JSON content type.
+   * `{ headers?: Authorization, signal }`; DELETEs add `method` (no body, no content type – Fastify rejects empty
+   * JSON bodies); requests with a body add `method` and the JSON content type.
    */
-  async raw(method: "GET" | "POST" | "PATCH", path: string, options: DaemonRequestOptions = {}): Promise<Response> {
+  async raw(method: DaemonHttpMethod, path: string, options: DaemonRequestOptions = {}): Promise<Response> {
     const timeoutMs = options.timeoutMs ?? 0;
     const entry = { controller: new AbortController(), timer: undefined as ReturnType<typeof setTimeout> | undefined };
     const external = options.signal;
@@ -136,12 +139,14 @@ export class DaemonHttp {
     const init: RequestInit =
       method === "GET"
         ? { ...(this.token ? { headers: authHeaders(this.token) } : {}), signal: entry.controller.signal }
-        : {
-            method,
-            headers: { "Content-Type": "application/json", ...authHeaders(this.token) },
-            body: JSON.stringify(options.body ?? {}),
-            signal: entry.controller.signal,
-          };
+        : method === "DELETE"
+          ? { method, headers: authHeaders(this.token), signal: entry.controller.signal }
+          : {
+              method,
+              headers: { "Content-Type": "application/json", ...authHeaders(this.token) },
+              body: JSON.stringify(options.body ?? {}),
+              signal: entry.controller.signal,
+            };
     try {
       const f = this.fetchImpl ?? globalThis.fetch;
       return await f(this.url(path), init);
@@ -157,11 +162,7 @@ export class DaemonHttp {
   }
 
   /** JSON request; non-2xx → {@link DaemonHttpError}, network → {@link DaemonUnreachableError}. */
-  async request<T = unknown>(
-    method: "GET" | "POST" | "PATCH",
-    path: string,
-    options: DaemonRequestOptions = {},
-  ): Promise<T> {
+  async request<T = unknown>(method: DaemonHttpMethod, path: string, options: DaemonRequestOptions = {}): Promise<T> {
     const res = await this.raw(method, path, { ...options, timeoutMs: options.timeoutMs ?? this.timeoutMs });
     const body = await readJson(res);
     if (!res.ok) {
@@ -186,6 +187,10 @@ export class DaemonHttp {
 
   patch<T = unknown>(path: string, body: unknown, options: Omit<DaemonRequestOptions, "body"> = {}): Promise<T> {
     return this.request<T>("PATCH", path, { ...options, body });
+  }
+
+  delete<T = unknown>(path: string, options: Omit<DaemonRequestOptions, "body"> = {}): Promise<T> {
+    return this.request<T>("DELETE", path, options);
   }
 
   /** Aborts every running request and clears their timers (synchronously). */

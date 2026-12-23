@@ -97,6 +97,11 @@ export interface DaemonApi {
   connected: boolean;
   /** Active API token (`null` = none), e.g. for the remote's QR code. */
   token: string | null;
+  /**
+   * The daemon rejected the token (401 on `GET /api/v1/state`) or revoked it (`BYE token_revoked`): the UI should
+   * offer pairing. Cleared once a WebSocket connection is accepted again.
+   */
+  unauthorized: boolean;
   /** Last REST/WebSocket error for display; cleared after ~5 s, by a successful call or by `clearError()`. */
   lastError: string | null;
   clearError(): void;
@@ -141,6 +146,10 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
   const state = useDaemonSelector(client, selectState);
   const connected = useDaemonSelector(client, selectConnected);
   const [lastError, setLastError] = useState<string | null>(null);
+  const [unauthorized, setUnauthorized] = useState(false);
+  useEffect(() => {
+    if (connected) setUnauthorized(false);
+  }, [connected]);
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -171,10 +180,14 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
           reportError(event.message ?? event.error ?? UNKNOWN_ERROR);
           break;
         case "unauthorized":
+          setUnauthorized(true);
           reportError(unauthorized());
           break;
         case "bye":
-          if (event.reason === "token_revoked") reportError(unauthorized());
+          if (event.reason === "token_revoked") {
+            setUnauthorized(true);
+            reportError(unauthorized());
+          }
           break;
         default:
           break;
@@ -223,6 +236,7 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
       state,
       connected,
       token,
+      unauthorized,
       lastError,
       clearError,
       client,
@@ -246,5 +260,5 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
       btRemove: (id) => post("/api/v1/bluetooth/remove", { id }),
       btObserve: (active) => postSilent("/api/v1/bluetooth/observe", { active }),
     };
-  }, [client, state, connected, token, lastError, clearError, reportError]);
+  }, [client, state, connected, token, unauthorized, lastError, clearError, reportError]);
 }

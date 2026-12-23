@@ -17,7 +17,8 @@ export const DAEMON_URL: string =
   (import.meta.env.VITE_DAEMON_URL as string | undefined)?.replace(/\/+$/, "") || window.location.origin;
 
 /** Shown when the daemon rejects the (missing or wrong) API token – authentication is always on. */
-export const DAEMON_UNAUTHORIZED = "Nicht gekoppelt – am TV „Handy koppeln“ wählen und den QR-Code scannen";
+export const DAEMON_UNAUTHORIZED =
+  "Nicht gekoppelt – am TV „Handy koppeln“ wählen und den QR-Code scannen oder den Code eingeben";
 
 /** Subtle haptic feedback on supported devices. */
 export function haptic(ms = 10): void {

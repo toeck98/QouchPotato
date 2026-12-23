@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import QRCode from "qrcode";
 import {
   AlertTriangle,
   Bluetooth,
@@ -25,24 +24,13 @@ import { BluetoothPage } from "./BluetoothPage";
 import { Clock } from "./Clock";
 import { Focusable } from "./Focusable";
 import { MediaProgress } from "./MediaProgress";
+import { PairPhoneOverlay } from "./PairPhoneOverlay";
 import { vpnCountriesOf } from "@qouchpotato/ui-core";
-import { DAEMON_URL, useDaemon } from "./useDaemon";
+import { useDaemon } from "./useDaemon";
 import { useGamepadNavigation } from "./useGamepadNavigation";
 import type { AmbilightMode, AppId, SystemState } from "./types";
 
-const REMOTE_URL: string = (import.meta.env.VITE_REMOTE_URL as string | undefined) || `${DAEMON_URL}/remote`;
-
-/** URL encoded in the QR code: with an active API token the phone is authenticated right away. */
-export function remoteQrUrl(base: string, token: string | null): string {
-  if (!token) return base;
-  try {
-    const u = new URL(base);
-    u.searchParams.set("token", token);
-    return u.toString();
-  } catch {
-    return `${base}${base.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
-  }
-}
+export { PAIR_QR_TIMEOUT_MS, remoteQrUrl } from "./PairPhoneOverlay";
 
 const MODE_LABELS: Record<AmbilightMode, string> = {
   ambilight: "Ambilight",
@@ -64,100 +52,6 @@ function Pill({ tone, children }: { tone: "ok" | "warn" | "off"; children: React
     >
       {children}
     </span>
-  );
-}
-
-/** The pairing QR code (it carries the API token) disappears on its own after this long. */
-export const PAIR_QR_TIMEOUT_MS = 60_000;
-
-function QrWidget({ token }: { token: string | null }) {
-  const [src, setSrc] = useState<string>("");
-  const target = remoteQrUrl(REMOTE_URL, token);
-  useEffect(() => {
-    let cancelled = false;
-    QRCode.toDataURL(target, {
-      margin: 1,
-      width: 480,
-      color: { dark: "#05060a", light: "#ffffff" },
-    })
-      .then((url) => !cancelled && setSrc(url))
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [target]);
-  return (
-    <div className="flex flex-col items-center gap-[1rem]">
-      {src ? (
-        <img src={src} alt="QR-Code Mobile Remote" className="h-[22rem] w-[22rem] rounded-[1rem] bg-white" />
-      ) : (
-        <div className="h-[22rem] w-[22rem]" />
-      )}
-      <div className="text-[1.3rem] text-slate-300">QR scannen oder öffnen:</div>
-      {/* The token itself is only inside the QR code, never printed on the TV. */}
-      <div className="break-all text-center text-[1.4rem] font-mono text-indigo-200">{REMOTE_URL}</div>
-      {token && <div className="text-[1.15rem] text-slate-400">QR-Code enthält den Zugangs-Token</div>}
-    </div>
-  );
-}
-
-/**
- * "Handy koppeln" overlay: shows the pairing QR code on demand only (it contains the API token, so it must not sit
- * on the home screen permanently). Closes via the close button, a click on the backdrop, Back/Escape (App key
- * handler) or automatically after {@link PAIR_QR_TIMEOUT_MS}.
- */
-function PairPhoneOverlay({ token, onClose }: { token: string | null; onClose: () => void }) {
-  const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
-    focusKey: "PAIR_OVERLAY",
-    isFocusBoundary: true,
-    focusBoundaryDirections: ["up", "down", "left", "right"],
-    saveLastFocusedChild: false,
-  });
-  useEffect(() => {
-    focusSelf();
-  }, [focusSelf]);
-  const [remaining, setRemaining] = useState(() => Math.ceil(PAIR_QR_TIMEOUT_MS / 1000));
-  useEffect(() => {
-    const t = window.setInterval(() => setRemaining((s) => Math.max(0, s - 1)), 1000);
-    return () => window.clearInterval(t);
-  }, []);
-  return (
-    <FocusContext.Provider value={focusKey}>
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: backdrop click is a mouse convenience; Back/Escape is handled globally */}
-      <div
-        data-testid="pair-backdrop"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) onClose(); // clicks inside the panel do not close it
-        }}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
-      >
-        <div
-          ref={ref}
-          role="dialog"
-          aria-modal="true"
-          aria-label="QR-Code zum Koppeln"
-          className="flex w-[40rem] flex-col items-center gap-[1.4rem] rounded-[2.4rem] bg-[#0b0d16] p-[2.5rem] shadow-2xl ring-1 ring-white/10"
-        >
-          <div className="flex w-full items-center justify-between">
-            <h2 className="flex items-center gap-[1rem] text-[2.4rem] font-extrabold">
-              <Smartphone className="h-[2.6rem] w-[2.6rem] text-indigo-300" /> Handy koppeln
-            </h2>
-            <Focusable
-              focusKey="PAIR_CLOSE"
-              onPress={onClose}
-              label="QR-Code schließen"
-              className="rounded-full bg-white/10 p-[0.9rem]"
-            >
-              <X className="h-[2rem] w-[2rem]" />
-            </Focusable>
-          </div>
-          <QrWidget token={token} />
-          <div className="text-[1.15rem] tabular-nums text-slate-400" aria-live="polite">
-            Wird in {remaining} s automatisch ausgeblendet
-          </div>
-        </div>
-      </div>
-    </FocusContext.Provider>
   );
 }
 
@@ -329,12 +223,8 @@ export default function App() {
   const closePairRef = useRef(closePair);
   closePairRef.current = closePair;
 
-  // The pairing QR code (contains the API token) hides itself after 60 s; closing earlier clears the timer.
-  useEffect(() => {
-    if (!pairOpen) return;
-    const t = window.setTimeout(() => closePairRef.current(), PAIR_QR_TIMEOUT_MS);
-    return () => window.clearTimeout(t);
-  }, [pairOpen]);
+  // The overlay closes itself when the pairing code expires (legacy token QR: after 60 s); closing earlier or
+  // unmounting clears its timer.
   const toggleDrawer = (): void => {
     if (live.current.drawerOpen) closeDrawer();
     else setDrawerOpen(true);
@@ -491,7 +381,7 @@ export default function App() {
             })}
           </div>
           <div className="row-span-2 flex flex-col gap-[1.6rem]">
-            {/* The QR code carries the API token: shown on demand only (see PairPhoneOverlay). */}
+            {/* Pairing code / QR code on demand only (see PairPhoneOverlay); legacy daemons: token QR. */}
             <Focusable
               focusKey="BTN_PAIR_PHONE"
               onPress={() => setPairOpen(true)}
@@ -614,7 +504,7 @@ export default function App() {
             onObserve={daemon.btObserve}
           />
         )}
-        {pairOpen && <PairPhoneOverlay token={daemon.token} onClose={closePair} />}
+        {pairOpen && <PairPhoneOverlay daemon={daemon} onClose={closePair} />}
       </div>
     </FocusContext.Provider>
   );

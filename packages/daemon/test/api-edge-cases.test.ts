@@ -209,7 +209,7 @@ describe("Api REST edge cases", () => {
     });
     expect(res.statusCode).toBe(204);
     expect(res.headers["access-control-allow-headers"]).toBe("Content-Type, Authorization, X-API-Token");
-    expect(res.headers["access-control-allow-methods"]).toBe("GET, POST, PATCH, OPTIONS");
+    expect(res.headers["access-control-allow-methods"]).toBe("GET, POST, PATCH, DELETE, OPTIONS");
   });
 
   it("returns 500 when no key handler is configured, and surfaces injector failures", async () => {

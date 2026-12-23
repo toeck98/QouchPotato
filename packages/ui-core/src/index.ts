@@ -6,6 +6,8 @@ export {
   APP_IDS,
   DEFAULT_AMBILIGHT_EFFECTS,
   DEFAULT_VPN_COUNTRIES,
+  PAIRING_COMPLETED_EVENT,
+  PAIRING_REVOKED_EVENT,
   PROTOCOL_VERSION,
   REMOTE_KEYS,
   SYSTEM_POWER_ACTIONS,
@@ -15,5 +17,6 @@ export {
 export * from "./http.js";
 export * from "./token.js";
 export * from "./client.js";
+export * from "./pairing.js";
 export * from "./state-helpers.js";
 export * from "./react.js";
