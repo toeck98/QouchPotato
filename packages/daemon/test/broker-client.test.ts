@@ -165,13 +165,19 @@ describe("NamedPipeBrokerClient: NDJSON round trips", () => {
     expect(broker.requests[0]).toEqual({ id: 1, command: "vpn_connect", profile: "nordlynx-germany" });
   });
 
-  it("requestUpdateApply sends packagePath + lower-cased sha256", async () => {
-    const broker = await startBroker((req) => ({ id: req["id"], ok: true, result: { accepted: true } }));
+  it("requestUpdateApply sends only the target version and the daemon PID (no path, URL or executable)", async () => {
+    const broker = await startBroker((req) => ({
+      id: req["id"],
+      ok: true,
+      result: { accepted: true, runId: "r1", updaterPid: 77 },
+    }));
     const c = client(broker.path);
-    const sha = "AB".repeat(32);
-    const pkg = "C:\\ProgramData\\QouchPotato\\updates\\qouchpotato-0.3.0.zip";
-    await expect(c.requestUpdateApply({ packagePath: pkg, sha256: sha })).resolves.toEqual({ accepted: true });
-    expect(broker.requests[0]).toEqual({ id: 1, command: "update_apply", packagePath: pkg, sha256: sha.toLowerCase() });
+    await expect(c.requestUpdateApply({ version: "0.3.0", pid: 4242 })).resolves.toEqual({
+      accepted: true,
+      runId: "r1",
+      updaterPid: 77,
+    });
+    expect(broker.requests[0]).toEqual({ id: 1, command: "update_apply", version: "0.3.0", pid: 4242 });
   });
 
   it("maps broker error responses (unknown command, not_supported, id-less errors) to BrokerError codes", async () => {
@@ -189,7 +195,7 @@ describe("NamedPipeBrokerClient: NDJSON round trips", () => {
     const c = client(broker.path);
     expect((await rejection(c.getFirewallStatus())).code).toBe("method_not_found");
     expect((await rejection(c.vpnStatus())).code).toBe("request_too_large");
-    const err = await rejection(c.requestUpdateApply({ packagePath: "C:\\x\\p.zip", sha256: "0".repeat(64) }));
+    const err = await rejection(c.requestUpdateApply({ version: "1.2.3", pid: 10 }));
     expect(err.code).toBe("not_supported");
     expect(isBrokerUnreachable(err)).toBe(false);
   });
@@ -222,12 +228,19 @@ describe("NamedPipeBrokerClient: validation and limits", () => {
     expect((await rejection(c.vpnConnect("-flag"))).code).toBe("invalid_params");
     expect((await rejection(c.vpnConnect("x".repeat(65)))).code).toBe("invalid_params");
     expect((await rejection(c.requestUpdateApply())).code).toBe("invalid_params");
-    expect((await rejection(c.requestUpdateApply({ packagePath: "C:\\u\\p.zip", sha256: "nothex" }))).code).toBe(
-      "invalid_params",
-    );
-    expect((await rejection(c.requestUpdateApply({ packagePath: "C:\\u\\p.exe", sha256: "0".repeat(64) }))).code).toBe(
-      "invalid_params",
-    );
+    for (const bad of [
+      { version: "v1.2.3", pid: 1 },
+      { version: "1.2.3-beta.1", pid: 1 },
+      { version: "1.2", pid: 1 },
+      { version: "1.2.3 && calc", pid: 1 },
+      { version: "C:\\u\\p.exe", pid: 1 },
+      { version: "1.2.3", pid: 0 },
+      { version: "1.2.3", pid: -5 },
+      { version: "1.2.3", pid: 1.5 },
+      { version: "1.2.3", pid: 2 ** 31 },
+    ]) {
+      expect((await rejection(c.requestUpdateApply(bad))).code).toBe("invalid_params");
+    }
     expect((await rejection(c.getServiceStatus("Spooler"))).code).toBe("not_supported");
     expect(broker.requests).toEqual([]);
   });
@@ -235,10 +248,8 @@ describe("NamedPipeBrokerClient: validation and limits", () => {
   it("refuses requests above the broker's 16 KiB line limit", async () => {
     const broker = await startBroker(defaultReply);
     const c = client(broker.path);
-    const huge = `C:\\ProgramData\\QouchPotato\\updates\\${"a".repeat(BROKER_MAX_REQUEST_BYTES)}.zip`;
-    expect((await rejection(c.requestUpdateApply({ packagePath: huge, sha256: "0".repeat(64) }))).code).toBe(
-      "request_too_large",
-    );
+    const huge = "a".repeat(BROKER_MAX_REQUEST_BYTES);
+    expect((await rejection(c.send("vpn_connect", { profile: huge }))).code).toBe("request_too_large");
     expect(broker.requests).toEqual([]);
   });
 
@@ -360,10 +371,8 @@ describe("SimulatedBrokerClient", () => {
     await expect(b.vpnStatus()).resolves.toEqual({ connected: true, profile: "nordlynx-germany" });
     await expect(b.vpnDisconnect()).resolves.toEqual({ connected: false, profile: null });
     await expect(b.getFirewallStatus()).resolves.toMatchObject({ enabled: true });
-    const sha = "c".repeat(64);
-    await expect(
-      b.requestUpdateApply({ packagePath: "C:\\ProgramData\\QouchPotato\\updates\\u.zip", sha256: sha }),
-    ).resolves.toMatchObject({ accepted: true });
+    await expect(b.requestUpdateApply({ version: "0.3.0", pid: 4242 })).resolves.toMatchObject({ accepted: true });
+    expect(b.calls.at(-1)).toEqual({ command: "update_apply", fields: { version: "0.3.0", pid: 4242 } });
     expect(b.calls.map((c) => c.command)).toEqual([
       "service_status",
       "vpn_status",

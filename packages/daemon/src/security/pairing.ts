@@ -46,6 +46,8 @@ export const API_PERMISSIONS = [
   /** TV on/standby and host suspend/reboot/poweroff */
   "power",
   "bluetooth",
+  /** self-update status / check / install / cancel (remote + HA installs are deferred until the box is quiet) */
+  "updates",
   /** start pairing, list and revoke devices */
   "pairing.manage",
 ] as const;
@@ -64,6 +66,7 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | vpn / ambilight   |   ✓    |   ✓    | ✓  |
  * | power             |   ✓    |   ✓    | ✓  |
  * | bluetooth         |   ✓    |   ✓    |    |
+ * | updates           |   ✓    |   ✓    | ✓  |
  * | pairing.manage    |   ✓    |        |    |
  *
  * `device` keeps `power` because the phone remote's TV on/standby and PC power buttons are core remote functions
@@ -81,6 +84,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "ambilight",
     "power",
     "bluetooth",
+    "updates",
   ]),
   ha: new Set<ApiPermission>([
     "state.read",
@@ -91,6 +95,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "vpn",
     "ambilight",
     "power",
+    "updates",
   ]),
 });
 
@@ -118,6 +123,10 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/pairing/start": "pairing.manage",
   "GET /api/v1/pairing/devices": "pairing.manage",
   "DELETE /api/v1/pairing/devices/:id": "pairing.manage",
+  "GET /api/v1/updates/status": "updates",
+  "POST /api/v1/updates/check": "updates",
+  "POST /api/v1/updates/install": "updates",
+  "POST /api/v1/updates/cancel": "updates",
 });
 
 /** Permission of a matched route, `null` for routes missing from {@link ROUTE_PERMISSIONS} (→ master only). */

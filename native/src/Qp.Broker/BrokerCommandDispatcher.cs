@@ -18,18 +18,22 @@ public interface IBrokerCommandHandler
 }
 
 /// <summary>
-/// Default handler: <c>service_status</c> reports the broker itself; the privileged operations (VPN tunnel
-/// service, firewall inspection, update apply) answer <c>not_supported</c> until their dedicated, argv-only
-/// implementations land. Nothing here can execute an arbitrary program.
+/// Default handler: <c>service_status</c> reports the broker itself; <c>update_apply</c> is delegated to the
+/// optional <see cref="IUpdateApplyService"/> (copies <c>qp-updater.exe</c> into protected staging and starts it
+/// detached); the other privileged operations (VPN tunnel service, firewall inspection) answer
+/// <c>not_supported</c> until their dedicated, argv-only implementations land. Nothing here can execute an
+/// arbitrary program.
 /// </summary>
 public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
 {
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
     private readonly string _mode;
+    private readonly IUpdateApplyService? _updates;
 
-    public DefaultBrokerCommandHandler(string mode = "console")
+    public DefaultBrokerCommandHandler(string mode = "console", IUpdateApplyService? updates = null)
     {
         _mode = mode;
+        _updates = updates;
     }
 
     public static string Version { get; } =
@@ -51,6 +55,13 @@ public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
                 Commands = BrokerCommands.All,
             };
             return Task.FromResult(JsonSerializer.SerializeToElement(status, QpJsonContext.Default.BrokerServiceStatus));
+        }
+
+        if (command.Kind == BrokerCommandKind.UpdateApply && _updates is not null
+            && command.Version is { } version && command.Pid is { } pid)
+        {
+            var result = _updates.Apply(version, pid);
+            return Task.FromResult(JsonSerializer.SerializeToElement(result, QpJsonContext.Default.BrokerUpdateApplyResult));
         }
 
         throw RpcException.NotSupported(

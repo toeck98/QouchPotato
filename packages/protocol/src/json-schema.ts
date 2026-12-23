@@ -4,6 +4,7 @@ import { PROTOCOL_VERSION } from "./constants.js";
 import { diagnosticsResponseSchema } from "./diagnostics.js";
 import { settingsSchema } from "./settings.js";
 import { daemonStateSchema, systemStateSchema } from "./state.js";
+import { updateStatusSchema } from "./updates.js";
 import { clientMessageSchema, serverMessageSchema } from "./ws.js";
 
 /**
@@ -28,6 +29,7 @@ export const JSON_SCHEMA_ENTRIES: Readonly<Record<string, SchemaEntry>> = Object
   capabilities: { schema: capabilitiesResponseSchema, title: "GET /api/v1/capabilities", io: "input" },
   settings: { schema: settingsSchema, title: "QouchPotato runtime settings", io: "output" },
   "diagnostics-response": { schema: diagnosticsResponseSchema, title: "GET /api/v1/diagnostics", io: "input" },
+  "update-status": { schema: updateStatusSchema, title: "Self-update status (state.updates)", io: "input" },
   "ws-client-message": { schema: clientMessageSchema, title: "WebSocket client → daemon message", io: "input" },
   "ws-server-message": { schema: serverMessageSchema, title: "WebSocket daemon → client message", io: "input" },
 });

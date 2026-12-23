@@ -68,9 +68,12 @@ public static class BrokerProgram
             return 2;
         }
 
+        // update_apply: {app}\bin\qp-updater.exe is copied into <dataDir>\updates\run\<guid>\ and started detached.
+        var updateLayout = UpdateRunLauncher.OptionsForInstalledBroker(AppContext.BaseDirectory);
+        var updates = new UpdateRunLauncher(updateLayout, new Win32DetachedProcessStarter(), log: Console.Error);
         var dispatcher = new BrokerCommandDispatcher(
-            new DefaultBrokerCommandHandler(service ? "service" : "console"),
-            BrokerValidationOptions.CreateDefault(),
+            new DefaultBrokerCommandHandler(service ? "service" : "console", updates),
+            new BrokerValidationOptions { UpdateStagingRoot = updateLayout.StagingRoot },
             Console.Error);
         var host = new PipeBrokerHost(clientSid, dispatcher);
 

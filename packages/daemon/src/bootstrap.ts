@@ -24,7 +24,7 @@ import {
   readLegacyYamlSecret,
 } from "./core/config-secrets.js";
 import { CapabilityProbe, type CapabilityProbeOptions } from "./core/capability-probe.js";
-import { collectDiagnostics, type DiagnosticsReport, type ServiceSummary } from "./core/diagnostics.js";
+import { collectDiagnostics, DAEMON_VERSION, type DiagnosticsReport, type ServiceSummary } from "./core/diagnostics.js";
 import {
   ensureDataDirs,
   resolveConfigPath,
@@ -107,6 +107,7 @@ import {
   WindowsSmtcAdapter,
   type MediaTelemetryAdapter,
 } from "./services/media-bridge.js";
+import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
 import {
   API_TOKEN_ENV,
@@ -239,7 +240,7 @@ export interface CreateDaemonOptions {
    * Windows helper (anything with `getIdleMs()`) for OS input idle polling; default: none (API/UI/CEC activity
    * only). A full `WinHelperClient` (with `getCapabilities()`) also feeds the capability probe.
    */
-  winHelper?: (IdleSource & Partial<Pick<WinHelperClient, "getCapabilities">>) | null;
+  winHelper?: (IdleSource & Partial<Pick<WinHelperClient, "getCapabilities" | "launchBreakaway">>) | null;
   /**
    * Privileged QouchPotatoBroker client. Default: `SimulatedBrokerClient` in simulate mode, the named pipe client
    * (`install.json` `broker_pipe` or `\\.\pipe\QouchPotato.Broker`) for native `system` installs, none otherwise.
@@ -254,6 +255,30 @@ export interface CreateDaemonOptions {
   activityOptions?: Omit<ActivityTrackerOptions, "idleSource" | "hardSources">;
   /** Image proxy overrides (upstream fetch, DNS lookup, limits), mainly for tests. */
   imageProxyOptions?: Partial<Omit<ImageProxyOptions, "cacheDir">>;
+  /**
+   * Self-update overrides (release fetch, clock, disk probe, …), mainly for tests. `simulate: false` lets a
+   * simulated daemon exercise the real update flow against injected fakes.
+   */
+  updateOptions?: Partial<
+    Pick<
+      UpdateServiceOptions,
+      | "fetch"
+      | "now"
+      | "random"
+      | "getFreeDiskBytes"
+      | "fs"
+      | "pid"
+      | "timing"
+      | "simulate"
+      | "currentVersion"
+      | "newId"
+    >
+  >;
+  /**
+   * Called after the daemon handed an install over to the updater and stopped itself (`BYE { reason: "update" }`
+   * sent, stores flushed). The CLI exits the process here; default: nothing.
+   */
+  onUpdateShutdown?: () => void;
 }
 
 export interface QouchPotatoDaemon {
@@ -294,6 +319,8 @@ export interface QouchPotatoDaemon {
   readonly broker: BrokerClient | null;
   /** Runtime capabilities (`GET /api/v1/capabilities`, `HELLO_ACK`, diagnostics, „System → Funktionen“). */
   readonly capabilities: CapabilityProbe;
+  /** Self-update: release checks, IdleGate, handoff to `qp-updater` (`/api/v1/updates/*`, `state.updates`). */
+  readonly updates: UpdateService;
   readonly logger: DaemonLogger;
   /** Snapshot for `GET /api/v1/diagnostics` (secret names only). */
   diagnostics(): Promise<DiagnosticsReport>;
@@ -636,7 +663,41 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     helper: helperForProbe,
     broker,
     vpn,
+    updatesPolicy: config.updates.policy,
     ...options.capabilityProbeOptions,
+  });
+
+  // ---- self-update (checks GitHub releases; installs through the broker / helper + qp-updater) ----
+  // The shutdown hook is bound further down (it needs the API server and stop()).
+  let shutdownForUpdate: () => Promise<void> = async () => {};
+  const helperForUpdates =
+    options.winHelper && typeof options.winHelper.launchBreakaway === "function"
+      ? (options.winHelper as Pick<WinHelperClient, "launchBreakaway">)
+      : null;
+  const updates = new UpdateService({
+    currentVersion: DAEMON_VERSION,
+    installMode: installContext.mode,
+    simulate,
+    policy: config.updates.policy,
+    repo: config.updates.repo,
+    updatesDir: installContext.dirs.updates,
+    installDir: installContext.installDir,
+    settings,
+    activity,
+    broker,
+    winHelper: helperForUpdates,
+    startedAt,
+    // Simulated runs never touch the network (they report `unsupported` anyway).
+    ...(simulate ? { fetch: () => Promise.reject(new Error("release checks are disabled in simulate mode")) } : {}),
+    onStatus: (status) => state.setUpdates(status),
+    requestShutdown: () => shutdownForUpdate(),
+    log: { info: (m) => log.info(m), warn: (m) => log.warn(m) },
+    ...options.updateOptions,
+  });
+  // A deferred remote / HA install starts as soon as playback, the app or the game ended.
+  state.subscribe((event) => {
+    const d = event.diff;
+    if (d.active_app !== undefined || d.media?.state !== undefined) void updates.reevaluate();
   });
 
   const hyperion = new HyperionAmbilightService(config, {
@@ -710,6 +771,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       mediaSigner,
       imageProxy,
       capabilityProbe: capabilities,
+      updates,
     },
   );
   apiRef = api;
@@ -750,6 +812,17 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         reachable: capabilities.last?.helper.reachable ?? null,
         version: capabilities.last?.helper.version ?? null,
       },
+      updates: (() => {
+        const u = updates.status();
+        return {
+          policy: config.updates.policy,
+          state: u.state,
+          latest_version: u.latest_version,
+          last_check_at: u.last_check_at,
+          last_result: u.last_result?.result ?? null,
+          blocked_versions: u.blocked_versions.length,
+        };
+      })(),
     };
   };
   const ring = hasRecentErrors(log) ? log : null;
@@ -839,6 +912,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
           log.warn(`[shutdown] ${name}: ${errMsg(e)}`);
         }
       };
+      await step("updates", () => updates.stop());
       await step("activity", () => activity.stop());
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("api", () => api.stop());
@@ -860,6 +934,22 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       if (closeLogger) await step("logger", () => (log as Partial<StructuredLogger>).close?.());
     })();
     return stopping;
+  };
+
+  /**
+   * After a successful handoff to `qp-updater`: `BYE { reason: "update" }` to every v2 client, then the regular
+   * stop (flushes settings + paired devices, closes the broker client and the logger). The updater waits for this
+   * process to exit before it installs anything.
+   */
+  shutdownForUpdate = async () => {
+    log.info("[updates] handing over to qp-updater: closing client connections and stopping the daemon");
+    try {
+      await api.closeWithBye("update", { message: "QouchPotato wird aktualisiert", graceMs: 1000 });
+    } catch (e) {
+      log.warn(`[updates] BYE before update failed: ${errMsg(e)}`);
+    }
+    await stop();
+    options.onUpdateShutdown?.();
   };
 
   /** Data dirs, install warnings and settings; problems are logged, never fatal for the start. */
@@ -905,6 +995,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         const info = await api.start();
         logApiToken();
         startHotkeys();
+        // Reads the updater's result files and schedules the first release check (~2 min); never fails start.
+        await updates.start().catch((e) => log.warn(`[updates] start failed: ${errMsg(e)}`));
         // Warm the capability cache in the background (HELLO_ACK / capabilities answer from it); never fails start.
         capabilities.probe().then(
           (r) =>
@@ -1010,6 +1102,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     activity,
     broker,
     capabilities,
+    updates,
     logger: log,
     diagnostics,
     start,

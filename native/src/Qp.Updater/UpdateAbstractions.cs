@@ -1,3 +1,5 @@
+using Qp.Common.Updater;
+
 namespace Qp.Updater;
 
 /// <summary>Response of a single HTTPS request (redirects are <b>not</b> followed by the transport).</summary>
@@ -72,6 +74,52 @@ public interface IPackageStager
 public interface IPostSwapCheck
 {
     Task<bool> VerifyAsync(string installDirectory, CancellationToken cancellationToken);
+}
+
+/// <summary>Outcome of one installer run.</summary>
+/// <param name="Started">The process could be started at all.</param>
+/// <param name="Exited">The process exited within the timeout (it is never terminated otherwise).</param>
+/// <param name="ExitCode">Exit code (only meaningful when <paramref name="Exited"/>).</param>
+public sealed record InstallerRunResult(bool Started, bool Exited, int ExitCode)
+{
+    public bool Succeeded => Started && Exited && ExitCode == 0;
+}
+
+/// <summary>
+/// Runs the downloaded Inno Setup installer with an explicit argv (no shell) and waits for it. Implementations
+/// must never terminate the installer: a timeout only reports <c>Exited = false</c>.
+/// </summary>
+public interface IInstallerRunner
+{
+    Task<InstallerRunResult> RunAsync(
+        string installerPath,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Starts the daemon again after the install (scheduled task <c>\QouchPotato\Daemon</c>). Best effort.</summary>
+public interface IDaemonStarter
+{
+    /// <summary><c>true</c> if the start request was accepted.</summary>
+    bool Start();
+}
+
+/// <summary>
+/// Persists the updater's state files below <c>&lt;dataDir&gt;\updates</c> (<c>status.json</c>,
+/// <c>last-result.json</c>, <c>blocklist.json</c>). Writes are atomic (temp file + rename).
+/// </summary>
+public interface IUpdateStateFiles
+{
+    void WriteStatus(UpdateStatusFile status);
+
+    void WriteLastResult(UpdateLastResultFile result);
+
+    /// <summary>Current blocklist; a missing or corrupt file yields an empty list.</summary>
+    IReadOnlyList<UpdateBlocklistEntry> ReadBlocklist();
+
+    /// <summary>Adds (or refreshes) <paramref name="version"/>; read-merge-write, deduplicated, capped.</summary>
+    void AddToBlocklist(string version, string reason, DateTimeOffset at);
 }
 
 /// <summary>

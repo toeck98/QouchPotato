@@ -163,6 +163,15 @@ media:
     device_name: "QouchPotato" # optionaler Filter für /Sessions (DeviceName/Client)
 
 # ---------------------------------------------------------------------------
+# Self-Update (GitHub Releases). Zeitplan & Auto-Installation: Einstellungen → updates.*
+# policy: enabled (prüfen + installieren) | check_only (nur prüfen) | disabled (aus)
+# repo: nur "owner/name" – niemals eine URL.
+# ---------------------------------------------------------------------------
+updates:
+  policy: "enabled"
+  repo: "toeck98/QouchPotato"
+
+# ---------------------------------------------------------------------------
 # MQTT / Home Assistant Auto-Discovery
 # ---------------------------------------------------------------------------
 mqtt:

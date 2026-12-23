@@ -24,6 +24,13 @@ public enum UpdateState
     RollingBack,
     RolledBack,
     Failed,
+
+    // Installer flow (`qp-updater install`)
+    DownloadingInstaller,
+    Installing,
+
+    /// <summary>The installer exited with 0 but the installed version could not be confirmed.</summary>
+    InstalledUnverified,
 }
 
 public enum UpdateFailure
@@ -43,6 +50,16 @@ public enum UpdateFailure
     PostSwapCheckFailed,
     RollbackFailed,
     Cancelled,
+
+    // Installer flow (`qp-updater install`)
+    /// <summary>The target version is not newer than the installed one.</summary>
+    NotNewer,
+
+    /// <summary>The target version is listed in <c>blocklist.json</c>.</summary>
+    BlockedVersion,
+
+    /// <summary>The installer could not be started, timed out or exited with a non-zero code.</summary>
+    InstallerFailed,
 }
 
 public sealed class UpdateOutcome
@@ -57,7 +74,11 @@ public sealed class UpdateOutcome
 
     public required IReadOnlyList<UpdateState> Transitions { get; init; }
 
-    public bool Succeeded => State is UpdateState.Completed or UpdateState.UpToDate or UpdateState.UpdateAvailable;
+    /// <summary>Installed version before the run (installer flow: from <c>install.json</c>).</summary>
+    public string? FromVersion { get; init; }
+
+    public bool Succeeded =>
+        State is UpdateState.Completed or UpdateState.UpToDate or UpdateState.UpdateAvailable or UpdateState.InstalledUnverified;
 
     public UpdateStatusReport ToReport(string? currentVersion) => new()
     {
@@ -102,13 +123,13 @@ public sealed class UpdatePipelineOptions
 /// </summary>
 public sealed partial class UpdatePipeline
 {
-    private readonly IUpdateTransport _transport;
     private readonly IAuthenticodeVerifier _verifier;
     private readonly IShutdownSignaler _shutdown;
     private readonly IProcessWaiter _waiter;
     private readonly IFileSwapper _swapper;
     private readonly IPackageStager _stager;
     private readonly TextWriter _log;
+    private readonly ReleaseDownloader _downloader;
 
     public UpdatePipeline(
         IUpdateTransport transport,
@@ -125,13 +146,13 @@ public sealed partial class UpdatePipeline
         ArgumentNullException.ThrowIfNull(waiter);
         ArgumentNullException.ThrowIfNull(swapper);
         ArgumentNullException.ThrowIfNull(stager);
-        _transport = transport;
         _verifier = verifier;
         _shutdown = shutdown;
         _waiter = waiter;
         _swapper = swapper;
         _stager = stager;
         _log = log ?? TextWriter.Null;
+        _downloader = new ReleaseDownloader(transport);
     }
 
     public event Action<UpdateState>? StateChanged;
@@ -377,104 +398,14 @@ public sealed partial class UpdatePipeline
         return tag;
     }
 
-    /// <summary>One request after the URL policy check (defence in depth: also checked for the first hop).</summary>
-    private async Task<TransportResponse> SendCheckedAsync(Uri uri, CancellationToken cancellationToken)
-    {
-        var check = HttpsRedirectPolicy.Validate(uri);
-        if (!check.IsAllowed)
-        {
-            throw new UpdateAbortedException(UpdateFailure.RedirectRejected, check.Reason ?? "URL rejected.");
-        }
+    private Task<TransportResponse> SendCheckedAsync(Uri uri, CancellationToken cancellationToken) =>
+        _downloader.SendCheckedAsync(uri, cancellationToken);
 
-        try
-        {
-            return await _transport.SendAsync(uri, cancellationToken).ConfigureAwait(false);
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new UpdateAbortedException(UpdateFailure.DownloadFailed, $"Request to {uri.Host} failed: {ex.Message}");
-        }
-    }
+    private Task<string> DownloadTextAsync(Uri uri, int maxBytes, CancellationToken cancellationToken) =>
+        _downloader.DownloadTextAsync(uri, maxBytes, cancellationToken);
 
-    /// <summary>GET with manual redirect handling: <see cref="HttpsRedirectPolicy"/> is enforced on every hop.</summary>
-    private async Task<TransportResponse> FetchAsync(Uri start, CancellationToken cancellationToken)
-    {
-        var current = start;
-        for (var hop = 0; ; hop++)
-        {
-            var response = await SendCheckedAsync(current, cancellationToken).ConfigureAwait(false);
-            if (!response.IsRedirect)
-            {
-                if (response.StatusCode != 200)
-                {
-                    await response.DisposeAsync().ConfigureAwait(false);
-                    throw new UpdateAbortedException(UpdateFailure.DownloadFailed, $"HTTP {response.StatusCode} for {current}.");
-                }
-
-                return response;
-            }
-
-            var location = response.Location;
-            await response.DisposeAsync().ConfigureAwait(false);
-            if (hop >= HttpsRedirectPolicy.MaxRedirects)
-            {
-                throw new UpdateAbortedException(UpdateFailure.DownloadFailed, "Too many redirects.");
-            }
-
-            var check = HttpsRedirectPolicy.ValidateRedirect(current, location, out var next);
-            if (!check.IsAllowed)
-            {
-                throw new UpdateAbortedException(UpdateFailure.RedirectRejected, check.Reason ?? "Redirect rejected.");
-            }
-
-            current = next!;
-        }
-    }
-
-    private async Task<string> DownloadTextAsync(Uri uri, int maxBytes, CancellationToken cancellationToken)
-    {
-        await using var response = await FetchAsync(uri, cancellationToken).ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        await CopyBoundedAsync(response.Content, buffer, maxBytes, cancellationToken).ConfigureAwait(false);
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
-    }
-
-    private async Task DownloadToFileAsync(Uri uri, string destination, long maxBytes, CancellationToken cancellationToken)
-    {
-        var partial = destination + ".partial";
-        try
-        {
-            await using (var response = await FetchAsync(uri, cancellationToken).ConfigureAwait(false))
-            await using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true))
-            {
-                await CopyBoundedAsync(response.Content, file, maxBytes, cancellationToken).ConfigureAwait(false);
-            }
-
-            File.Move(partial, destination);
-        }
-        catch
-        {
-            TryDeleteFile(partial);
-            throw;
-        }
-    }
-
-    private static async Task CopyBoundedAsync(Stream source, Stream destination, long maxBytes, CancellationToken cancellationToken)
-    {
-        var buffer = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-        {
-            total += read;
-            if (total > maxBytes)
-            {
-                throw new UpdateAbortedException(UpdateFailure.DownloadFailed, $"Download exceeds the limit of {maxBytes} bytes.");
-            }
-
-            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-        }
-    }
+    private Task DownloadToFileAsync(Uri uri, string destination, long maxBytes, CancellationToken cancellationToken) =>
+        _downloader.DownloadToFileAsync(uri, destination, maxBytes, cancellationToken);
 
     private void VerifySignatures(string payload, AuthenticodePolicy policy)
     {
@@ -543,18 +474,6 @@ public sealed partial class UpdatePipeline
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.WriteLine($"[qp-updater] could not clean up {path}: {ex.Message}");
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best effort.
         }
     }
 

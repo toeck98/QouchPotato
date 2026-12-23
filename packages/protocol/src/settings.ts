@@ -32,9 +32,12 @@ const isoTimestamp = z.iso.datetime({ offset: true });
 export const updateSettingsSchema = z
   .object({
     channel: z.enum(["stable", "beta"]).default("stable"),
+    /** Check GitHub releases on start (~2 min after boot) and every `check_interval_hours`. */
     auto_check: z.boolean().default(true),
+    /** Install new releases automatically once the IdleGate allows it (`updates.policy: enabled` only). */
     auto_install: z.boolean().default(false),
-    check_interval_hours: z.number().int().min(1).max(168).default(24),
+    /** Hours between two automatic release checks (1 h … 30 days); applied live without a restart. */
+    check_interval_hours: z.number().int().min(1).max(720).default(24),
     /** Minimum idle time before an update may be installed automatically. */
     idle_minutes: z.number().int().min(1).max(1440).default(30),
     /** Version the user chose to skip. */
