@@ -94,6 +94,117 @@ jobs:
           }
           Write-Host "PowerShell syntax check passed: $script"
 
+  bundle-verify:
+    name: Bundle verify (dry-run release bundle + simulate smoke test)
+    needs: quality-linux
+    runs-on: >-
+      ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && fromJSON('["self-hosted", "linux", "x64", "proxmox"]')
+      || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all packages
+        run: pnpm build
+
+      - name: Assemble dry-run bundle (same layout as release.yml)
+        run: |
+          set -euo pipefail
+          STAGE_DIR="bundle-stage/qouchpotato-dryrun"
+          mkdir -p "${STAGE_DIR}/packages/daemon" "${STAGE_DIR}/packages/ui-launcher" "${STAGE_DIR}/packages/ui-remote"
+
+          cp package.json pnpm-workspace.yaml pnpm-lock.yaml README.md LICENSE THIRD_PARTY_NOTICES.md "${STAGE_DIR}/"
+          if [ -f CHANGELOG.md ]; then cp CHANGELOG.md "${STAGE_DIR}/"; fi
+          cp -r config deploy "${STAGE_DIR}/"
+
+          cp packages/daemon/package.json "${STAGE_DIR}/packages/daemon/"
+          cp -r packages/daemon/dist "${STAGE_DIR}/packages/daemon/"
+          cp packages/ui-launcher/package.json "${STAGE_DIR}/packages/ui-launcher/"
+          cp -r packages/ui-launcher/dist "${STAGE_DIR}/packages/ui-launcher/"
+          cp packages/ui-remote/package.json "${STAGE_DIR}/packages/ui-remote/"
+          cp -r packages/ui-remote/dist "${STAGE_DIR}/packages/ui-remote/"
+
+          # tar is always available; zip may be missing on the self-hosted runner.
+          tar -C bundle-stage -czf bundle-dryrun.tar.gz qouchpotato-dryrun
+          ls -lh bundle-dryrun.tar.gz
+
+      - name: Verify bundle contents and smoke-test the daemon (--simulate)
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          DAEMON_PID=""
+          cleanup() {
+            if [ -n "${DAEMON_PID}" ] && kill -0 "${DAEMON_PID}" 2>/dev/null; then
+              kill "${DAEMON_PID}" 2>/dev/null || true
+              wait "${DAEMON_PID}" 2>/dev/null || true
+            fi
+            rm -rf "${WORK_DIR}"
+          }
+          trap cleanup EXIT
+
+          tar -C "${WORK_DIR}" -xzf bundle-dryrun.tar.gz
+          BUNDLE="${WORK_DIR}/qouchpotato-dryrun"
+
+          missing=0
+          for f in README.md LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md config/default.yaml \
+                   deploy/windows/setup-appliance.ps1 packages/daemon/dist/main.js \
+                   packages/ui-launcher/dist/index.html packages/ui-remote/dist/index.html; do
+            if [ ! -f "${BUNDLE}/${f}" ]; then
+              echo "::error::Missing in bundle: ${f}"
+              missing=1
+            fi
+          done
+          [ "${missing}" -eq 0 ] || exit 1
+          echo "All required bundle files present."
+
+          cd "${BUNDLE}"
+          pnpm install --prod --frozen-lockfile
+
+          cat > "${WORK_DIR}/override.yaml" <<'YAML'
+          server:
+            host: "127.0.0.1"
+            port: 18080
+          apps:
+            launcher:
+              url: "http://127.0.0.1:18080/"
+              auto_launch: false
+          YAML
+
+          QOUCHPOTATO_CONFIG="${WORK_DIR}/override.yaml" \
+            node packages/daemon/dist/main.js --simulate > "${WORK_DIR}/daemon.log" 2>&1 &
+          DAEMON_PID=$!
+
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18080/health >/dev/null; then ok=1; break; fi
+            if ! kill -0 "${DAEMON_PID}" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "${ok}" -ne 1 ]; then
+            echo "::error::Daemon did not become healthy"
+            cat "${WORK_DIR}/daemon.log"
+            exit 1
+          fi
+
+          curl -sf http://127.0.0.1:18080/health
+          echo
+          curl -sf http://127.0.0.1:18080/remote/ >/dev/null
+          echo "Smoke test passed (/health, /remote/)."
+
   dependency-audit:
     name: Dependency Audit (advisory)
     runs-on: ubuntu-latest
