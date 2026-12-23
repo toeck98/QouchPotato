@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/toeck98/QouchPotato/compare/v0.2.3...v0.2.4) (2026-12-23)
+
+
+### Refactoring
+
+* protocol v2 and ui-core packages ([33a8ae7](https://github.com/toeck98/QouchPotato/commit/33a8ae72b86ec007c84c867e8e805e3aa284819c))
+
 ## [0.2.3](https://github.com/toeck98/QouchPotato/compare/v0.2.2...v0.2.3) (2026-12-23)
 
 

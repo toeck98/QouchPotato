@@ -1,6 +1,6 @@
 {
   "name": "@qouchpotato/ui-remote",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "QouchPotato Smartphone Companion Remote PWA (React 19 + Vite + Tailwind v4)",
   "type": "module",
