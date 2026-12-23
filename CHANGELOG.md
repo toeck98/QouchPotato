@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/toeck98/QouchPotato/compare/v0.2.0...v0.2.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **daemon:** reconcile state on startup and self-heal services ([aabfcda](https://github.com/toeck98/QouchPotato/commit/aabfcdaad7494ee65f765c9ce5f166e7665292b0))
+
 ## [0.2.0](https://github.com/toeck98/QouchPotato/compare/v0.1.5...v0.2.0) (2026-12-23)
 
 
