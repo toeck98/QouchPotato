@@ -6,7 +6,7 @@ QouchPotato selbst steht unter der [MIT-Lizenz](LICENSE) (Copyright (c) 2026 toe
 
 - Das Projekt und das Release-Bundle enthalten **keine GPL-/LGPL-Binaries**. Insbesondere werden
   **`ffmpeg`** und **`mpv`** weder im Repository noch im Release-Bundle mitgeliefert. Sie werden – soweit
-  benötigt – vom Anwender separat installiert (z. B. über *Jellyfin Media Player*, das mpv enthält) und stehen
+  benötigt – vom Anwender separat installiert (z. B. über _Jellyfin Media Player_, das mpv enthält) und stehen
   unter ihren eigenen Lizenzen. QouchPotato startet diese Programme lediglich als externe Prozesse.
 - Dasselbe gilt für Microsoft Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC/`cec-client`,
   Hyperion.NG und HyperHDR: Sie werden nicht verteilt, sondern vom Anwender installiert.
@@ -18,28 +18,28 @@ QouchPotato selbst steht unter der [MIT-Lizenz](LICENSE) (Copyright (c) 2026 toe
 Stand: Lockfile `pnpm-lock.yaml` (Release 0.1.5), erzeugt mit `pnpm licenses list --prod`
 (152 Pakete inkl. transitiver Abhängigkeiten). Alle Lizenzen sind permissiv; es sind keine Copyleft-Lizenzen enthalten.
 
-| Lizenz | Anzahl |
-|---|---|
-| MIT | 125 |
-| ISC | 15 |
-| BlueOak-1.0.0 | 6 |
-| BSD-3-Clause | 5 |
-| 0BSD | 1 |
+| Lizenz        | Anzahl |
+| ------------- | ------ |
+| MIT           | 125    |
+| ISC           | 15     |
+| BlueOak-1.0.0 | 6      |
+| BSD-3-Clause  | 5      |
+| 0BSD          | 1      |
 
 ### Direkte Abhängigkeiten
 
-| Paket | Paket(e) im Workspace | Lizenz |
-|---|---|---|
-| fastify | daemon | MIT |
-| @fastify/static | daemon | MIT |
-| mqtt | daemon | MIT |
-| ws | daemon | MIT |
-| yaml | daemon | ISC |
-| zod | daemon | MIT |
-| react, react-dom | ui-launcher, ui-remote | MIT |
-| lucide-react | ui-launcher, ui-remote | ISC |
-| @noriginmedia/norigin-spatial-navigation | ui-launcher | MIT |
-| qrcode | ui-launcher | MIT |
+| Paket                                    | Paket(e) im Workspace  | Lizenz |
+| ---------------------------------------- | ---------------------- | ------ |
+| fastify                                  | daemon                 | MIT    |
+| @fastify/static                          | daemon                 | MIT    |
+| mqtt                                     | daemon                 | MIT    |
+| ws                                       | daemon                 | MIT    |
+| yaml                                     | daemon                 | ISC    |
+| zod                                      | daemon                 | MIT    |
+| react, react-dom                         | ui-launcher, ui-remote | MIT    |
+| lucide-react                             | ui-launcher, ui-remote | ISC    |
+| @noriginmedia/norigin-spatial-navigation | ui-launcher            | MIT    |
+| qrcode                                   | ui-launcher            | MIT    |
 
 ### Alle Produktionspakete nach Lizenz
 

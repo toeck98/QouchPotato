@@ -126,7 +126,15 @@ describe("WindowsBluetoothAdapter", () => {
         ]);
       }
       if (script.includes("FindAllAsync")) {
-        return JSON.stringify([{ Id: "BluetoothLE#Dev_99", Name: "DualSense Wireless Controller", Paired: false, Connected: false, Rssi: -55 }]);
+        return JSON.stringify([
+          {
+            Id: "BluetoothLE#Dev_99",
+            Name: "DualSense Wireless Controller",
+            Paired: false,
+            Connected: false,
+            Rssi: -55,
+          },
+        ]);
       }
       return "";
     });
@@ -136,8 +144,17 @@ describe("WindowsBluetoothAdapter", () => {
     await winAdapter.startScan(4000);
     const devices = await winAdapter.listDevices();
     expect(devices).toHaveLength(2);
-    expect(devices[0]).toMatchObject({ id: "BTHLE\\DEV_112233", category: "gamepad", battery_percent: 75 });
-    expect(devices[1]).toMatchObject({ id: "BluetoothLE#Dev_99", category: "gamepad", paired: false, rssi: -55 });
+    expect(devices[0]).toMatchObject({
+      id: "BTHLE\\DEV_112233",
+      category: "gamepad",
+      battery_percent: 75,
+    });
+    expect(devices[1]).toMatchObject({
+      id: "BluetoothLE#Dev_99",
+      category: "gamepad",
+      paired: false,
+      rssi: -55,
+    });
 
     await winAdapter.connect("BTHLE\\DEV_112233");
     await winAdapter.disconnect("BTHLE\\DEV_112233");
@@ -168,17 +185,33 @@ describe("DaemonApiServer Bluetooth REST endpoints", () => {
       expect(list.statusCode).toBe(200);
       expect(list.json().bluetooth.devices.length).toBeGreaterThan(0);
 
-      const scan = await api.app.inject({ method: "POST", url: "/api/v1/bluetooth/scan", payload: { action: "start" } });
+      const scan = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/bluetooth/scan",
+        payload: { action: "start" },
+      });
       expect(scan.statusCode).toBe(200);
       expect(scan.json().bluetooth.scanning).toBe(true);
 
-      const pair = await api.app.inject({ method: "POST", url: "/api/v1/bluetooth/pair", payload: { id: "bt-sim-dualsense-01" } });
+      const pair = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/bluetooth/pair",
+        payload: { id: "bt-sim-dualsense-01" },
+      });
       expect(pair.statusCode).toBe(200);
 
-      const notFound = await api.app.inject({ method: "POST", url: "/api/v1/bluetooth/connect", payload: { id: "missing" } });
+      const notFound = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/bluetooth/connect",
+        payload: { id: "missing" },
+      });
       expect(notFound.statusCode).toBe(404);
 
-      const bad = await api.app.inject({ method: "POST", url: "/api/v1/bluetooth/pair", payload: { id: "" } });
+      const bad = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/bluetooth/pair",
+        payload: { id: "" },
+      });
       expect(bad.statusCode).toBe(400);
     } finally {
       bt.dispose();

@@ -37,15 +37,25 @@ class FakeRunner implements CommandRunner {
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 const insightsOn = (country = "Germany", ip = "81.1.2.3") => ({
-  status: true, ip, country, city: "Frankfurt", isp: "M247",
+  status: true,
+  ip,
+  country,
+  city: "Frankfurt",
+  isp: "M247",
 });
 const insightsOff = { status: false, ip: "93.0.0.1", country: "Austria", city: "Wien", isp: "A1" };
 
-function setup(mode: "wireguard_service" | "nordvpn_cli", opts: { fetchImpl?: (url: string) => Promise<Response>; restore?: () => unknown } = {}) {
+function setup(
+  mode: "wireguard_service" | "nordvpn_cli",
+  opts: { fetchImpl?: (url: string) => Promise<Response>; restore?: () => unknown } = {},
+) {
   const base = loadConfig({ path: CONFIG_PATH });
   const config: QouchPotatoConfig = { ...base, vpn: { ...base.vpn, mode } };
   const state = new StateStore();
@@ -72,7 +82,9 @@ describe("NordVpn helpers", () => {
     expect(buildWireguardConfigPath(config.vpn.wireguard, "United States")).toBe(
       "C:\\ProgramData\\QouchPotato\\vpn\\nordlynx-united-states.conf",
     );
-    expect(tunnelNameFromConfigPath("C:\\ProgramData\\QouchPotato\\vpn\\nordlynx-germany.conf")).toBe("nordlynx-germany");
+    expect(tunnelNameFromConfigPath("C:\\ProgramData\\QouchPotato\\vpn\\nordlynx-germany.conf")).toBe(
+      "nordlynx-germany",
+    );
     expect(tunnelNameFromConfigPath("/etc/wg/nordlynx-germany.conf")).toBe("nordlynx-germany");
   });
 
@@ -119,7 +131,8 @@ describe("NordVpn helpers", () => {
 
   it("detects and fixes AllowedIPs that route the LAN into the tunnel", () => {
     const subnets = ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"];
-    const conf = "[Interface]\r\nPrivateKey = x\r\n\r\n[Peer]\r\nPublicKey = y\r\nAllowedIPs = 0.0.0.0/0, ::/0\r\nEndpoint = 1.2.3.4:51820\r\n";
+    const conf =
+      "[Interface]\r\nPrivateKey = x\r\n\r\n[Peer]\r\nPublicKey = y\r\nAllowedIPs = 0.0.0.0/0, ::/0\r\nEndpoint = 1.2.3.4:51820\r\n";
     const check = checkAllowedIps(conf, subnets);
     expect(check.ok).toBe(false);
     expect(check.overlapping).toEqual(["0.0.0.0/0"]);
@@ -139,7 +152,11 @@ describe("NordVpn helpers", () => {
 
   it("parses IP insights and rejects garbage", () => {
     expect(parseIpInsights(insightsOn())).toEqual({
-      protected: true, ip: "81.1.2.3", country: "Germany", city: "Frankfurt", isp: "M247",
+      protected: true,
+      ip: "81.1.2.3",
+      country: "Germany",
+      city: "Frankfurt",
+      isp: "M247",
     });
     expect(parseIpInsights({ status: false, ip: "1.1.1.1" }).protected).toBe(false);
     expect(() => parseIpInsights(null)).toThrow();
@@ -153,15 +170,22 @@ describe("NordVpnService WireGuard mode", () => {
     const events: string[] = [];
     service.on("connected", (c) => events.push(`connected:${c}`));
     const result = await service.connect("germany");
-    expect(runner.lines).toEqual([`${WG} /installtunnelservice C:\\ProgramData\\QouchPotato\\vpn\\nordlynx-germany.conf`]);
+    expect(runner.lines).toEqual([
+      `${WG} /installtunnelservice C:\\ProgramData\\QouchPotato\\vpn\\nordlynx-germany.conf`,
+    ]);
     expect(fetchMock).toHaveBeenCalledWith(
       "https://nordvpn.com/wp-admin/admin-ajax.php?action=get_user_info_data",
       expect.anything(),
     );
     expect(result.connected).toBe(true);
     expect(state.getState().vpn).toEqual({
-      connected: true, provider: "nordvpn", mode: "wireguard_service",
-      country: "Germany", city: "Frankfurt", ip: "81.1.2.3", isp: "M247",
+      connected: true,
+      provider: "nordvpn",
+      mode: "wireguard_service",
+      country: "Germany",
+      city: "Frankfurt",
+      ip: "81.1.2.3",
+      isp: "M247",
     });
     expect(service.activeTunnelName).toBe("nordlynx-germany");
     expect(events).toEqual(["connected:Germany"]);
@@ -193,12 +217,20 @@ describe("NordVpnService WireGuard mode", () => {
     const result = await service.disconnect();
     expect(runner.lines[1]).toBe(`${WG} /uninstalltunnelservice nordlynx-germany`);
     expect(result.connected).toBe(false);
-    expect(state.getState().vpn).toMatchObject({ connected: false, country: null, city: null, ip: "93.0.0.1", isp: "A1" });
+    expect(state.getState().vpn).toMatchObject({
+      connected: false,
+      country: null,
+      city: null,
+      ip: "93.0.0.1",
+      isp: "A1",
+    });
     expect(service.activeTunnelName).toBeNull();
   });
 
   it("derives the tunnel from the state when disconnecting after a restart", async () => {
-    const { service, runner, state } = setup("wireguard_service", { fetchImpl: async () => jsonResponse(insightsOff) });
+    const { service, runner, state } = setup("wireguard_service", {
+      fetchImpl: async () => jsonResponse(insightsOff),
+    });
     state.updateVpn({ connected: true, country: "Austria" });
     await service.disconnect();
     expect(runner.lines).toEqual([`${WG} /uninstalltunnelservice nordlynx-austria`]);
@@ -335,7 +367,11 @@ describe("NordVpnService IP insights", () => {
     });
     service.on("vpn_error", () => {});
     await service.connect("Netherlands");
-    expect(state.getState().vpn).toMatchObject({ connected: true, country: "Netherlands", ip: null });
+    expect(state.getState().vpn).toMatchObject({
+      connected: true,
+      country: "Netherlands",
+      ip: null,
+    });
     await service.disconnect();
     expect(runner.lines[1]).toContain("/uninstalltunnelservice nordlynx-netherlands");
     expect(state.getState().vpn).toMatchObject({ connected: false, country: null });

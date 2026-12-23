@@ -86,10 +86,7 @@ describe("Input: Win32InputInjector virtual keys", () => {
   it("flags arrow keys as extended keys", () => {
     const api = new RecordingApi();
     new Win32InputInjector(api).sendVirtualKey("VK_UP");
-    expect(api.all.map((e) => e.flags)).toEqual([
-      KEYEVENTF.EXTENDEDKEY,
-      KEYEVENTF.EXTENDEDKEY | KEYEVENTF.KEYUP,
-    ]);
+    expect(api.all.map((e) => e.flags)).toEqual([KEYEVENTF.EXTENDEDKEY, KEYEVENTF.EXTENDEDKEY | KEYEVENTF.KEYUP]);
   });
 
   it("maps logical keys to virtual keys", () => {
@@ -256,8 +253,14 @@ describe("Input: GlobalHotkeyListener interception", () => {
       intercepted: true,
       action: ACTION_TOGGLE_AMBILIGHT,
     });
-    expect(l.handleKeyEvent({ vk: VK.VK_F10, down: true })).toEqual({ intercepted: true, action: null });
-    expect(l.handleKeyEvent({ vk: VK.VK_F10, down: false })).toEqual({ intercepted: true, action: null });
+    expect(l.handleKeyEvent({ vk: VK.VK_F10, down: true })).toEqual({
+      intercepted: true,
+      action: null,
+    });
+    expect(l.handleKeyEvent({ vk: VK.VK_F10, down: false })).toEqual({
+      intercepted: true,
+      action: null,
+    });
     l.handleKeyEvent({ vk: VK.VK_F10, down: true });
     expect(actions).toEqual([
       [ACTION_TOGGLE_AMBILIGHT, VK.VK_F10],
@@ -270,7 +273,10 @@ describe("Input: GlobalHotkeyListener interception", () => {
     const l = new GlobalHotkeyListener(MAP, { onPassthrough: (e) => passed.push(e.vk) });
     const onAction = vi.fn();
     l.on("action", onAction);
-    expect(l.handleKeyEvent({ vk: VK.VK_UP, down: true })).toEqual({ intercepted: false, action: null });
+    expect(l.handleKeyEvent({ vk: VK.VK_UP, down: true })).toEqual({
+      intercepted: false,
+      action: null,
+    });
     expect(passed).toEqual([VK.VK_UP]);
     expect(onAction).not.toHaveBeenCalled();
   });
@@ -279,7 +285,10 @@ describe("Input: GlobalHotkeyListener interception", () => {
 describe("Input: InputRouter", () => {
   function setup() {
     const injector = new SimulatedInputInjector();
-    const hotkeys = new GlobalHotkeyListener({ VK_F10: ACTION_TOGGLE_AMBILIGHT, VK_BROWSER_HOME: ACTION_SWITCH_TO_LAUNCHER });
+    const hotkeys = new GlobalHotkeyListener({
+      VK_F10: ACTION_TOGGLE_AMBILIGHT,
+      VK_BROWSER_HOME: ACTION_SWITCH_TO_LAUNCHER,
+    });
     const router = new InputRouter({ injector, hotkeys });
     const actions: [GlobalAction, string][] = [];
     router.on("action", (a, s) => actions.push([a, s]));
@@ -306,7 +315,21 @@ describe("Input: InputRouter", () => {
 
   it("injects navigation and media keys", () => {
     const { router, injector, actions } = setup();
-    const keys: RemoteKey[] = ["UP", "DOWN", "LEFT", "RIGHT", "ENTER", "BACK", "PLAY_PAUSE", "STOP", "NEXT", "PREV", "VOL_UP", "VOL_DOWN", "MUTE"];
+    const keys: RemoteKey[] = [
+      "UP",
+      "DOWN",
+      "LEFT",
+      "RIGHT",
+      "ENTER",
+      "BACK",
+      "PLAY_PAUSE",
+      "STOP",
+      "NEXT",
+      "PREV",
+      "VOL_UP",
+      "VOL_DOWN",
+      "MUTE",
+    ];
     for (const k of keys) expect(router.routeKey(k).kind).toBe("key");
     expect(injector.virtualKeys).toEqual([
       VK.VK_UP,
@@ -328,7 +351,10 @@ describe("Input: InputRouter", () => {
 
   it("intercepts virtual keys that are configured as hotkeys, injects the others", () => {
     const { router, injector, actions } = setup();
-    expect(router.routeVirtualKey("VK_F10")).toEqual({ kind: "action", action: ACTION_TOGGLE_AMBILIGHT });
+    expect(router.routeVirtualKey("VK_F10")).toEqual({
+      kind: "action",
+      action: ACTION_TOGGLE_AMBILIGHT,
+    });
     expect(router.routeVirtualKey(VK.VK_DOWN)).toEqual({ kind: "key", vk: VK.VK_DOWN });
     expect(actions).toEqual([[ACTION_TOGGLE_AMBILIGHT, "virtual_key"]]);
     expect(injector.virtualKeys).toEqual([VK.VK_DOWN]);

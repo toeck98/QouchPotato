@@ -45,7 +45,11 @@ interface Env {
   windows: SimulatedWindowController;
   hotkeys: FakeHotkeyBackend;
   cecRunner: FakeCecRunner;
-  log: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
+  log: {
+    info: ReturnType<typeof vi.fn>;
+    warn: ReturnType<typeof vi.fn>;
+    error: ReturnType<typeof vi.fn>;
+  };
 }
 
 const daemons: QouchPotatoDaemon[] = [];
@@ -106,11 +110,15 @@ async function openWs(url: string, query = "") {
 const post = (url: string, path: string, body: unknown, token?: string) =>
   fetch(`${url}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify(body),
   });
 
-const launcherSpawns = (e: Env) => e.runner.spawned.filter((s) => s.args.some((a) => a.startsWith("--app=http://127.0.0.1:8080/")));
+const launcherSpawns = (e: Env) =>
+  e.runner.spawned.filter((s) => s.args.some((a) => a.startsWith("--app=http://127.0.0.1:8080/")));
 
 describe("Integration: appliance boot (auto-launch + token auth)", () => {
   it("boots straight into the focused launcher kiosk, authenticated via ?token=", async () => {
@@ -183,7 +191,9 @@ describe("Integration: blue key → launcher VPN overlay", () => {
     ]);
     // The overlay command arrives after the launcher became active again.
     const idxCmd = launcherClient.findIndex((m) => m.type === "UI_COMMAND");
-    const idxLauncher = launcherClient.findLastIndex((m) => m.type === "STATE_UPDATED" && m.payload.active_app === "launcher");
+    const idxLauncher = launcherClient.findLastIndex(
+      (m) => m.type === "STATE_UPDATED" && m.payload.active_app === "launcher",
+    );
     expect(idxLauncher).toBeLessThan(idxCmd);
   });
 

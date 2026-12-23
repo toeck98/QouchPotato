@@ -3,11 +3,7 @@ import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QouchPotatoConfig } from "../config/index.js";
-import {
-  FocusGuard,
-  type WindowController,
-  type WindowHandle,
-} from "../platform/win32-window.js";
+import { FocusGuard, type WindowController, type WindowHandle } from "../platform/win32-window.js";
 import type { AppId } from "../state/types.js";
 import type { StateStore } from "../state/state-store.js";
 
@@ -84,7 +80,11 @@ export class SimulatedProcessRunner implements ProcessRunner {
   spawn(command: string, args: readonly string[]): ManagedProcess {
     const pid = this.nextPid++;
     this.spawned.push({ command, args, pid });
-    this.windows?.addWindow({ pid, title: `QouchPotato (simulated) – ${command}`, className: "Chrome_WidgetWin_1" });
+    this.windows?.addWindow({
+      pid,
+      title: `QouchPotato (simulated) – ${command}`,
+      className: "Chrome_WidgetWin_1",
+    });
     const listeners = new Set<(exit: ProcessExit) => void>();
     let exited = false;
     return {
@@ -315,12 +315,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     this.runner = deps.runner ?? new ChildProcessRunner();
     this.opts = deps.options ?? {};
     this.focusGuard =
-      deps.focusGuard ??
-      new FocusGuard(
-        this.windows,
-        {},
-        { onRestored: (info) => this.emit("focus-restored", info) },
-      );
+      deps.focusGuard ?? new FocusGuard(this.windows, {}, { onRestored: (info) => this.emit("focus-restored", info) });
   }
 
   /** Launches the app, or brings the already running instance to the foreground. */
@@ -408,7 +403,12 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       case "launcher":
         return (
           this.opts.launcherCommand ??
-          buildLauncherCommand(this.config, this.opts.browserExecutable, this.opts.launcherProfileDir, this.opts.launcherUrl)
+          buildLauncherCommand(
+            this.config,
+            this.opts.browserExecutable,
+            this.opts.launcherProfileDir,
+            this.opts.launcherUrl,
+          )
         );
     }
   }
@@ -456,7 +456,13 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       this.emit("launch-error", { app, error });
       throw error;
     }
-    const entry: RunningApp = { proc, handle: null, stopping: false, launching: true, unsubscribe: () => {} };
+    const entry: RunningApp = {
+      proc,
+      handle: null,
+      stopping: false,
+      launching: true,
+      unsubscribe: () => {},
+    };
     entry.unsubscribe = proc.onExit((exit) => this.handleExit(app, entry, exit));
     this.running.set(app, entry);
     this.emit("started", { app, pid: proc.pid });
@@ -551,7 +557,10 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     this.emit("crashed", info);
     if (this.getActiveApp() !== app) return;
     void this.enqueue(() => this.recover(app)).catch((err) => {
-      this.emit("launch-error", { app: "launcher", error: err instanceof Error ? err : new Error(String(err)) });
+      this.emit("launch-error", {
+        app: "launcher",
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
     });
   }
 

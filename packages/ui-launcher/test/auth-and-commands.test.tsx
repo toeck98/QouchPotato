@@ -63,7 +63,10 @@ describe("Launcher useDaemon: API token", () => {
     await flushAsync();
     expect(result.current.token).toBeNull();
     // only the abort signal (race protection) – no Authorization header
-    expect(fakes.fetchMock.mock.calls[0]).toEqual(["http://htpc.local:8080/api/v1/state", { signal: expect.any(AbortSignal) }]);
+    expect(fakes.fetchMock.mock.calls[0]).toEqual([
+      "http://htpc.local:8080/api/v1/state",
+      { signal: expect.any(AbortSignal) },
+    ]);
     expect(FakeWebSocket.last.url).toBe("ws://htpc.local:8080/ws");
     act(() => result.current.launchApp("youtube"));
     await flushAsync();
@@ -85,7 +88,10 @@ describe("Launcher useDaemon: API token", () => {
     });
     await flushAsync();
     for (let i = 1; i <= 3; i++) {
-      expect(headersOf(i)).toEqual({ "Content-Type": "application/json", Authorization: "Bearer s3cr3t" });
+      expect(headersOf(i)).toEqual({
+        "Content-Type": "application/json",
+        Authorization: "Bearer s3cr3t",
+      });
     }
     expect(fakes.posts.map((p) => p.url.replace("http://htpc.local:8080", ""))).toEqual([
       "/api/v1/apps/launch",
@@ -111,7 +117,10 @@ describe("Launcher useDaemon: API token", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
-    expect(FakeWebSocket.instances.map((w) => w.url)).toEqual(["ws://htpc.local:8080/ws?token=t", "ws://htpc.local:8080/ws?token=t"]);
+    expect(FakeWebSocket.instances.map((w) => w.url)).toEqual([
+      "ws://htpc.local:8080/ws?token=t",
+      "ws://htpc.local:8080/ws?token=t",
+    ]);
     vi.useRealTimers();
   });
 });
@@ -123,7 +132,10 @@ describe("Launcher useDaemon: UI commands", () => {
     await flushAsync();
     FakeWebSocket.last.serverOpen();
     const before = result.current.state;
-    FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "toggle_vpn_overlay" } });
+    FakeWebSocket.last.serverSend({
+      type: "UI_COMMAND",
+      payload: { command: "toggle_vpn_overlay" },
+    });
     FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "self_destruct" } });
     FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "toString" } });
     FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: null });
@@ -135,10 +147,15 @@ describe("Launcher useDaemon: UI commands", () => {
   it("always calls the latest callback without reconnecting", async () => {
     const first = vi.fn();
     const second = vi.fn();
-    const { rerender } = renderHook(({ cb }) => useDaemon({ onUiCommand: cb }), { initialProps: { cb: first } });
+    const { rerender } = renderHook(({ cb }) => useDaemon({ onUiCommand: cb }), {
+      initialProps: { cb: first },
+    });
     FakeWebSocket.last.serverOpen();
     rerender({ cb: second });
-    FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "toggle_vpn_overlay" } });
+    FakeWebSocket.last.serverSend({
+      type: "UI_COMMAND",
+      payload: { command: "toggle_vpn_overlay" },
+    });
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledOnce();
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -147,12 +164,21 @@ describe("Launcher useDaemon: UI commands", () => {
   it("works without a callback", async () => {
     renderHook(() => useDaemon());
     FakeWebSocket.last.serverOpen();
-    expect(() => FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "toggle_vpn_overlay" } })).not.toThrow();
+    expect(() =>
+      FakeWebSocket.last.serverSend({
+        type: "UI_COMMAND",
+        payload: { command: "toggle_vpn_overlay" },
+      }),
+    ).not.toThrow();
   });
 });
 
 describe("Launcher App: blue key VPN overlay (UI_COMMAND)", () => {
-  const toggle = () => FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "toggle_vpn_overlay" } });
+  const toggle = () =>
+    FakeWebSocket.last.serverSend({
+      type: "UI_COMMAND",
+      payload: { command: "toggle_vpn_overlay" },
+    });
 
   it("opens and closes the NordVPN drawer on toggle_vpn_overlay", async () => {
     render(<App />);
@@ -223,6 +249,11 @@ describe("Launcher App: QR code for the mobile remote", () => {
     expect(screen.getByText("http://htpc.local:8080/remote")).toBeInTheDocument();
     expect(screen.getByText("QR-Code enthält den Zugangs-Token")).toBeInTheDocument();
     expect(container.textContent).not.toContain("tv-secret");
-    await waitFor(() => expect(screen.getByAltText("QR-Code Mobile Remote")).toHaveAttribute("src", expect.stringMatching(/^data:image\/png/)));
+    await waitFor(() =>
+      expect(screen.getByAltText("QR-Code Mobile Remote")).toHaveAttribute(
+        "src",
+        expect.stringMatching(/^data:image\/png/),
+      ),
+    );
   });
 });

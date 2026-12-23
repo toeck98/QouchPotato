@@ -144,7 +144,12 @@ function DPad({ onKey }: { onKey: (k: RemoteKey) => void }) {
       <button type="button" aria-label="Links" className={cell} onClick={press("LEFT")}>
         <ArrowLeft className={ICON} />
       </button>
-      <button type="button" aria-label="OK" className={`${cell} !bg-indigo-600 text-lg font-bold active:!bg-indigo-400`} onClick={press("ENTER")}>
+      <button
+        type="button"
+        aria-label="OK"
+        className={`${cell} !bg-indigo-600 text-lg font-bold active:!bg-indigo-400`}
+        onClick={press("ENTER")}
+      >
         OK
       </button>
       <button type="button" aria-label="Rechts" className={cell} onClick={press("RIGHT")}>
@@ -244,10 +249,16 @@ export default function App() {
 
       {/* Page navigation */}
       <nav aria-label="Ansicht wechseln" className="grid grid-cols-2 gap-2">
-        <Btn onPress={() => setPage("remote")} className={page === "remote" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}>
+        <Btn
+          onPress={() => setPage("remote")}
+          className={page === "remote" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
+        >
           <Gamepad2 className="h-5 w-5" /> Fernbedienung
         </Btn>
-        <Btn onPress={() => setPage("bluetooth")} className={page === "bluetooth" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}>
+        <Btn
+          onPress={() => setPage("bluetooth")}
+          className={page === "bluetooth" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
+        >
           <Bluetooth className="h-5 w-5" /> Bluetooth
         </Btn>
       </nav>
@@ -263,208 +274,238 @@ export default function App() {
         />
       ) : (
         <>
-      {/* App switcher */}
-      <div className="grid grid-cols-3 gap-2">
-        {apps.map((a) => (
-          <Btn
-            key={a.id}
-            onPress={() => d.launchApp(a.id)}
-            className={state?.active_app === a.id ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
+          {/* App switcher */}
+          <div className="grid grid-cols-3 gap-2">
+            {apps.map((a) => (
+              <Btn
+                key={a.id}
+                onPress={() => d.launchApp(a.id)}
+                className={state?.active_app === a.id ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
+              >
+                {a.label}
+              </Btn>
+            ))}
+          </div>
+
+          {/* Remote */}
+          <Section title="Fernbedienung" icon={<Gamepad2 className="h-4 w-4" />}>
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <Btn onPress={() => setPadMode("dpad")} className={padMode === "dpad" ? "!bg-indigo-600" : ""}>
+                <Gamepad2 className="h-5 w-5" /> D-Pad
+              </Btn>
+              <Btn onPress={() => setPadMode("touch")} className={padMode === "touch" ? "!bg-indigo-600" : ""}>
+                <Hand className="h-5 w-5" /> Touchpad
+              </Btn>
+            </div>
+            {padMode === "dpad" ? <DPad onKey={(k) => d.sendKey(k)} /> : <Touchpad onKey={(k) => d.sendKey(k)} />}
+
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Btn onPress={key("BACK")} label="Zurück">
+                <ChevronLeft className="h-5 w-5" /> Back
+              </Btn>
+              <Btn onPress={key("HOME")} label="Home">
+                <Home className="h-5 w-5" /> Home
+              </Btn>
+            </div>
+
+            <div className="mt-2 grid grid-cols-4 gap-2">
+              <Btn onPress={key("PREV")} label="Zurück-Titel">
+                <SkipBack className="h-5 w-5" />
+              </Btn>
+              <Btn onPress={key("PLAY_PAUSE")} label="Play/Pause">
+                <Play className="h-5 w-5" />
+                <Pause className="h-5 w-5" />
+              </Btn>
+              <Btn onPress={key("STOP")} label="Stop">
+                <Square className="h-5 w-5" />
+              </Btn>
+              <Btn onPress={key("NEXT")} label="Nächster Titel">
+                <SkipForward className="h-5 w-5" />
+              </Btn>
+            </div>
+
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <Btn onPress={key("VOL_DOWN")} label="Leiser">
+                <Volume1 className="h-5 w-5" /> Vol−
+              </Btn>
+              <Btn onPress={key("MUTE")} label="Stumm">
+                <VolumeX className="h-5 w-5" /> Mute
+              </Btn>
+              <Btn onPress={key("VOL_UP")} label="Lauter">
+                <Volume2 className="h-5 w-5" /> Vol+
+              </Btn>
+            </div>
+
+            <div className="mt-2 grid grid-cols-4 gap-2">
+              <Btn onPress={key("RED")} label="Rot" className="!bg-red-600 active:!bg-red-400">
+                &nbsp;
+              </Btn>
+              <Btn onPress={key("GREEN")} label="Grün" className="!bg-green-600 active:!bg-green-400">
+                &nbsp;
+              </Btn>
+              <Btn onPress={key("YELLOW")} label="Gelb" className="!bg-yellow-500 active:!bg-yellow-300">
+                &nbsp;
+              </Btn>
+              <Btn onPress={key("BLUE")} label="Blau" className="!bg-blue-600 active:!bg-blue-400">
+                &nbsp;
+              </Btn>
+            </div>
+          </Section>
+
+          {/* Text sender */}
+          <Section title="Tastatur" icon={<Type className="h-4 w-4" />}>
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") sendText(true);
+              }}
+              placeholder="Text für Suchfeld …"
+              autoCapitalize="off"
+              autoCorrect="off"
+              enterKeyHint="search"
+              className="w-full rounded-2xl bg-black/40 px-4 py-3 text-base outline-none ring-1 ring-white/15 focus:ring-indigo-400"
+            />
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <Btn onPress={() => sendText(false)}>
+                <Type className="h-5 w-5" /> Tippen
+              </Btn>
+              <Btn onPress={() => sendText(true)} className="!bg-indigo-600">
+                <Search className="h-5 w-5" /> Suchen / Enter
+              </Btn>
+            </div>
+          </Section>
+
+          {/* NordVPN */}
+          <Section
+            title="NordVPN"
+            icon={vpn?.connected ? <ShieldCheck className="h-4 w-4" /> : <ShieldOff className="h-4 w-4" />}
           >
-            {a.label}
-          </Btn>
-        ))}
-      </div>
-
-      {/* Remote */}
-      <Section title="Fernbedienung" icon={<Gamepad2 className="h-4 w-4" />}>
-        <div className="mb-3 grid grid-cols-2 gap-2">
-          <Btn onPress={() => setPadMode("dpad")} className={padMode === "dpad" ? "!bg-indigo-600" : ""}>
-            <Gamepad2 className="h-5 w-5" /> D-Pad
-          </Btn>
-          <Btn onPress={() => setPadMode("touch")} className={padMode === "touch" ? "!bg-indigo-600" : ""}>
-            <Hand className="h-5 w-5" /> Touchpad
-          </Btn>
-        </div>
-        {padMode === "dpad" ? <DPad onKey={(k) => d.sendKey(k)} /> : <Touchpad onKey={(k) => d.sendKey(k)} />}
-
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <Btn onPress={key("BACK")} label="Zurück">
-            <ChevronLeft className="h-5 w-5" /> Back
-          </Btn>
-          <Btn onPress={key("HOME")} label="Home">
-            <Home className="h-5 w-5" /> Home
-          </Btn>
-        </div>
-
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          <Btn onPress={key("PREV")} label="Zurück-Titel">
-            <SkipBack className="h-5 w-5" />
-          </Btn>
-          <Btn onPress={key("PLAY_PAUSE")} label="Play/Pause">
-            <Play className="h-5 w-5" />
-            <Pause className="h-5 w-5" />
-          </Btn>
-          <Btn onPress={key("STOP")} label="Stop">
-            <Square className="h-5 w-5" />
-          </Btn>
-          <Btn onPress={key("NEXT")} label="Nächster Titel">
-            <SkipForward className="h-5 w-5" />
-          </Btn>
-        </div>
-
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          <Btn onPress={key("VOL_DOWN")} label="Leiser">
-            <Volume1 className="h-5 w-5" /> Vol−
-          </Btn>
-          <Btn onPress={key("MUTE")} label="Stumm">
-            <VolumeX className="h-5 w-5" /> Mute
-          </Btn>
-          <Btn onPress={key("VOL_UP")} label="Lauter">
-            <Volume2 className="h-5 w-5" /> Vol+
-          </Btn>
-        </div>
-
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          <Btn onPress={key("RED")} label="Rot" className="!bg-red-600 active:!bg-red-400">
-            &nbsp;
-          </Btn>
-          <Btn onPress={key("GREEN")} label="Grün" className="!bg-green-600 active:!bg-green-400">
-            &nbsp;
-          </Btn>
-          <Btn onPress={key("YELLOW")} label="Gelb" className="!bg-yellow-500 active:!bg-yellow-300">
-            &nbsp;
-          </Btn>
-          <Btn onPress={key("BLUE")} label="Blau" className="!bg-blue-600 active:!bg-blue-400">
-            &nbsp;
-          </Btn>
-        </div>
-      </Section>
-
-      {/* Text sender */}
-      <Section title="Tastatur" icon={<Type className="h-4 w-4" />}>
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") sendText(true);
-          }}
-          placeholder="Text für Suchfeld …"
-          autoCapitalize="off"
-          autoCorrect="off"
-          enterKeyHint="search"
-          className="w-full rounded-2xl bg-black/40 px-4 py-3 text-base outline-none ring-1 ring-white/15 focus:ring-indigo-400"
-        />
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <Btn onPress={() => sendText(false)}>
-            <Type className="h-5 w-5" /> Tippen
-          </Btn>
-          <Btn onPress={() => sendText(true)} className="!bg-indigo-600">
-            <Search className="h-5 w-5" /> Suchen / Enter
-          </Btn>
-        </div>
-      </Section>
-
-      {/* NordVPN */}
-      <Section title="NordVPN" icon={vpn?.connected ? <ShieldCheck className="h-4 w-4" /> : <ShieldOff className="h-4 w-4" />}>
-        <div className="mb-3 rounded-2xl bg-black/30 p-3 text-sm leading-relaxed">
-          {vpn?.connected ? (
-            <>
-              <div className="font-bold text-emerald-300">Verbunden</div>
-              <div>Land: {vpn.country ?? "–"}</div>
-              <div>Stadt: {vpn.city ?? "–"}</div>
-              <div>IP: {vpn.ip ?? "–"}</div>
-              <div>ISP: {vpn.isp ?? "–"}</div>
-            </>
-          ) : (
-            <div className="font-bold text-slate-300">Nicht verbunden</div>
-          )}
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {VPN_COUNTRIES.map((c) => (
-            <Btn key={c} onPress={() => d.vpnConnect(c)} className={vpn?.connected && vpn.country === c ? "!bg-emerald-600/60 ring-2 ring-emerald-300" : ""}>
-              <Globe className="h-4 w-4" /> {c}
+            <div className="mb-3 rounded-2xl bg-black/30 p-3 text-sm leading-relaxed">
+              {vpn?.connected ? (
+                <>
+                  <div className="font-bold text-emerald-300">Verbunden</div>
+                  <div>Land: {vpn.country ?? "–"}</div>
+                  <div>Stadt: {vpn.city ?? "–"}</div>
+                  <div>IP: {vpn.ip ?? "–"}</div>
+                  <div>ISP: {vpn.isp ?? "–"}</div>
+                </>
+              ) : (
+                <div className="font-bold text-slate-300">Nicht verbunden</div>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {VPN_COUNTRIES.map((c) => (
+                <Btn
+                  key={c}
+                  onPress={() => d.vpnConnect(c)}
+                  className={vpn?.connected && vpn.country === c ? "!bg-emerald-600/60 ring-2 ring-emerald-300" : ""}
+                >
+                  <Globe className="h-4 w-4" /> {c}
+                </Btn>
+              ))}
+            </div>
+            <Btn onPress={d.vpnDisconnect} className="mt-2 w-full !bg-rose-600/50">
+              <ShieldOff className="h-5 w-5" /> Trennen
             </Btn>
-          ))}
-        </div>
-        <Btn onPress={d.vpnDisconnect} className="mt-2 w-full !bg-rose-600/50">
-          <ShieldOff className="h-5 w-5" /> Trennen
-        </Btn>
-      </Section>
+          </Section>
 
-      {/* Ambilight */}
-      <Section title="Ambilight" icon={amb?.enabled ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}>
-        {amb?.reachable === false && <div className="mb-2 text-xs text-amber-300">Hyperion nicht erreichbar</div>}
-        <Btn onPress={() => d.ambilight({ enabled: !amb?.enabled })} className={`w-full ${amb?.enabled ? "!bg-emerald-600/60" : ""}`}>
-          {amb?.enabled ? <Lightbulb className="h-5 w-5" /> : <LightbulbOff className="h-5 w-5" />}
-          {amb?.enabled ? "Ambilight An" : "Ambilight Aus"}
-        </Btn>
-
-        <label className="mt-4 block text-sm text-slate-300">
-          Helligkeit: <b className="tabular-nums text-white">{brightness}%</b>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={brightness}
-            onChange={(e) => onSlider(Number(e.target.value))}
-            className="mt-2 w-full accent-indigo-400"
-          />
-        </label>
-
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          {MODES.map((m) => (
+          {/* Ambilight */}
+          <Section
+            title="Ambilight"
+            icon={amb?.enabled ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}
+          >
+            {amb?.reachable === false && <div className="mb-2 text-xs text-amber-300">Hyperion nicht erreichbar</div>}
             <Btn
-              key={m.id}
-              onPress={() => d.ambilight(m.id === "effect" ? { mode: "effect", effect: amb?.active_effect ?? EFFECTS[0] ?? "Rainbow Swirl" } : { mode: m.id })}
-              className={amb?.mode === m.id ? "!bg-indigo-600" : ""}
+              onPress={() => d.ambilight({ enabled: !amb?.enabled })}
+              className={`w-full ${amb?.enabled ? "!bg-emerald-600/60" : ""}`}
             >
-              {m.label}
+              {amb?.enabled ? <Lightbulb className="h-5 w-5" /> : <LightbulbOff className="h-5 w-5" />}
+              {amb?.enabled ? "Ambilight An" : "Ambilight Aus"}
             </Btn>
-          ))}
-        </div>
 
-        <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Effekte</div>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {EFFECTS.map((e) => (
-            <Btn key={e} onPress={() => d.ambilight({ mode: "effect", effect: e })} className={amb?.mode === "effect" && amb.active_effect === e ? "!bg-indigo-600" : ""}>
-              {e}
-            </Btn>
-          ))}
-        </div>
+            <label className="mt-4 block text-sm text-slate-300">
+              Helligkeit: <b className="tabular-nums text-white">{brightness}%</b>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={brightness}
+                onChange={(e) => onSlider(Number(e.target.value))}
+                className="mt-2 w-full accent-indigo-400"
+              />
+            </label>
 
-        <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Bias Light Farben</div>
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          {COLOR_PRESETS.map((c) => (
-            <Btn key={c.label} onPress={() => d.ambilight({ mode: "bias_light", color_rgb: c.rgb })} className="text-sm">
-              <span className="h-4 w-4 rounded-full ring-1 ring-white/40" style={{ background: c.css }} />
-              {c.label}
-            </Btn>
-          ))}
-        </div>
-      </Section>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {MODES.map((m) => (
+                <Btn
+                  key={m.id}
+                  onPress={() =>
+                    d.ambilight(
+                      m.id === "effect"
+                        ? {
+                            mode: "effect",
+                            effect: amb?.active_effect ?? EFFECTS[0] ?? "Rainbow Swirl",
+                          }
+                        : { mode: m.id },
+                    )
+                  }
+                  className={amb?.mode === m.id ? "!bg-indigo-600" : ""}
+                >
+                  {m.label}
+                </Btn>
+              ))}
+            </div>
 
-      {/* Power */}
-      <Section title="Power" icon={<Power className="h-4 w-4" />}>
-        <div className="grid grid-cols-2 gap-2">
-          <Btn onPress={() => d.power("tv_on")}>
-            <Tv className="h-5 w-5" /> TV On
-          </Btn>
-          <Btn onPress={() => d.power("tv_standby")}>
-            <Moon className="h-5 w-5" /> TV Standby
-          </Btn>
-          <Btn onPress={() => d.power("suspend")}>
-            <Moon className="h-5 w-5" /> PC Suspend
-          </Btn>
-          <Btn onPress={() => confirmPower("reboot", "PC Neustart")} className="!bg-amber-600/50">
-            <RotateCcw className="h-5 w-5" /> PC Reboot
-          </Btn>
-          <Btn onPress={() => confirmPower("poweroff", "PC Herunterfahren")} className="col-span-2 !bg-rose-600/50">
-            <Power className="h-5 w-5" /> PC Poweroff
-          </Btn>
-        </div>
-      </Section>
+            <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Effekte</div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {EFFECTS.map((e) => (
+                <Btn
+                  key={e}
+                  onPress={() => d.ambilight({ mode: "effect", effect: e })}
+                  className={amb?.mode === "effect" && amb.active_effect === e ? "!bg-indigo-600" : ""}
+                >
+                  {e}
+                </Btn>
+              ))}
+            </div>
+
+            <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Bias Light Farben</div>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {COLOR_PRESETS.map((c) => (
+                <Btn
+                  key={c.label}
+                  onPress={() => d.ambilight({ mode: "bias_light", color_rgb: c.rgb })}
+                  className="text-sm"
+                >
+                  <span className="h-4 w-4 rounded-full ring-1 ring-white/40" style={{ background: c.css }} />
+                  {c.label}
+                </Btn>
+              ))}
+            </div>
+          </Section>
+
+          {/* Power */}
+          <Section title="Power" icon={<Power className="h-4 w-4" />}>
+            <div className="grid grid-cols-2 gap-2">
+              <Btn onPress={() => d.power("tv_on")}>
+                <Tv className="h-5 w-5" /> TV On
+              </Btn>
+              <Btn onPress={() => d.power("tv_standby")}>
+                <Moon className="h-5 w-5" /> TV Standby
+              </Btn>
+              <Btn onPress={() => d.power("suspend")}>
+                <Moon className="h-5 w-5" /> PC Suspend
+              </Btn>
+              <Btn onPress={() => confirmPower("reboot", "PC Neustart")} className="!bg-amber-600/50">
+                <RotateCcw className="h-5 w-5" /> PC Reboot
+              </Btn>
+              <Btn onPress={() => confirmPower("poweroff", "PC Herunterfahren")} className="col-span-2 !bg-rose-600/50">
+                <Power className="h-5 w-5" /> PC Poweroff
+              </Btn>
+            </div>
+          </Section>
         </>
       )}
 

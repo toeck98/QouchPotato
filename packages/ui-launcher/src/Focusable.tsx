@@ -16,6 +16,7 @@ export function Focusable({ focusKey, onPress, className = "", children, label }
     onEnterPress: () => onPress?.(),
   });
   return (
+    // biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents: focus and Enter are driven by norigin spatial navigation (D-pad), not the DOM
     <div
       ref={ref}
       role="button"

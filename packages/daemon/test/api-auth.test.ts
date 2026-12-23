@@ -24,7 +24,11 @@ function makeDeps() {
     apps: { launch: vi.fn(async (app: string) => ({ app, started: true, focused: true, pid: 1 })) },
     input: { routeKey: vi.fn(), sendText: vi.fn() },
     vpn: {
-      connect: vi.fn(async (country: string) => ({ ...state.getState().vpn, connected: true, country })),
+      connect: vi.fn(async (country: string) => ({
+        ...state.getState().vpn,
+        connected: true,
+        country,
+      })),
       disconnect: vi.fn(async () => ({ ...state.getState().vpn, connected: false })),
     },
     ambilight: {
@@ -34,7 +38,11 @@ function makeDeps() {
       handleTvWake: vi.fn(async () => true),
     },
     cec: { powerOnTv: vi.fn(() => true), standbyTv: vi.fn(() => true) },
-    power: { suspend: vi.fn(async () => {}), reboot: vi.fn(async () => {}), poweroff: vi.fn(async () => {}) },
+    power: {
+      suspend: vi.fn(async () => {}),
+      reboot: vi.fn(async () => {}),
+      poweroff: vi.fn(async () => {}),
+    },
   };
 }
 
@@ -48,7 +56,10 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => s.close()));
 });
 
-function makeServer(server: { auth_token?: string; cors_origins?: string[] } = {}, staticUi?: DaemonApiDeps["staticUi"]) {
+function makeServer(
+  server: { auth_token?: string; cors_origins?: string[] } = {},
+  staticUi?: DaemonApiDeps["staticUi"],
+) {
   const deps = makeDeps();
   const api = new DaemonApiServer(
     { server: { host: "127.0.0.1", port: 0, ...server } },
@@ -140,7 +151,9 @@ describe("API token auth (REST)", () => {
     const { api } = makeServer();
     expect(api.authEnabled).toBe(false);
     expect((await api.app.inject({ method: "GET", url: "/api/v1/state" })).statusCode).toBe(200);
-    expect((await api.app.inject({ method: "POST", url: "/api/v1/input/key", payload: { key: "UP" } })).statusCode).toBe(200);
+    expect(
+      (await api.app.inject({ method: "POST", url: "/api/v1/input/key", payload: { key: "UP" } })).statusCode,
+    ).toBe(200);
   });
 
   it("treats a whitespace-only token as disabled", async () => {
@@ -152,10 +165,24 @@ describe("API token auth (REST)", () => {
   it("rejects /api/v1/* without or with a wrong token with a 401 JSON error and does not run the handler", async () => {
     const { api, deps } = makeServer({ auth_token: TOKEN });
     expect(api.authEnabled).toBe(true);
-    for (const headers of [{}, { authorization: "Bearer wrong" }, { "x-api-token": "wrong" }, { authorization: `Basic ${TOKEN}` }]) {
-      const res = await api.app.inject({ method: "POST", url: "/api/v1/apps/launch", payload: { app: "youtube" }, headers });
+    for (const headers of [
+      {},
+      { authorization: "Bearer wrong" },
+      { "x-api-token": "wrong" },
+      { authorization: `Basic ${TOKEN}` },
+    ]) {
+      const res = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/apps/launch",
+        payload: { app: "youtube" },
+        headers,
+      });
       expect(res.statusCode).toBe(401);
-      expect(res.json()).toEqual({ ok: false, error: "unauthorized", message: "Missing or invalid API token" });
+      expect(res.json()).toEqual({
+        ok: false,
+        error: "unauthorized",
+        message: "Missing or invalid API token",
+      });
       expect(res.headers["www-authenticate"]).toBe('Bearer realm="QouchPotato"');
     }
     expect(deps.apps.launch).not.toHaveBeenCalled();
@@ -163,7 +190,11 @@ describe("API token auth (REST)", () => {
 
   it("accepts Authorization: Bearer and X-API-Token", async () => {
     const { api, deps } = makeServer({ auth_token: TOKEN });
-    const bearer = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { authorization: `Bearer ${TOKEN}` } });
+    const bearer = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/state",
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
     expect(bearer.statusCode).toBe(200);
     const header = await api.app.inject({
       method: "POST",
@@ -186,7 +217,11 @@ describe("API token auth (REST)", () => {
       const res = await api.app.inject({ method: "GET", url });
       expect(res.statusCode, url).toBe(401);
     }
-    const ok = await api.app.inject({ method: "GET", url: "/api/v1/%73tate", headers: { authorization: `Bearer ${TOKEN}` } });
+    const ok = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/%73tate",
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
     expect([200, 404]).toContain(ok.statusCode);
   });
 
@@ -196,7 +231,11 @@ describe("API token auth (REST)", () => {
     expect(health.statusCode).toBe(200);
     expect(health.json()).toMatchObject({ ok: true, status: "ok" });
     expect(typeof health.json().uptime_sec).toBe("number");
-    const preflight = await api.app.inject({ method: "OPTIONS", url: "/api/v1/apps/launch", headers: { origin: "http://x" } });
+    const preflight = await api.app.inject({
+      method: "OPTIONS",
+      url: "/api/v1/apps/launch",
+      headers: { origin: "http://x" },
+    });
     expect(preflight.statusCode).toBe(204);
     expect(preflight.headers["access-control-allow-headers"]).toBe("Content-Type, Authorization, X-API-Token");
   });
@@ -248,7 +287,10 @@ describe("API token auth (WebSocket /ws)", () => {
     const { api } = makeServer({ auth_token: TOKEN });
     expect(await handshake(api)).toEqual({ opened: false, status: 401 });
     expect(await handshake(api, "?token=wrong")).toEqual({ opened: false, status: 401 });
-    expect(await handshake(api, "", { authorization: "Bearer wrong" })).toEqual({ opened: false, status: 401 });
+    expect(await handshake(api, "", { authorization: "Bearer wrong" })).toEqual({
+      opened: false,
+      status: 401,
+    });
     expect(api.clientCount).toBe(0);
   });
 
@@ -262,7 +304,9 @@ describe("API token auth (WebSocket /ws)", () => {
     const info = await api.start({ host: "127.0.0.1", port: 0 });
     const ws = new WebSocket(`ws://127.0.0.1:${info.port}/other?token=${TOKEN}`);
     sockets.push(ws);
-    const status = await new Promise<number>((resolve) => ws.once("unexpected-response", (_q, res) => resolve(res.statusCode ?? 0)));
+    const status = await new Promise<number>((resolve) =>
+      ws.once("unexpected-response", (_q, res) => resolve(res.statusCode ?? 0)),
+    );
     expect(status).toBe(404);
   });
 });
@@ -270,27 +314,47 @@ describe("API token auth (WebSocket /ws)", () => {
 describe("Configurable CORS origins", () => {
   it("default ([]) keeps the open '*' behaviour without Vary", async () => {
     const { api } = makeServer({ cors_origins: [] });
-    const res = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { origin: "http://anything" } });
+    const res = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/state",
+      headers: { origin: "http://anything" },
+    });
     expect(res.headers["access-control-allow-origin"]).toBe("*");
     expect(res.headers.vary).toBeUndefined();
   });
 
   it("a '*' entry also means any origin", async () => {
     const { api } = makeServer({ cors_origins: ["*"] });
-    const res = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { origin: "http://anything" } });
+    const res = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/state",
+      headers: { origin: "http://anything" },
+    });
     expect(res.headers["access-control-allow-origin"]).toBe("*");
   });
 
   it("echoes only matching origins and always sets Vary: Origin", async () => {
     const { api } = makeServer({ cors_origins: ["http://ha.local:8123", "https://dash.example/"] });
-    const ok = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { origin: "http://ha.local:8123" } });
+    const ok = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/state",
+      headers: { origin: "http://ha.local:8123" },
+    });
     expect(ok.headers["access-control-allow-origin"]).toBe("http://ha.local:8123");
     expect(ok.headers.vary).toContain("Origin");
 
-    const slash = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { origin: "https://dash.example" } });
+    const slash = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/state",
+      headers: { origin: "https://dash.example" },
+    });
     expect(slash.headers["access-control-allow-origin"]).toBe("https://dash.example");
 
-    const denied = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { origin: "http://evil.example" } });
+    const denied = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/state",
+      headers: { origin: "http://evil.example" },
+    });
     expect(denied.headers["access-control-allow-origin"]).toBeUndefined();
     expect(denied.headers.vary).toContain("Origin");
 
@@ -307,20 +371,31 @@ describe("Configurable CORS origins", () => {
     });
     expect(res.statusCode).toBe(204);
     expect(res.headers["access-control-allow-origin"]).toBeUndefined();
-    const good = await api.app.inject({ method: "OPTIONS", url: "/api/v1/input/key", headers: { origin: "http://ha.local:8123" } });
+    const good = await api.app.inject({
+      method: "OPTIONS",
+      url: "/api/v1/input/key",
+      headers: { origin: "http://ha.local:8123" },
+    });
     expect(good.headers["access-control-allow-origin"]).toBe("http://ha.local:8123");
   });
 
   it("CORS headers are present on 401 responses so browsers can read the error", async () => {
     const { api } = makeServer({ auth_token: TOKEN, cors_origins: ["http://ha.local:8123"] });
-    const res = await api.app.inject({ method: "GET", url: "/api/v1/state", headers: { origin: "http://ha.local:8123" } });
+    const res = await api.app.inject({
+      method: "GET",
+      url: "/api/v1/state",
+      headers: { origin: "http://ha.local:8123" },
+    });
     expect(res.statusCode).toBe(401);
     expect(res.headers["access-control-allow-origin"]).toBe("http://ha.local:8123");
   });
 
   it("guards /ws against foreign browser origins, but allows listed, same-host and non-browser clients", async () => {
     const { api } = makeServer({ cors_origins: ["http://ha.local:8123"] });
-    expect(await handshake(api, "", { origin: "http://evil.example" })).toEqual({ opened: false, status: 403 });
+    expect(await handshake(api, "", { origin: "http://evil.example" })).toEqual({
+      opened: false,
+      status: 403,
+    });
     expect((await handshake(api, "", { origin: "http://ha.local:8123" })).opened).toBe(true);
     const info = api.address!;
     expect((await handshake(api, "", { origin: `http://127.0.0.1:${info.port}` })).opened).toBe(true); // daemon-served UI

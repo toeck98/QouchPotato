@@ -224,7 +224,14 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
         device_name: media?.jellyfin?.device_name ?? "QouchPotato",
       },
     },
-    server: { ...config.server, auth_token: config.server.auth_token ?? "", cors_origins: config.server.cors_origins ?? [] },
-    apps: { ...config.apps, launcher: { ...config.apps.launcher, auto_launch: config.apps.launcher.auto_launch ?? true } },
+    server: {
+      ...config.server,
+      auth_token: config.server.auth_token ?? "",
+      cors_origins: config.server.cors_origins ?? [],
+    },
+    apps: {
+      ...config.apps,
+      launcher: { ...config.apps.launcher, auto_launch: config.apps.launcher.auto_launch ?? true },
+    },
   };
 }

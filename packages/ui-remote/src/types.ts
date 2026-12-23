@@ -58,9 +58,24 @@ export interface SystemState {
 }
 
 export type RemoteKey =
-  | "UP" | "DOWN" | "LEFT" | "RIGHT" | "ENTER" | "BACK" | "HOME"
-  | "PLAY_PAUSE" | "STOP" | "NEXT" | "PREV" | "VOL_UP" | "VOL_DOWN" | "MUTE"
-  | "RED" | "GREEN" | "YELLOW" | "BLUE";
+  | "UP"
+  | "DOWN"
+  | "LEFT"
+  | "RIGHT"
+  | "ENTER"
+  | "BACK"
+  | "HOME"
+  | "PLAY_PAUSE"
+  | "STOP"
+  | "NEXT"
+  | "PREV"
+  | "VOL_UP"
+  | "VOL_DOWN"
+  | "MUTE"
+  | "RED"
+  | "GREEN"
+  | "YELLOW"
+  | "BLUE";
 
 export type PowerAction = "suspend" | "reboot" | "poweroff" | "tv_on" | "tv_standby";
 
@@ -72,7 +87,14 @@ export interface AmbilightPatch {
   color_rgb?: [number, number, number];
 }
 
-export const VPN_COUNTRIES = ["Germany", "United States", "Switzerland", "Netherlands", "United Kingdom", "Austria"] as const;
+export const VPN_COUNTRIES = [
+  "Germany",
+  "United States",
+  "Switzerland",
+  "Netherlands",
+  "United Kingdom",
+  "Austria",
+] as const;
 
 /** Daemon → UI push commands, mirrors UI_COMMANDS in packages/daemon/src/api/server.ts. */
 export type UiCommand = "toggle_vpn_overlay";

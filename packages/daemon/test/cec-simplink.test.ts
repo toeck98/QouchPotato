@@ -105,7 +105,12 @@ function startReady(ctx: ReturnType<typeof setup>): FakeCecProcess {
 
 describe("Cec: argument building", () => {
   it("builds cec-client args from config.cec", () => {
-    const { cec } = makeConfig({ com_port: "COM3", osd_name: "Couch", hdmi_port: 2, base_device: 0 });
+    const { cec } = makeConfig({
+      com_port: "COM3",
+      osd_name: "Couch",
+      hdmi_port: 2,
+      base_device: 0,
+    });
     expect(buildCecClientArgs(cec)).toEqual(["-t", "p", "-p", "2", "-b", "0", "-o", "Couch", "-d", "15", "COM3"]);
   });
 
@@ -153,7 +158,10 @@ describe("Cec: stdout line parsing", () => {
       code: 0,
     });
     expect(parseCecLine("key released: select (0)")).toMatchObject({ type: "key", pressed: false });
-    expect(parseCecLine("key pressed: volume up (41) current(0)")).toMatchObject({ token: "VOLUME_UP", code: 0x41 });
+    expect(parseCecLine("key pressed: volume up (41) current(0)")).toMatchObject({
+      token: "VOLUME_UP",
+      code: 0x41,
+    });
   });
 
   it("falls back to the key code for unknown names", () => {
@@ -201,20 +209,42 @@ describe("Cec: stdout line parsing", () => {
   });
 
   it("parses plain 'power status:' answers as snapshots (no transition)", () => {
-    expect(parseCecLine("power status: on")).toEqual({ type: "power", state: "on", transition: false });
-    expect(parseCecLine("power status: standby")).toEqual({ type: "power", state: "standby", transition: false });
+    expect(parseCecLine("power status: on")).toEqual({
+      type: "power",
+      state: "on",
+      transition: false,
+    });
+    expect(parseCecLine("power status: standby")).toEqual({
+      type: "power",
+      state: "standby",
+      transition: false,
+    });
   });
 
   it("parses CEC standby / report-power-status opcodes only from the TV", () => {
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:36")).toEqual({ type: "power", state: "standby", transition: true });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:00")).toEqual({ type: "power", state: "on", transition: false });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:01")).toEqual({ type: "power", state: "standby", transition: false });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:36")).toEqual({
+      type: "power",
+      state: "standby",
+      transition: true,
+    });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:00")).toEqual({
+      type: "power",
+      state: "on",
+      transition: false,
+    });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:01")).toEqual({
+      type: "power",
+      state: "standby",
+      transition: false,
+    });
     expect(parseCecLine("TRAFFIC: [ 5]\t>> 4f:36")).toBeNull(); // not from the TV
   });
 
   it("detects readiness and adapter failures", () => {
     expect(parseCecLine("waiting for input")).toEqual({ type: "ready" });
-    expect(parseCecLine("ERROR: unable to open the device on port COM3")).toMatchObject({ type: "failure" });
+    expect(parseCecLine("ERROR: unable to open the device on port COM3")).toMatchObject({
+      type: "failure",
+    });
   });
 });
 
@@ -254,7 +284,17 @@ describe("Cec: LG SIMPLINK key handling", () => {
   it("injects navigation and media keys", () => {
     const ctx = setup();
     const proc = startReady(ctx);
-    const keys = ["up (1)", "down (2)", "left (3)", "right (4)", "select (0)", "exit (d)", "play (44)", "pause (46)", "stop (45)"];
+    const keys = [
+      "up (1)",
+      "down (2)",
+      "left (3)",
+      "right (4)",
+      "select (0)",
+      "exit (d)",
+      "play (44)",
+      "pause (46)",
+      "stop (45)",
+    ];
     for (const k of keys) proc.stdout(`key pressed: ${k}`);
     expect(ctx.injector.virtualKeys).toEqual([
       VK.VK_UP,
@@ -306,7 +346,10 @@ describe("Cec: LG SIMPLINK key handling", () => {
       ...base,
       keymaps: {
         global_intercept_keys: { CEC_USER_CONTROL_UP: ACTION_TOGGLE_AMBILIGHT },
-        navigation_and_media_keys: { CEC_USER_CONTROL_DOWN: "VK_F5", CEC_USER_CONTROL_LEFT: "VK_BOGUS" },
+        navigation_and_media_keys: {
+          CEC_USER_CONTROL_DOWN: "VK_F5",
+          CEC_USER_CONTROL_LEFT: "VK_BOGUS",
+        },
       },
     };
     const state = new StateStore();

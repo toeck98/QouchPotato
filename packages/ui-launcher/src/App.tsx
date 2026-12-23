@@ -64,7 +64,9 @@ function Pill({ tone, children }: { tone: "ok" | "warn" | "off"; children: React
     off: "bg-white/10 text-slate-300 ring-white/15",
   };
   return (
-    <span className={`inline-flex items-center gap-[0.6rem] rounded-full px-[1.4rem] py-[0.7rem] text-[1.35rem] font-semibold ring-2 ${tones[tone]}`}>
+    <span
+      className={`inline-flex items-center gap-[0.6rem] rounded-full px-[1.4rem] py-[0.7rem] text-[1.35rem] font-semibold ring-2 ${tones[tone]}`}
+    >
       {children}
     </span>
   );
@@ -80,7 +82,11 @@ function QrWidget({ token }: { token: string | null }) {
   const target = remoteQrUrl(REMOTE_URL, token);
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(target, { margin: 1, width: 480, color: { dark: "#05060a", light: "#ffffff" } })
+    QRCode.toDataURL(target, {
+      margin: 1,
+      width: 480,
+      color: { dark: "#05060a", light: "#ffffff" },
+    })
       .then((url) => !cancelled && setSrc(url))
       .catch(() => undefined);
     return () => {
@@ -90,7 +96,11 @@ function QrWidget({ token }: { token: string | null }) {
   return (
     <div className="flex flex-col items-center gap-[1rem] rounded-[2rem] bg-white/5 p-[1.6rem] ring-1 ring-white/10">
       <div className="text-[1.5rem] font-bold">Smartphone-Fernbedienung</div>
-      {src ? <img src={src} alt="QR-Code Mobile Remote" className="h-[13rem] w-[13rem] rounded-[1rem] bg-white" /> : <div className="h-[13rem] w-[13rem]" />}
+      {src ? (
+        <img src={src} alt="QR-Code Mobile Remote" className="h-[13rem] w-[13rem] rounded-[1rem] bg-white" />
+      ) : (
+        <div className="h-[13rem] w-[13rem]" />
+      )}
       <div className="text-[1.15rem] text-slate-300">QR scannen oder öffnen:</div>
       {/* The token itself is only inside the QR code, never printed on the TV. */}
       <div className="break-all text-center text-[1.2rem] font-mono text-indigo-200">{REMOTE_URL}</div>
@@ -123,12 +133,20 @@ function VpnDrawer({
   return (
     <FocusContext.Provider value={focusKey}>
       <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
-        <aside ref={ref} className="flex h-full w-[40rem] flex-col gap-[1.4rem] bg-[#0b0d16] p-[2.5rem] shadow-2xl ring-1 ring-white/10">
+        <aside
+          ref={ref}
+          className="flex h-full w-[40rem] flex-col gap-[1.4rem] bg-[#0b0d16] p-[2.5rem] shadow-2xl ring-1 ring-white/10"
+        >
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-[1rem] text-[2.4rem] font-extrabold">
               <ShieldCheck className="h-[2.6rem] w-[2.6rem] text-sky-300" /> NordVPN
             </h2>
-            <Focusable focusKey="VPN_CLOSE" onPress={onClose} label="Schließen" className="rounded-full bg-white/10 p-[0.9rem]">
+            <Focusable
+              focusKey="VPN_CLOSE"
+              onPress={onClose}
+              label="Schließen"
+              className="rounded-full bg-white/10 p-[0.9rem]"
+            >
               <X className="h-[2rem] w-[2rem]" />
             </Focusable>
           </div>
@@ -176,11 +194,41 @@ function VpnDrawer({
   );
 }
 
-const APP_TILES: { id: Exclude<AppId, "launcher">; name: string; sub: string; gradient: string; key: string }[] = [
-  { id: "youtube", name: "YouTube TV", sub: "Rot · F2", gradient: "from-red-600 to-rose-900", key: "TILE_YOUTUBE" },
-  { id: "jellyfin", name: "Jellyfin", sub: "Grün · F3", gradient: "from-fuchsia-600 to-indigo-900", key: "TILE_JELLYFIN" },
-  { id: "steam", name: "Steam", sub: "Big Picture", gradient: "from-sky-700 to-slate-900", key: "TILE_STEAM" },
-  { id: "emulationstation", name: "EmulationStation", sub: "ES-DE · Retro Gaming", gradient: "from-emerald-600 to-teal-950", key: "TILE_EMULATIONSTATION" },
+const APP_TILES: {
+  id: Exclude<AppId, "launcher">;
+  name: string;
+  sub: string;
+  gradient: string;
+  key: string;
+}[] = [
+  {
+    id: "youtube",
+    name: "YouTube TV",
+    sub: "Rot · F2",
+    gradient: "from-red-600 to-rose-900",
+    key: "TILE_YOUTUBE",
+  },
+  {
+    id: "jellyfin",
+    name: "Jellyfin",
+    sub: "Grün · F3",
+    gradient: "from-fuchsia-600 to-indigo-900",
+    key: "TILE_JELLYFIN",
+  },
+  {
+    id: "steam",
+    name: "Steam",
+    sub: "Big Picture",
+    gradient: "from-sky-700 to-slate-900",
+    key: "TILE_STEAM",
+  },
+  {
+    id: "emulationstation",
+    name: "EmulationStation",
+    sub: "ES-DE · Retro Gaming",
+    gradient: "from-emerald-600 to-teal-950",
+    key: "TILE_EMULATIONSTATION",
+  },
 ];
 
 export default function App() {
@@ -260,7 +308,6 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const amb = state?.ambilight;
@@ -300,25 +347,49 @@ export default function App() {
             <Pill tone={state?.tv_cec_connected ? "ok" : "off"}>
               <Tv className="h-[1.5rem] w-[1.5rem]" /> CEC {state?.tv_cec_connected ? "verbunden" : "getrennt"}
             </Pill>
-            <Focusable focusKey="BTN_BLUETOOTH" onPress={() => setBtOpen(true)} label="Controller & Bluetooth" className="rounded-full">
+            <Focusable
+              focusKey="BTN_BLUETOOTH"
+              onPress={() => setBtOpen(true)}
+              label="Controller & Bluetooth"
+              className="rounded-full"
+            >
               <Pill tone={connectedControllers > 0 ? "ok" : bt?.available ? "off" : "warn"}>
-                {connectedControllers > 0 ? <Gamepad2 className="h-[1.5rem] w-[1.5rem]" /> : <Bluetooth className="h-[1.5rem] w-[1.5rem]" />}
+                {connectedControllers > 0 ? (
+                  <Gamepad2 className="h-[1.5rem] w-[1.5rem]" />
+                ) : (
+                  <Bluetooth className="h-[1.5rem] w-[1.5rem]" />
+                )}
                 {connectedControllers > 0 ? `${connectedControllers} Controller` : "Bluetooth"}
               </Pill>
             </Focusable>
             <Focusable focusKey="BTN_VPN" onPress={toggleDrawer} label="NordVPN" className="rounded-full">
               <Pill tone={vpn?.connected ? "ok" : "off"}>
-                {vpn?.connected ? <ShieldCheck className="h-[1.5rem] w-[1.5rem]" /> : <ShieldOff className="h-[1.5rem] w-[1.5rem]" />}
+                {vpn?.connected ? (
+                  <ShieldCheck className="h-[1.5rem] w-[1.5rem]" />
+                ) : (
+                  <ShieldOff className="h-[1.5rem] w-[1.5rem]" />
+                )}
                 {vpn?.connected ? `${vpn.country ?? "VPN"} · ${vpn.ip ?? "–"}` : "VPN aus"}
               </Pill>
             </Focusable>
             <Focusable focusKey="BTN_AMBI_PILL" onPress={toggleAmbilight} label="Ambilight" className="rounded-full">
               <Pill tone={ambTone}>
-                {amb?.enabled ? <Lightbulb className="h-[1.5rem] w-[1.5rem]" /> : <LightbulbOff className="h-[1.5rem] w-[1.5rem]" />}
-                {amb?.reachable === false ? "Hyperion n/a" : `${amb?.enabled ? "An" : "Aus"} · ${brightness}% · ${amb ? MODE_LABELS[amb.mode] : "–"}`}
+                {amb?.enabled ? (
+                  <Lightbulb className="h-[1.5rem] w-[1.5rem]" />
+                ) : (
+                  <LightbulbOff className="h-[1.5rem] w-[1.5rem]" />
+                )}
+                {amb?.reachable === false
+                  ? "Hyperion n/a"
+                  : `${amb?.enabled ? "An" : "Aus"} · ${brightness}% · ${amb ? MODE_LABELS[amb.mode] : "–"}`}
               </Pill>
             </Focusable>
-            <Focusable focusKey="BTN_STANDBY" onPress={() => daemon.power("tv_standby")} label="TV Standby" className="rounded-full bg-white/10 p-[0.9rem]">
+            <Focusable
+              focusKey="BTN_STANDBY"
+              onPress={() => daemon.power("tv_standby")}
+              label="TV Standby"
+              className="rounded-full bg-white/10 p-[0.9rem]"
+            >
               <span className="flex items-center gap-[0.7rem] px-[0.8rem] text-[1.35rem] font-semibold">
                 <Power className="h-[1.6rem] w-[1.6rem]" /> TV Standby
               </span>
@@ -356,13 +427,22 @@ export default function App() {
             {media && media.state !== "idle" && (
               <div className="rounded-[2rem] bg-white/5 p-[1.6rem] ring-1 ring-white/10">
                 <div className="flex items-center gap-[0.7rem] text-[1.2rem] font-semibold uppercase tracking-wider text-indigo-300">
-                  {media.state === "playing" ? <Play className="h-[1.3rem] w-[1.3rem]" /> : <Pause className="h-[1.3rem] w-[1.3rem]" />}
+                  {media.state === "playing" ? (
+                    <Play className="h-[1.3rem] w-[1.3rem]" />
+                  ) : (
+                    <Pause className="h-[1.3rem] w-[1.3rem]" />
+                  )}
                   Now Playing
                 </div>
                 <div className="mt-[0.5rem] text-[1.7rem] font-bold leading-tight">{media.title ?? "–"}</div>
                 {media.artist_or_series && <div className="text-[1.3rem] text-slate-300">{media.artist_or_series}</div>}
                 <div className="mt-[0.8rem] h-[0.5rem] overflow-hidden rounded-full bg-white/10">
-                  <div className="h-full bg-indigo-400" style={{ width: `${media.duration_sec > 0 ? Math.min(100, (media.position_sec / media.duration_sec) * 100) : 0}%` }} />
+                  <div
+                    className="h-full bg-indigo-400"
+                    style={{
+                      width: `${media.duration_sec > 0 ? Math.min(100, (media.position_sec / media.duration_sec) * 100) : 0}%`,
+                    }}
+                  />
                 </div>
                 <div className="mt-[0.4rem] text-[1.1rem] tabular-nums text-slate-400">
                   {fmtTime(media.position_sec)} / {fmtTime(media.duration_sec)}
@@ -384,11 +464,21 @@ export default function App() {
               {amb?.enabled ? "An" : "Aus"}
             </Focusable>
             <div className="flex items-center gap-[0.8rem]">
-              <Focusable focusKey="AMBI_BRI_DOWN" onPress={() => setBrightness(-10)} label="Dunkler" className="rounded-[1rem] bg-white/10 p-[0.9rem]">
+              <Focusable
+                focusKey="AMBI_BRI_DOWN"
+                onPress={() => setBrightness(-10)}
+                label="Dunkler"
+                className="rounded-[1rem] bg-white/10 p-[0.9rem]"
+              >
                 <Minus className="h-[1.7rem] w-[1.7rem]" />
               </Focusable>
               <div className="w-[6rem] text-center text-[1.7rem] font-bold tabular-nums">{brightness}%</div>
-              <Focusable focusKey="AMBI_BRI_UP" onPress={() => setBrightness(10)} label="Heller" className="rounded-[1rem] bg-white/10 p-[0.9rem]">
+              <Focusable
+                focusKey="AMBI_BRI_UP"
+                onPress={() => setBrightness(10)}
+                label="Heller"
+                className="rounded-[1rem] bg-white/10 p-[0.9rem]"
+              >
                 <Plus className="h-[1.7rem] w-[1.7rem]" />
               </Focusable>
             </div>
@@ -434,7 +524,14 @@ export default function App() {
           </div>
         )}
 
-        {drawerOpen && <VpnDrawer state={state} onClose={closeDrawer} onConnect={daemon.vpnConnect} onDisconnect={daemon.vpnDisconnect} />}
+        {drawerOpen && (
+          <VpnDrawer
+            state={state}
+            onClose={closeDrawer}
+            onConnect={daemon.vpnConnect}
+            onDisconnect={daemon.vpnDisconnect}
+          />
+        )}
         {btOpen && (
           <BluetoothPage
             bluetooth={bt}

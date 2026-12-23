@@ -121,7 +121,8 @@ describe("AppManager", () => {
       expect(args.some((a) => a.includes("Tizen"))).toBe(false);
       expect(countFlag(args, "--user-agent")).toBe(1);
       // everything else of the default flags is untouched
-      for (const f of config.apps.youtube.flags.filter((f) => !f.startsWith("--user-agent="))) expect(args).toContain(f);
+      for (const f of config.apps.youtube.flags.filter((f) => !f.startsWith("--user-agent=")))
+        expect(args).toContain(f);
     });
 
     it("an overridden apps.youtube.url replaces the --app from the default flags", () => {
@@ -300,7 +301,11 @@ describe("AppManager", () => {
 
   it("falls back to the window matcher when the PID has no window (Chromium hand-off)", async () => {
     runner.createWindow = false;
-    const w = windows.addWindow({ pid: 9999, title: "YouTube TV", className: "Chrome_WidgetWin_1" });
+    const w = windows.addWindow({
+      pid: 9999,
+      title: "YouTube TV",
+      className: "Chrome_WidgetWin_1",
+    });
     const res = await mgr.launch("youtube");
     expect(res.focused).toBe(true);
     expect(windows.getForegroundWindow()).toBe(w);

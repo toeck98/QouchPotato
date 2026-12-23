@@ -16,7 +16,10 @@ describe("Launcher useDaemon: connection", () => {
     expect(DAEMON_URL).toBe("http://htpc.local:8080");
     renderHook(() => useDaemon());
     await flushAsync();
-    expect(fakes.calls[0]).toMatchObject({ url: "http://htpc.local:8080/api/v1/state", method: "GET" });
+    expect(fakes.calls[0]).toMatchObject({
+      url: "http://htpc.local:8080/api/v1/state",
+      method: "GET",
+    });
     expect(FakeWebSocket.last.url).toBe("ws://htpc.local:8080/ws");
   });
 
@@ -40,7 +43,10 @@ describe("Launcher useDaemon: connection", () => {
 
     FakeWebSocket.last.serverOpen();
     expect(result.current.connected).toBe(true);
-    FakeWebSocket.last.serverSend({ type: "STATE_UPDATED", payload: makeState({ active_app: "jellyfin" }) });
+    FakeWebSocket.last.serverSend({
+      type: "STATE_UPDATED",
+      payload: makeState({ active_app: "jellyfin" }),
+    });
     expect(result.current.state?.active_app).toBe("jellyfin");
   });
 

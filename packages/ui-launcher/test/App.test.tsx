@@ -59,7 +59,12 @@ describe("Launcher App: status bar", () => {
   });
 
   it("shows 'Hyperion n/a' when Hyperion is unreachable and 'VPN aus' when disconnected", async () => {
-    await renderLive(makeState({ tv_cec_connected: false, ambilight: { ...makeState().ambilight, reachable: false } }));
+    await renderLive(
+      makeState({
+        tv_cec_connected: false,
+        ambilight: { ...makeState().ambilight, reachable: false },
+      }),
+    );
     expect(pill("Ambilight")).toHaveTextContent("Hyperion n/a");
     expect(pill("NordVPN")).toHaveTextContent("VPN aus");
     expect(screen.getByText(/CEC getrennt/)).toBeInTheDocument();
@@ -81,7 +86,13 @@ describe("Launcher App: now playing", () => {
   it("shows title, series and formatted progress while playing", async () => {
     const { container } = await renderLive(
       makeState({
-        media: { state: "playing", title: "Ozark", artist_or_series: "Staffel 2", position_sec: 65.9, duration_sec: 2520 },
+        media: {
+          state: "playing",
+          title: "Ozark",
+          artist_or_series: "Staffel 2",
+          position_sec: 65.9,
+          duration_sec: 2520,
+        },
       }),
     );
     expect(screen.getByText("Now Playing")).toBeInTheDocument();
@@ -94,13 +105,29 @@ describe("Launcher App: now playing", () => {
 
   it("clamps the progress bar and survives unknown durations", async () => {
     const { container } = await renderLive(
-      makeState({ media: { state: "paused", title: null, artist_or_series: null, position_sec: 99, duration_sec: 0 } }),
+      makeState({
+        media: {
+          state: "paused",
+          title: null,
+          artist_or_series: null,
+          position_sec: 99,
+          duration_sec: 0,
+        },
+      }),
     );
     expect(screen.getByText("–")).toBeInTheDocument();
     expect(container.querySelector<HTMLElement>(".bg-indigo-400")!.style.width).toBe("0%");
     FakeWebSocket.last.serverSend({
       type: "STATE_UPDATED",
-      payload: makeState({ media: { state: "playing", title: "x", artist_or_series: null, position_sec: 500, duration_sec: 100 } }),
+      payload: makeState({
+        media: {
+          state: "playing",
+          title: "x",
+          artist_or_series: null,
+          position_sec: 500,
+          duration_sec: 100,
+        },
+      }),
     });
     expect(container.querySelector<HTMLElement>(".bg-indigo-400")!.style.width).toBe("100%");
   });
@@ -136,7 +163,10 @@ describe("Launcher App: actions", () => {
   it("the Ambilight toggle always uses the latest pushed state", async () => {
     await renderLive(makeState({ ambilight: { ...makeState().ambilight, enabled: false } }));
     key("F4");
-    FakeWebSocket.last.serverSend({ type: "STATE_UPDATED", payload: makeState({ ambilight: { ...makeState().ambilight, enabled: true } }) });
+    FakeWebSocket.last.serverSend({
+      type: "STATE_UPDATED",
+      payload: makeState({ ambilight: { ...makeState().ambilight, enabled: true } }),
+    });
     key("F4");
     fireEvent.click(pill("Ambilight"));
     expect(sent().map((m) => m.payload)).toEqual([{ enabled: true }, { enabled: false }, { enabled: false }]);
@@ -147,7 +177,9 @@ describe("Launcher App: actions", () => {
     for (const label of ["Ambilight", "Cinema Bias Light", "Effect", "Off"]) fireEvent.click(modeButton(label));
     FakeWebSocket.last.serverSend({
       type: "STATE_UPDATED",
-      payload: makeState({ ambilight: { ...makeState().ambilight, mode: "effect", active_effect: "Knight Rider" } }),
+      payload: makeState({
+        ambilight: { ...makeState().ambilight, mode: "effect", active_effect: "Knight Rider" },
+      }),
     });
     fireEvent.click(modeButton("Effect"));
     expect(sent().map((m) => m.payload)).toEqual([
@@ -187,7 +219,18 @@ describe("Launcher App: actions", () => {
 
 describe("Launcher App: NordVPN drawer", () => {
   it("opens with F1 (blue), connects to a country and closes with Escape", async () => {
-    await renderLive(makeState({ vpn: { ...makeState().vpn, connected: true, country: "Austria", city: "Wien", ip: "1.2.3.4", isp: "A1" } }));
+    await renderLive(
+      makeState({
+        vpn: {
+          ...makeState().vpn,
+          connected: true,
+          country: "Austria",
+          city: "Wien",
+          ip: "1.2.3.4",
+          isp: "A1",
+        },
+      }),
+    );
     expect(screen.queryByText("Trennen")).toBeNull();
     key("F1");
     const drawer = screen.getByRole("complementary");

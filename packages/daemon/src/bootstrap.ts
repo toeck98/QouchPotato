@@ -38,7 +38,12 @@ import {
   Win32WindowController,
   type WindowController,
 } from "./platform/win32-window.js";
-import { AppManager, SimulatedProcessRunner, type AppManagerOptions, type ProcessRunner } from "./services/app-manager.js";
+import {
+  AppManager,
+  SimulatedProcessRunner,
+  type AppManagerOptions,
+  type ProcessRunner,
+} from "./services/app-manager.js";
 import {
   BluetoothService,
   SimulatedBluetoothAdapter,
@@ -178,7 +183,10 @@ export function isSimulateEnv(env: NodeJS.ProcessEnv = process.env): boolean {
  * Default media telemetry adapters. Native Windows: Jellyfin first (only if enabled and a `server_url` is
  * configured), then SMTC (if enabled). Simulate mode: one idle in-memory adapter (no PowerShell, no network).
  */
-export function defaultMediaAdapters(config: Pick<QouchPotatoConfig, "media">, native: boolean): MediaTelemetryAdapter[] {
+export function defaultMediaAdapters(
+  config: Pick<QouchPotatoConfig, "media">,
+  native: boolean,
+): MediaTelemetryAdapter[] {
   if (!native) return [new SimulatedMediaAdapter()];
   const { jellyfin, smtc } = config.media;
   return [
@@ -220,7 +228,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const config: QouchPotatoConfig = jellyfinKeyEnv
     ? {
         ...loadedConfig,
-        media: { ...loadedConfig.media, jellyfin: { ...loadedConfig.media.jellyfin, api_key: jellyfinKeyEnv } },
+        media: {
+          ...loadedConfig.media,
+          jellyfin: { ...loadedConfig.media.jellyfin, api_key: jellyfinKeyEnv },
+        },
       }
     : loadedConfig;
   const simulate = options.simulate ?? (isSimulateEnv() || process.platform !== "win32");
@@ -242,7 +253,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   // Simulate mode never spawns real processes (no Edge/Jellyfin on a dev box or CI runner).
   const appRunner: ProcessRunner | undefined =
     options.appRunner ??
-    (native ? undefined : new SimulatedProcessRunner(windows instanceof SimulatedWindowController ? windows : undefined));
+    (native
+      ? undefined
+      : new SimulatedProcessRunner(windows instanceof SimulatedWindowController ? windows : undefined));
 
   // ---- API token (config or QOUCHPOTATO_API_TOKEN) --------------------------------
   const apiToken = resolveApiToken(config.server.auth_token, options.env ?? process.env);
@@ -277,7 +290,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...(options.cecRunner ? { runner: options.cecRunner } : {}),
   });
 
-  const vpn = new NordVpnService(config, { state, onRestoreFocus: () => appManager.restoreFocus() });
+  const vpn = new NordVpnService(config, {
+    state,
+    onRestoreFocus: () => appManager.restoreFocus(),
+  });
 
   const hyperion = new HyperionAmbilightService(config, {
     state,
@@ -319,17 +335,20 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...(options.mqttClientFactory ? { clientFactory: options.mqttClientFactory } : {}),
   });
 
-  const api = new DaemonApiServer({ server: { ...config.server, auth_token: apiToken } }, {
-    state,
-    apps: appManager,
-    input: inputRouter,
-    vpn,
-    ambilight: hyperion,
-    cec,
-    bluetooth,
-    power,
-    staticUi: options.staticUi ?? defaultStaticUi(),
-  });
+  const api = new DaemonApiServer(
+    { server: { ...config.server, auth_token: apiToken } },
+    {
+      state,
+      apps: appManager,
+      input: inputRouter,
+      vpn,
+      ambilight: hyperion,
+      cec,
+      bluetooth,
+      power,
+      staticUi: options.staticUi ?? defaultStaticUi(),
+    },
+  );
 
   // ---- global actions (Bluetooth remote / HID hotkeys / mobile remote / CEC) -----
   const launch = (app: AppId): void => {

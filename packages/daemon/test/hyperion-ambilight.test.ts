@@ -35,13 +35,18 @@ class FakeHyperion {
     const body = JSON.parse(String(init?.body));
     this.requests.push({ url, headers: init?.headers as Record<string, string>, body });
     const reply = (extra: object = {}, success = true) =>
-      new Response(JSON.stringify({ command: body.command, success, tan: 0, ...extra }), { status: 200 });
+      new Response(JSON.stringify({ command: body.command, success, tan: 0, ...extra }), {
+        status: 200,
+      });
     if (this.failCommand === body.command) return reply({ error: "Not allowed" }, false);
     switch (body.command) {
       case "serverinfo":
         return reply({
           info: {
-            components: Object.entries(this.components).map(([name, enabled]) => ({ name, enabled })),
+            components: Object.entries(this.components).map(([name, enabled]) => ({
+              name,
+              enabled,
+            })),
             adjustment: [{ brightness: this.brightness }],
             priorities: this.priorities,
           },
@@ -54,12 +59,24 @@ class FakeHyperion {
         return reply();
       case "color":
         this.priorities = [
-          { priority: body.priority, componentId: "COLOR", visible: true, value: { RGB: body.color } },
+          {
+            priority: body.priority,
+            componentId: "COLOR",
+            visible: true,
+            value: { RGB: body.color },
+          },
           ...this.priorities.map((p) => ({ ...p, visible: false })),
         ];
         return reply();
       case "effect":
-        this.priorities = [{ priority: body.priority, componentId: "EFFECT", visible: true, owner: body.effect.name }];
+        this.priorities = [
+          {
+            priority: body.priority,
+            componentId: "EFFECT",
+            visible: true,
+            owner: body.effect.name,
+          },
+        ];
         return reply();
       case "clear":
         this.priorities = [{ priority: 250, componentId: "GRABBER", visible: true, owner: "DX" }];
@@ -77,7 +94,10 @@ class FakeHyperion {
   }
 }
 
-function setup(overrides: Partial<QouchPotatoConfig["hyperion"]> = {}, autoSync: Partial<QouchPotatoConfig["hyperion"]["auto_sync"]> = {}) {
+function setup(
+  overrides: Partial<QouchPotatoConfig["hyperion"]> = {},
+  autoSync: Partial<QouchPotatoConfig["hyperion"]["auto_sync"]> = {},
+) {
   const base = loadConfig({ path: CONFIG_PATH });
   const config: QouchPotatoConfig = {
     ...base,
@@ -89,7 +109,10 @@ function setup(overrides: Partial<QouchPotatoConfig["hyperion"]> = {}, autoSync:
   };
   const state = new StateStore();
   const server = new FakeHyperion();
-  const service = new HyperionAmbilightService(config, { state, fetch: server.fetch as unknown as typeof fetch });
+  const service = new HyperionAmbilightService(config, {
+    state,
+    fetch: server.fetch as unknown as typeof fetch,
+  });
   return { config, state, server, service };
 }
 
@@ -110,7 +133,14 @@ describe("Hyperion serverinfo parsing", () => {
         adjustment: [{ brightness: 42 }],
         priorities: [{ priority: 250, componentId: "GRABBER", visible: true }],
       }),
-    ).toEqual({ enabled: true, grabber_active: true, brightness: 42, mode: "ambilight", active_effect: null, color_rgb: null });
+    ).toEqual({
+      enabled: true,
+      grabber_active: true,
+      brightness: 42,
+      mode: "ambilight",
+      active_effect: null,
+      color_rgb: null,
+    });
 
     expect(
       parseServerInfo({
@@ -129,14 +159,18 @@ describe("Hyperion serverinfo parsing", () => {
       }),
     ).toMatchObject({ mode: "effect", active_effect: "Rainbow swirl" });
 
-    expect(parseServerInfo({ components: comps(true, false) })).toMatchObject({ mode: "off", enabled: false });
-    expect(parseServerInfo({ components: comps(false, true) })).toMatchObject({ mode: "off", enabled: false });
+    expect(parseServerInfo({ components: comps(true, false) })).toMatchObject({
+      mode: "off",
+      enabled: false,
+    });
+    expect(parseServerInfo({ components: comps(false, true) })).toMatchObject({
+      mode: "off",
+      enabled: false,
+    });
   });
 
   it("accepts HyperHDR grabber names and rejects garbage", () => {
-    expect(
-      parseServerInfo({ components: [{ name: "VIDEOGRABBER", enabled: true }] }).grabber_active,
-    ).toBe(true);
+    expect(parseServerInfo({ components: [{ name: "VIDEOGRABBER", enabled: true }] }).grabber_active).toBe(true);
     expect(() => parseServerInfo(undefined)).toThrow();
   });
 });
@@ -148,7 +182,13 @@ describe("HyperionAmbilightService JSON-RPC", () => {
     expect(server.requests[0]!.url).toBe("http://127.0.0.1:8090/json-rpc");
     expect(server.requests[0]!.headers.Authorization).toBe("token secret");
     expect(server.requests[0]!.body).toEqual({ command: "serverinfo" });
-    expect(s).toMatchObject({ reachable: true, enabled: true, grabber_active: true, brightness: 80, mode: "ambilight" });
+    expect(s).toMatchObject({
+      reachable: true,
+      enabled: true,
+      grabber_active: true,
+      brightness: 80,
+      mode: "ambilight",
+    });
     expect(state.getState().ambilight.brightness).toBe(80);
   });
 
@@ -161,7 +201,11 @@ describe("HyperionAmbilightService JSON-RPC", () => {
     const server = new FakeHyperion();
     const service = new HyperionAmbilightService(
       { hyperion: { ...base.hyperion, token: "t0k" } },
-      { state: new StateStore(), fetch: server.fetch as unknown as typeof fetch, authScheme: "bearer" },
+      {
+        state: new StateStore(),
+        fetch: server.fetch as unknown as typeof fetch,
+        authScheme: "bearer",
+      },
     );
     await service.refreshStatus();
     expect(server.requests[0]!.headers.Authorization).toBe("Bearer t0k");
@@ -170,8 +214,15 @@ describe("HyperionAmbilightService JSON-RPC", () => {
   it("switches to the configured instance before commands", async () => {
     const { service, server } = setup({ instance: 2 });
     await service.setBrightness(50);
-    expect(server.requests[0]!.body).toEqual({ command: "instance", subcommand: "switchTo", instance: 2 });
-    expect(server.requests[1]!.body).toEqual({ command: "adjustment", adjustment: { brightness: 50 } });
+    expect(server.requests[0]!.body).toEqual({
+      command: "instance",
+      subcommand: "switchTo",
+      instance: 2,
+    });
+    expect(server.requests[1]!.body).toEqual({
+      command: "adjustment",
+      adjustment: { brightness: 50 },
+    });
     // only once while the connection is healthy
     await service.setBrightness(60);
     expect(server.commands().filter((c) => c === "instance")).toHaveLength(1);
@@ -276,29 +327,47 @@ describe("HyperionAmbilightService controls", () => {
       { command: "componentstate", componentstate: { component: "GRABBER", state: true } },
       { command: "clear", priority: 50 },
     ]);
-    expect(state.getState().ambilight).toMatchObject({ mode: "ambilight", enabled: true, grabber_active: true });
+    expect(state.getState().ambilight).toMatchObject({
+      mode: "ambilight",
+      enabled: true,
+      grabber_active: true,
+    });
   });
 
   it("mode bias_light sends a colour (default warm white or custom)", async () => {
     const { service, server, state } = setup();
     await service.setMode("bias_light");
     expect(server.requests.find((r) => r.body.command === "color")!.body).toEqual({
-      command: "color", color: [...DEFAULT_BIAS_LIGHT_COLOR], priority: 50, origin: "QouchPotato",
+      command: "color",
+      color: [...DEFAULT_BIAS_LIGHT_COLOR],
+      priority: 50,
+      origin: "QouchPotato",
     });
-    expect(state.getState().ambilight).toMatchObject({ mode: "bias_light", color_rgb: [255, 214, 170] });
+    expect(state.getState().ambilight).toMatchObject({
+      mode: "bias_light",
+      color_rgb: [255, 214, 170],
+    });
 
     await service.setMode("bias_light", { color_rgb: [10, 20, 30] });
     expect(state.getState().ambilight.color_rgb).toEqual([10, 20, 30]);
-    await expect(service.setMode("bias_light", { color_rgb: [300, 0, 0] })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.setMode("bias_light", { color_rgb: [300, 0, 0] })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
   });
 
   it("mode effect starts the named effect and requires a name", async () => {
     const { service, server, state } = setup();
     await service.setMode("effect", { effect: "Knight rider" });
     expect(server.requests.find((r) => r.body.command === "effect")!.body).toEqual({
-      command: "effect", effect: { name: "Knight rider" }, priority: 50, origin: "QouchPotato",
+      command: "effect",
+      effect: { name: "Knight rider" },
+      priority: 50,
+      origin: "QouchPotato",
     });
-    expect(state.getState().ambilight).toMatchObject({ mode: "effect", active_effect: "Knight rider" });
+    expect(state.getState().ambilight).toMatchObject({
+      mode: "effect",
+      active_effect: "Knight rider",
+    });
     await expect(service.setMode("effect")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
@@ -325,18 +394,32 @@ describe("HyperionAmbilightService controls", () => {
     const { service, server, state } = setup();
     await service.applyState({ mode: "bias_light", color_rgb: [1, 2, 3], brightness: 20 });
     expect(server.commands().filter((c) => c !== "serverinfo")).toEqual([
-      "componentstate", "componentstate", "color", "adjustment",
+      "componentstate",
+      "componentstate",
+      "color",
+      "adjustment",
     ]);
-    expect(state.getState().ambilight).toMatchObject({ mode: "bias_light", brightness: 20, color_rgb: [1, 2, 3] });
+    expect(state.getState().ambilight).toMatchObject({
+      mode: "bias_light",
+      brightness: 20,
+      color_rgb: [1, 2, 3],
+    });
 
     await service.applyState({ enabled: false, mode: "ambilight", brightness: 60 });
-    expect(state.getState().ambilight).toMatchObject({ enabled: false, mode: "off", brightness: 60 });
+    expect(state.getState().ambilight).toMatchObject({
+      enabled: false,
+      mode: "off",
+      brightness: 60,
+    });
 
     await service.applyState({ enabled: true });
     expect(state.getState().ambilight.enabled).toBe(true);
 
     await service.applyState({ effect: "Rainbow swirl" });
-    expect(state.getState().ambilight).toMatchObject({ mode: "effect", active_effect: "Rainbow swirl" });
+    expect(state.getState().ambilight).toMatchObject({
+      mode: "effect",
+      active_effect: "Rainbow swirl",
+    });
 
     await service.applyState({ color_rgb: [9, 9, 9] });
     expect(state.getState().ambilight).toMatchObject({ mode: "bias_light", color_rgb: [9, 9, 9] });
@@ -344,8 +427,12 @@ describe("HyperionAmbilightService controls", () => {
 
   it("applyState validates before sending anything", async () => {
     const { service, server } = setup();
-    await expect(service.applyState({ enabled: true, brightness: 500 })).rejects.toMatchObject({ code: "invalid_argument" });
-    await expect(service.applyState({ mode: "effect" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.applyState({ enabled: true, brightness: 500 })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(service.applyState({ mode: "effect" })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
     expect(server.requests).toHaveLength(0);
   });
 });
@@ -358,7 +445,11 @@ describe("HyperionAmbilightService auto-sync", () => {
     expect(state.getState().ambilight.enabled).toBe(false);
 
     expect(await service.handleTvWake()).toBe(true);
-    expect(state.getState().ambilight).toMatchObject({ enabled: true, mode: "bias_light", color_rgb: [5, 6, 7] });
+    expect(state.getState().ambilight).toMatchObject({
+      enabled: true,
+      mode: "bias_light",
+      color_rgb: [5, 6, 7],
+    });
     expect(server.components.LEDDEVICE).toBe(true);
   });
 
@@ -371,7 +462,11 @@ describe("HyperionAmbilightService auto-sync", () => {
     expect(state.getState().ambilight.enabled).toBe(false);
 
     await service.handleTvWake();
-    expect(state.getState().ambilight).toMatchObject({ enabled: true, mode: "bias_light", color_rgb: [5, 6, 7] });
+    expect(state.getState().ambilight).toMatchObject({
+      enabled: true,
+      mode: "bias_light",
+      color_rgb: [5, 6, 7],
+    });
   });
 
   it("concurrent handleTvStandby calls restore the pre-standby lighting too", async () => {
@@ -380,7 +475,11 @@ describe("HyperionAmbilightService auto-sync", () => {
     await Promise.all([service.handleTvStandby(), service.handleTvStandby(), service.handleTvStandby()]);
     expect(state.getState().ambilight.enabled).toBe(false);
     await service.handleTvWake();
-    expect(state.getState().ambilight).toMatchObject({ enabled: true, mode: "bias_light", color_rgb: [8, 9, 10] });
+    expect(state.getState().ambilight).toMatchObject({
+      enabled: true,
+      mode: "bias_light",
+      color_rgb: [8, 9, 10],
+    });
   });
 
   it("a standby echo after a wake does not resurrect stale saved lighting", async () => {

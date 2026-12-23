@@ -6,7 +6,7 @@ Bitte melde Sicherheitslücken **nicht** über öffentliche Issues oder Pull Req
 **GitHub Private Vulnerability Reporting**:
 
 1. Öffne <https://github.com/toeck98/QouchPotato/security/advisories/new>
-   (Repository → *Security* → *Report a vulnerability*).
+   (Repository → _Security_ → _Report a vulnerability_).
 2. Beschreibe das Problem, die betroffene Version und – wenn möglich – Schritte zur Reproduktion.
 3. Du erhältst eine Rückmeldung im Advisory; Details bleiben bis zum Fix privat.
 

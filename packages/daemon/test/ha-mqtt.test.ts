@@ -40,21 +40,22 @@ class FakeMqttClient implements MqttClientLike {
   }
 }
 
-const baseConfig = (enabled = true) => ({
-  mqtt: {
-    enabled,
-    broker_url: "mqtt://broker:1883",
-    username: "",
-    password: "",
-    client_id: "qp-test",
-    availability_topic: "qouchpotato/status",
-    home_assistant: { discovery_prefix: "homeassistant", node_id: "qouchpotato_win11" },
-  },
-  vpn: {
-    countries: ["Germany", "United States", "Switzerland", "Netherlands", "United Kingdom", "Austria"],
-    default_country: "Germany",
-  },
-}) as any;
+const baseConfig = (enabled = true) =>
+  ({
+    mqtt: {
+      enabled,
+      broker_url: "mqtt://broker:1883",
+      username: "",
+      password: "",
+      client_id: "qp-test",
+      availability_topic: "qouchpotato/status",
+      home_assistant: { discovery_prefix: "homeassistant", node_id: "qouchpotato_win11" },
+    },
+    vpn: {
+      countries: ["Germany", "United States", "Switzerland", "Netherlands", "United Kingdom", "Austria"],
+      default_country: "Germany",
+    },
+  }) as any;
 
 function setup(enabled = true) {
   const state = new StateStore();
@@ -74,7 +75,11 @@ function setup(enabled = true) {
     sendKey: vi.fn(),
     tvStandby: vi.fn(),
   } satisfies MqttCommandHandlers;
-  const svc = new HomeAssistantMqttService(baseConfig(enabled), { state, handlers, clientFactory: factory });
+  const svc = new HomeAssistantMqttService(baseConfig(enabled), {
+    state,
+    handlers,
+    clientFactory: factory,
+  });
   const errors: Error[] = [];
   svc.on("mqtt_error", (e) => errors.push(e));
   return { state, client, factory, handlers, svc, errors, opts: () => options, url: () => url };
@@ -105,7 +110,11 @@ describe("Mqtt connection & availability", () => {
     s.svc.start();
     expect(s.url()).toBe("mqtt://broker:1883");
     expect(s.opts().clientId).toBe("qp-test");
-    expect(s.opts().will).toMatchObject({ topic: "qouchpotato/status", payload: "offline", retain: true });
+    expect(s.opts().will).toMatchObject({
+      topic: "qouchpotato/status",
+      payload: "offline",
+      retain: true,
+    });
     expect(s.opts().username).toBeUndefined();
   });
 
@@ -118,14 +127,21 @@ describe("Mqtt connection & availability", () => {
     new HomeAssistantMqttService(cfg, {
       state,
       handlers: {} as any,
-      clientFactory: (_u, opts) => ((o = opts), new FakeMqttClient()),
+      clientFactory: (_u, opts) => {
+        o = opts;
+        return new FakeMqttClient();
+      },
     }).start();
     expect(o).toMatchObject({ username: "u", password: "p" });
   });
 
   it("publishes retained 'online' and subscribes to all command topics on connect", () => {
     const s = connected();
-    expect(s.client.last("qouchpotato/status")).toEqual({ topic: "qouchpotato/status", payload: "online", retain: true });
+    expect(s.client.last("qouchpotato/status")).toEqual({
+      topic: "qouchpotato/status",
+      payload: "online",
+      retain: true,
+    });
     expect(s.client.subscribed).toEqual(
       expect.arrayContaining([
         "qouchpotato/app/set",
@@ -225,7 +241,17 @@ describe("Mqtt auto-discovery", () => {
     expect(p.name).toBe("QouchPotato");
     expect(p.source_list).toEqual(["Launcher", "YouTube", "Jellyfin", "Steam", "EmulationStation"]);
     expect(p.supported_features).toEqual(
-      expect.arrayContaining(["play", "pause", "stop", "next_track", "previous_track", "volume_set", "volume_mute", "select_source", "turn_off"]),
+      expect.arrayContaining([
+        "play",
+        "pause",
+        "stop",
+        "next_track",
+        "previous_track",
+        "volume_set",
+        "volume_mute",
+        "select_source",
+        "turn_off",
+      ]),
     );
   });
 
@@ -255,7 +281,10 @@ describe("Mqtt auto-discovery", () => {
   });
 
   it("nordvpn_ip sensor", () => {
-    expect(cfg("sensor", "nordvpn_ip")).toMatchObject({ name: "QouchPotato Public IP", state_topic: "qouchpotato/vpn/ip" });
+    expect(cfg("sensor", "nordvpn_ip")).toMatchObject({
+      name: "QouchPotato Public IP",
+      state_topic: "qouchpotato/vpn/ip",
+    });
   });
 
   it("ambilight JSON light", () => {
@@ -299,7 +328,11 @@ describe("Mqtt state synchronisation", () => {
     expect(s.client.last("qouchpotato/vpn/country")?.payload).toBe("Austria");
     expect(s.client.last("qouchpotato/vpn/ip")?.payload).toBe("1.2.3.4");
     s.state.updateMedia({ state: "playing", title: "Movie" });
-    expect(s.client.json("qouchpotato/media/state")).toMatchObject({ state: "playing", title: "Movie", source: "Jellyfin" });
+    expect(s.client.json("qouchpotato/media/state")).toMatchObject({
+      state: "playing",
+      title: "Movie",
+      source: "Jellyfin",
+    });
   });
 
   it("does not republish unrelated topics", () => {
@@ -311,7 +344,14 @@ describe("Mqtt state synchronisation", () => {
   });
 
   it("maps AmbilightState to the HA JSON light schema", () => {
-    const base = { reachable: true, enabled: true, grabber_active: true, brightness: 70, active_effect: null, color_rgb: null };
+    const base = {
+      reachable: true,
+      enabled: true,
+      grabber_active: true,
+      brightness: 70,
+      active_effect: null,
+      color_rgb: null,
+    };
     expect(ambilightToHaLight({ ...base, mode: "ambilight" })).toEqual({
       state: "ON",
       brightness: 70,
@@ -326,13 +366,20 @@ describe("Mqtt state synchronisation", () => {
       effect: "Cinema Bias Light",
     });
     expect(ambilightToHaLight({ ...base, mode: "effect", active_effect: "Knight Rider" }).effect).toBe("Knight Rider");
-    expect(ambilightToHaLight({ ...base, mode: "off", enabled: false })).toMatchObject({ state: "OFF" });
+    expect(ambilightToHaLight({ ...base, mode: "off", enabled: false })).toMatchObject({
+      state: "OFF",
+    });
     expect(ambilightToHaLight({ ...base, mode: "ambilight", enabled: false }).state).toBe("OFF");
   });
 
   it("publishes ambilight changes as JSON light state", () => {
     const s = connected();
-    s.state.updateAmbilight({ enabled: true, mode: "bias_light", brightness: 55, color_rgb: [1, 2, 3] });
+    s.state.updateAmbilight({
+      enabled: true,
+      mode: "bias_light",
+      brightness: 55,
+      color_rgb: [1, 2, 3],
+    });
     expect(s.client.json("qouchpotato/ambilight/state")).toEqual({
       state: "ON",
       brightness: 55,
@@ -409,7 +456,13 @@ describe("Mqtt command topics", () => {
 
   it("ambilight/set ignores brightness on OFF and reports invalid payloads", () => {
     expect(haLightCommandToPatch({ state: "OFF", brightness: 10 })).toEqual({ enabled: false });
-    expect(haLightCommandToPatch({ state: "ON", effect: "Cinema Bias Light", color: { r: 1, g: 2, b: 3 } })).toEqual({
+    expect(
+      haLightCommandToPatch({
+        state: "ON",
+        effect: "Cinema Bias Light",
+        color: { r: 1, g: 2, b: 3 },
+      }),
+    ).toEqual({
       mode: "bias_light",
       color_rgb: [1, 2, 3],
     });
@@ -465,7 +518,11 @@ describe("Mqtt command topics", () => {
     const withTransport = (mediaTransport: NonNullable<MqttCommandHandlers["mediaTransport"]>) => {
       const s = setup();
       const handlers = { ...s.handlers, mediaTransport } satisfies MqttCommandHandlers;
-      const svc = new HomeAssistantMqttService(baseConfig(true), { state: s.state, handlers, clientFactory: s.factory });
+      const svc = new HomeAssistantMqttService(baseConfig(true), {
+        state: s.state,
+        handlers,
+        clientFactory: s.factory,
+      });
       const errors: Error[] = [];
       svc.on("mqtt_error", (e) => errors.push(e));
       svc.start();
@@ -556,7 +613,9 @@ describe("Mqtt command topics", () => {
     s.client.emit("message", "homeassistant/status", Buffer.from("online"));
     const topics = s.client.published.map((p) => p.topic);
     expect(topics.filter((t) => t.endsWith("/config"))).toHaveLength(7);
-    expect(topics).toEqual(expect.arrayContaining(["qouchpotato/status", "qouchpotato/app/state", "qouchpotato/ambilight/state"]));
+    expect(topics).toEqual(
+      expect.arrayContaining(["qouchpotato/status", "qouchpotato/app/state", "qouchpotato/ambilight/state"]),
+    );
   });
 
   it("converts rejected handler promises and thrown errors into mqtt_error", async () => {

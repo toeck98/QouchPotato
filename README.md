@@ -129,32 +129,32 @@ Die Standardkonfiguration ist [`config/default.yaml`](config/default.yaml); das 
 node packages/daemon/dist/main.js --config /pfad/zu/override.yaml
 ```
 
-| Variable | Wirkung |
-|---|---|
-| `QOUCHPOTATO_CONFIG` | Pfad zur Override-Datei (Alternative zu `--config <file>`) |
-| `QOUCHPOTATO_SIMULATE` | `1` erzwingt simulierte Plattform-Adapter (Alternative zu `--simulate`; auf Nicht-Windows ohnehin aktiv) |
-| `QOUCHPOTATO_API_TOKEN` | überschreibt `server.auth_token` (Token für `/api/v1/*` und `/ws`) |
-| `QOUCHPOTATO_JELLYFIN_API_KEY` | überschreibt `media.jellyfin.api_key` |
+| Variable                       | Wirkung                                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `QOUCHPOTATO_CONFIG`           | Pfad zur Override-Datei (Alternative zu `--config <file>`)                                               |
+| `QOUCHPOTATO_SIMULATE`         | `1` erzwingt simulierte Plattform-Adapter (Alternative zu `--simulate`; auf Nicht-Windows ohnehin aktiv) |
+| `QOUCHPOTATO_API_TOKEN`        | überschreibt `server.auth_token` (Token für `/api/v1/*` und `/ws`)                                       |
+| `QOUCHPOTATO_JELLYFIN_API_KEY` | überschreibt `media.jellyfin.api_key`                                                                    |
 
 Wichtige Abschnitte von `config/default.yaml`:
 
-| Abschnitt | Inhalt |
-|---|---|
-| `server` | `host` (`0.0.0.0`), `port` (`8080`), `auth_token`, `cors_origins` |
-| `apps` | `launcher` (`url`, `auto_launch`), `youtube`, `jellyfin`, `steam`, `emulationstation` (Executable, Argumente/Flags) |
-| `cec` | `enabled`, `client_executable`, `com_port`, `osd_name`, `hdmi_port`, `base_device`, `power_on_tv_on_start`, `standby_tv_on_stop` |
-| `vpn` | `mode` (`wireguard_service` / `nordvpn_cli`), `wireguard`, `cli`, `lan_bypass_subnets`, `countries`, `default_country` |
-| `hyperion` | `enabled`, `json_rpc_url`, `token`, `instance`, `default_brightness`, `auto_sync.*` (`gaming_mode`: `ambilight`/`off`/`keep`) |
-| `bluetooth` | `enabled`, `poll_interval_ms`, `scan_duration_ms` |
-| `media` | `enabled`, `poll_interval_ms`, `smtc.enabled`, `jellyfin.{enabled,server_url,api_key,device_name}` |
-| `mqtt` | `enabled`, `broker_url`, `username`, `password`, `client_id`, `home_assistant.{discovery_prefix,node_id}` |
-| `keymaps` | `global_intercept_keys`, `navigation_and_media_keys` (Bluetooth-HID und CEC) |
+| Abschnitt   | Inhalt                                                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `server`    | `host` (`0.0.0.0`), `port` (`8080`), `auth_token`, `cors_origins`                                                                |
+| `apps`      | `launcher` (`url`, `auto_launch`), `youtube`, `jellyfin`, `steam`, `emulationstation` (Executable, Argumente/Flags)              |
+| `cec`       | `enabled`, `client_executable`, `com_port`, `osd_name`, `hdmi_port`, `base_device`, `power_on_tv_on_start`, `standby_tv_on_stop` |
+| `vpn`       | `mode` (`wireguard_service` / `nordvpn_cli`), `wireguard`, `cli`, `lan_bypass_subnets`, `countries`, `default_country`           |
+| `hyperion`  | `enabled`, `json_rpc_url`, `token`, `instance`, `default_brightness`, `auto_sync.*` (`gaming_mode`: `ambilight`/`off`/`keep`)    |
+| `bluetooth` | `enabled`, `poll_interval_ms`, `scan_duration_ms`                                                                                |
+| `media`     | `enabled`, `poll_interval_ms`, `smtc.enabled`, `jellyfin.{enabled,server_url,api_key,device_name}`                               |
+| `mqtt`      | `enabled`, `broker_url`, `username`, `password`, `client_id`, `home_assistant.{discovery_prefix,node_id}`                        |
+| `keymaps`   | `global_intercept_keys`, `navigation_and_media_keys` (Bluetooth-HID und CEC)                                                     |
 
 Beispiel-Override:
 
 ```yaml
 server:
-  auth_token: "bitte-aendern"        # oder per QOUCHPOTATO_API_TOKEN setzen
+  auth_token: "bitte-aendern" # oder per QOUCHPOTATO_API_TOKEN setzen
 mqtt:
   enabled: true
   broker_url: "mqtt://homeassistant.local:1883"
@@ -168,17 +168,17 @@ media:
 
 **LG SIMPLINK (Farbtasten der TV-Fernbedienung)** – Standardbelegung:
 
-| Taste | Aktion |
-|---|---|
-| Home / Root Menu | Zurück zum Launcher |
-| 🔴 Rot (F2) | YouTube TV starten |
-| 🟢 Grün (F3) | Jellyfin starten |
-| 🟡 Gelb (F4) | Ambilight an/aus |
-| 🔵 Blau (F1) | VPN-Overlay umschalten |
-| Pfeile / OK / Back | Navigation (`VK_UP` … `VK_RETURN` / `VK_ESCAPE`) |
-| Play / Pause / Stop | Medientasten |
+| Taste               | Aktion                                           |
+| ------------------- | ------------------------------------------------ |
+| Home / Root Menu    | Zurück zum Launcher                              |
+| 🔴 Rot (F2)         | YouTube TV starten                               |
+| 🟢 Grün (F3)        | Jellyfin starten                                 |
+| 🟡 Gelb (F4)        | Ambilight an/aus                                 |
+| 🔵 Blau (F1)        | VPN-Overlay umschalten                           |
+| Pfeile / OK / Back  | Navigation (`VK_UP` … `VK_RETURN` / `VK_ESCAPE`) |
+| Play / Pause / Stop | Medientasten                                     |
 
-**Bluetooth / Gamepad** – Controller im Launcher unter *Bluetooth* koppeln; Navigation per D-Pad/Stick, Bestätigen/Zurück per A/B. Globale Hotkeys: `Browser Home` und `F10` (Ambilight).
+**Bluetooth / Gamepad** – Controller im Launcher unter _Bluetooth_ koppeln; Navigation per D-Pad/Stick, Bestätigen/Zurück per A/B. Globale Hotkeys: `Browser Home` und `F10` (Ambilight).
 
 **Smartphone PWA** – `http://<htpc-ip>:8080/remote/` öffnen (QR-Code im Launcher) und „Zum Startbildschirm hinzufügen“. Ist ein Token gesetzt, fragt die PWA danach.
 
@@ -187,22 +187,22 @@ media:
 ## Sicherheit & Hinweise
 
 - **Nur im LAN betreiben**, niemals ins Internet exponieren. Der Daemon lauscht standardmäßig auf `0.0.0.0:8080`.
-- **Auth-Token setzen** (`server.auth_token` oder `QOUCHPOTATO_API_TOKEN`); leer bedeutet *keine* Authentifizierung. `/health` und die UIs bleiben offen.
+- **Auth-Token setzen** (`server.auth_token` oder `QOUCHPOTATO_API_TOKEN`); leer bedeutet _keine_ Authentifizierung. `/health` und die UIs bleiben offen.
 - **Keine Secrets im Repo** – Token, API-Keys, Passwörter und VPN-Profile nur per Umgebungsvariable oder lokaler Override-Datei.
 - **Keine GPL-Binaries** (`ffmpeg`, `mpv`) im Release-Bundle; siehe [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - Sicherheitslücken bitte privat melden: [`SECURITY.md`](SECURITY.md).
 
 ## Troubleshooting
 
-| Problem | Lösung |
-|---|---|
-| `Optional dependency "koffi" could not be loaded` | Unter Windows `pnpm --filter @qouchpotato/daemon add koffi` ausführen (oder `setup-appliance.ps1 -InstallWin32Koffi`) und neu bauen. |
-| `F12` löst nichts aus | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`. |
-| CEC reagiert nicht | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren. |
-| HDR/Dolby Vision fehlt | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); Jellyfin-/mpv-Konfiguration aus `config/` prüfen. |
-| Kein Atmos / Bitstream | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen. |
-| PWA lässt sich nicht installieren | Installierbare PWAs und Service Worker brauchen **HTTPS** (außer `localhost`). Im LAN reicht `http://<ip>:8080/remote/` als Web-App; für Installation einen HTTPS-Reverse-Proxy im Heimnetz vorschalten. |
-| Home Assistant/Jellyfin bei aktivem VPN nicht erreichbar | `vpn.lan_bypass_subnets` prüfen – das Heimnetz muss enthalten sein. |
+| Problem                                                  | Lösung                                                                                                                                                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Optional dependency "koffi" could not be loaded`        | Unter Windows `pnpm --filter @qouchpotato/daemon add koffi` ausführen (oder `setup-appliance.ps1 -InstallWin32Koffi`) und neu bauen.                                                                     |
+| `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                  |
+| CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                  |
+| HDR/Dolby Vision fehlt                                   | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); Jellyfin-/mpv-Konfiguration aus `config/` prüfen.                           |
+| Kein Atmos / Bitstream                                   | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen.                                                  |
+| PWA lässt sich nicht installieren                        | Installierbare PWAs und Service Worker brauchen **HTTPS** (außer `localhost`). Im LAN reicht `http://<ip>:8080/remote/` als Web-App; für Installation einen HTTPS-Reverse-Proxy im Heimnetz vorschalten. |
+| Home Assistant/Jellyfin bei aktivem VPN nicht erreichbar | `vpn.lan_bypass_subnets` prüfen – das Heimnetz muss enthalten sein.                                                                                                                                      |
 
 ## Roadmap & weiterführende Dokumente
 
@@ -229,10 +229,10 @@ MQTT auto-discovery.
 
 **Quick start**
 
-- *Windows:* download the release zip, run `deploy\windows\setup-appliance.ps1` as Administrator
+- _Windows:_ download the release zip, run `deploy\windows\setup-appliance.ps1` as Administrator
   (`-WhatIf` first), then `pnpm install --prod --frozen-lockfile`, add `koffi`, and start
   `node packages\daemon\dist\main.js`.
-- *Linux (development):* `pnpm install --frozen-lockfile && pnpm build && node packages/daemon/dist/main.js --simulate`,
+- _Linux (development):_ `pnpm install --frozen-lockfile && pnpm build && node packages/daemon/dist/main.js --simulate`,
   then open <http://127.0.0.1:8080/>.
 
 **Configuration:** defaults live in `config/default.yaml`; override via `--config <file>` / `QOUCHPOTATO_CONFIG`.

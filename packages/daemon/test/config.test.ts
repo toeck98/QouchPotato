@@ -2,7 +2,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_CONFIG_PATH, applyConfigDefaults, deepMerge, loadConfig, parseConfig } from "../src/index.js";
+import {
+  ConfigError,
+  DEFAULT_CONFIG_PATH,
+  applyConfigDefaults,
+  deepMerge,
+  loadConfig,
+  parseConfig,
+} from "../src/index.js";
 
 let dir: string;
 beforeAll(() => {
@@ -78,7 +85,7 @@ describe("Config loader", () => {
   });
 
   it("reports schema violations with the field path", () => {
-    const file = write("bad.yaml", 'server:\n  port: 70000\nvpn:\n  mode: openvpn\n');
+    const file = write("bad.yaml", "server:\n  port: 70000\nvpn:\n  mode: openvpn\n");
     try {
       loadConfig({ path: file });
       expect.unreachable();
@@ -151,11 +158,15 @@ describe("Config: auth token, CORS origins and launcher auto-launch", () => {
   });
 
   it("rejects wrongly typed values", () => {
-    expect(() => loadConfig({ path: write("t1.yaml", "server:\n  auth_token: 1234\n") })).toThrowError(/server\.auth_token/);
-    expect(() => loadConfig({ path: write("t2.yaml", "server:\n  cors_origins: http://x\n") })).toThrowError(/server\.cors_origins/);
-    expect(() => loadConfig({ path: write("t3.yaml", "apps:\n  launcher:\n    auto_launch: yes please\n") })).toThrowError(
-      /apps\.launcher\.auto_launch/,
+    expect(() => loadConfig({ path: write("t1.yaml", "server:\n  auth_token: 1234\n") })).toThrowError(
+      /server\.auth_token/,
     );
+    expect(() => loadConfig({ path: write("t2.yaml", "server:\n  cors_origins: http://x\n") })).toThrowError(
+      /server\.cors_origins/,
+    );
+    expect(() =>
+      loadConfig({ path: write("t3.yaml", "apps:\n  launcher:\n    auto_launch: yes please\n") }),
+    ).toThrowError(/apps\.launcher\.auto_launch/);
   });
 });
 
@@ -199,8 +210,16 @@ describe("Config: media section", () => {
   });
 
   it.each([
-    ["server_url without scheme", "media:\n  jellyfin:\n    server_url: jf.local:8096\n", /media\.jellyfin\.server_url/],
-    ["server_url with a non-http scheme", "media:\n  jellyfin:\n    server_url: ftp://jf\n", /media\.jellyfin\.server_url/],
+    [
+      "server_url without scheme",
+      "media:\n  jellyfin:\n    server_url: jf.local:8096\n",
+      /media\.jellyfin\.server_url/,
+    ],
+    [
+      "server_url with a non-http scheme",
+      "media:\n  jellyfin:\n    server_url: ftp://jf\n",
+      /media\.jellyfin\.server_url/,
+    ],
     ["a too small poll interval", "media:\n  poll_interval_ms: 100\n", /media\.poll_interval_ms/],
     ["a fractional poll interval", "media:\n  poll_interval_ms: 500.5\n", /media\.poll_interval_ms/],
     ["a mistyped flag", "media:\n  smtc:\n    enabled: maybe\n", /media\.smtc\.enabled/],
@@ -212,8 +231,13 @@ describe("Config: media section", () => {
   });
 
   it("accepts an empty and an https server_url", () => {
-    expect(loadConfig({ path: write("m-empty.yaml", 'media:\n  jellyfin:\n    server_url: ""\n') }).media.jellyfin.server_url).toBe("");
-    const cfg = loadConfig({ path: write("m-https.yaml", 'media:\n  jellyfin:\n    server_url: "https://jf.example.org"\n') });
+    expect(
+      loadConfig({ path: write("m-empty.yaml", 'media:\n  jellyfin:\n    server_url: ""\n') }).media.jellyfin
+        .server_url,
+    ).toBe("");
+    const cfg = loadConfig({
+      path: write("m-https.yaml", 'media:\n  jellyfin:\n    server_url: "https://jf.example.org"\n'),
+    });
     expect(cfg.media.jellyfin.server_url).toBe("https://jf.example.org");
   });
 
@@ -221,7 +245,10 @@ describe("Config: media section", () => {
     const full = loadConfig();
     const { media: _omitted, ...legacy } = full;
     expect(applyConfigDefaults(legacy).media).toEqual(full.media);
-    const partial = applyConfigDefaults({ ...legacy, media: { enabled: false, jellyfin: { enabled: true } } });
+    const partial = applyConfigDefaults({
+      ...legacy,
+      media: { enabled: false, jellyfin: { enabled: true } },
+    });
     expect(partial.media).toEqual({
       enabled: false,
       poll_interval_ms: 2000,

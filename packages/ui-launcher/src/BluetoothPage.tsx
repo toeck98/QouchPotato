@@ -135,7 +135,11 @@ export function BluetoothPage({
                   d.connected ? "bg-amber-600/40" : "bg-emerald-600/50"
                 }`}
               >
-                {d.connected ? <Unlink2 className="h-[1.6rem] w-[1.6rem]" /> : <Link2 className="h-[1.6rem] w-[1.6rem]" />}
+                {d.connected ? (
+                  <Unlink2 className="h-[1.6rem] w-[1.6rem]" />
+                ) : (
+                  <Link2 className="h-[1.6rem] w-[1.6rem]" />
+                )}
                 {busy ? "…" : d.connected ? "Trennen" : "Verbinden"}
               </Focusable>
               <Focusable
@@ -190,7 +194,11 @@ export function BluetoothPage({
                 scanning ? "bg-sky-600/80" : "bg-indigo-600/80"
               }`}
             >
-              {scanning ? <BluetoothSearching className="h-[1.8rem] w-[1.8rem]" /> : <Radar className="h-[1.8rem] w-[1.8rem]" />}
+              {scanning ? (
+                <BluetoothSearching className="h-[1.8rem] w-[1.8rem]" />
+              ) : (
+                <Radar className="h-[1.8rem] w-[1.8rem]" />
+              )}
               {scanning ? "Suche läuft… (Stoppen)" : "Nach Geräten suchen"}
             </Focusable>
           </div>
@@ -208,7 +216,8 @@ export function BluetoothPage({
                 controllers.map(renderDeviceRow)
               ) : (
                 <div className="rounded-[1.6rem] bg-white/5 p-[1.8rem] text-[1.4rem] text-slate-400 ring-1 ring-white/10">
-                  Noch kein Controller gekoppelt. Versetze deinen Controller in den Pairing-Modus und starte rechts die Suche.
+                  Noch kein Controller gekoppelt. Versetze deinen Controller in den Pairing-Modus und starte rechts die
+                  Suche.
                 </div>
               )}
             </section>

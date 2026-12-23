@@ -26,7 +26,10 @@ function testConfig(patch: { auto_launch?: boolean; auth_token?: string } = {}) 
   return {
     ...config,
     server: { ...config.server, host: "127.0.0.1", port: 0, auth_token: patch.auth_token ?? "" },
-    apps: { ...config.apps, launcher: { ...config.apps.launcher, auto_launch: patch.auto_launch ?? true } },
+    apps: {
+      ...config.apps,
+      launcher: { ...config.apps.launcher, auto_launch: patch.auto_launch ?? true },
+    },
     cec: { ...config.cec, enabled: false },
     hyperion: { ...config.hyperion, enabled: false },
     mqtt: { ...config.mqtt, enabled: false },
@@ -113,7 +116,10 @@ describe("config defaults for the new fields", () => {
     const filled = applyConfigDefaults(legacy);
     expect(filled.server).toEqual({ host: "127.0.0.1", port: 0, auth_token: "", cors_origins: [] });
     expect(filled.apps.launcher.auto_launch).toBe(true);
-    const explicit = applyConfigDefaults({ ...legacy, apps: { ...legacy.apps, launcher: { url: cfg.apps.launcher.url, auto_launch: false } } });
+    const explicit = applyConfigDefaults({
+      ...legacy,
+      apps: { ...legacy.apps, launcher: { url: cfg.apps.launcher.url, auto_launch: false } },
+    });
     expect(explicit.apps.launcher.auto_launch).toBe(false);
   });
 
@@ -211,7 +217,9 @@ describe("createDaemon: launcher auto-launch", () => {
 
   it("launches only once even if start() is called repeatedly", async () => {
     const { d } = make();
-    const launch = vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "launcher", started: true, focused: true, pid: 1 });
+    const launch = vi
+      .spyOn(d.appManager, "launch")
+      .mockResolvedValue({ app: "launcher", started: true, focused: true, pid: 1 });
     await d.start();
     await d.start();
     expect(launch).toHaveBeenCalledTimes(1);
@@ -222,19 +230,29 @@ describe("createDaemon: API token", () => {
   it("protects the API with server.auth_token and hands the token to the kiosk launcher", async () => {
     const windows = new SimulatedWindowController();
     const runner = new FakeAppRunner(windows);
-    const { d, log } = make({ config: testConfig({ auth_token: "cfg-token" }), windows, appRunner: runner });
+    const { d, log } = make({
+      config: testConfig({ auth_token: "cfg-token" }),
+      windows,
+      appRunner: runner,
+    });
     const info = await d.start();
     expect(d.api.authEnabled).toBe(true);
     expect(log.info).toHaveBeenCalledWith(expect.stringContaining("token authentication enabled"));
     expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(401);
-    expect((await fetch(`${info.url}/api/v1/state`, { headers: { authorization: "Bearer cfg-token" } })).status).toBe(200);
+    expect((await fetch(`${info.url}/api/v1/state`, { headers: { authorization: "Bearer cfg-token" } })).status).toBe(
+      200,
+    );
     expect((await fetch(`${info.url}/health`)).status).toBe(200);
     await waitFor(() => runner.spawned.length === 1);
     expect(runner.spawned[0]!.args).toContain("--app=http://127.0.0.1:8080/?token=cfg-token");
   });
 
   it("QOUCHPOTATO_API_TOKEN overrides the config token", async () => {
-    const { d } = make({ config: testConfig({ auth_token: "cfg-token" }), env: { QOUCHPOTATO_API_TOKEN: "env-token" }, autoLaunch: false });
+    const { d } = make({
+      config: testConfig({ auth_token: "cfg-token" }),
+      env: { QOUCHPOTATO_API_TOKEN: "env-token" },
+      autoLaunch: false,
+    });
     const info = await d.start();
     expect((await fetch(`${info.url}/api/v1/state`, { headers: { "x-api-token": "cfg-token" } })).status).toBe(401);
     expect((await fetch(`${info.url}/api/v1/state`, { headers: { "x-api-token": "env-token" } })).status).toBe(200);
@@ -260,7 +278,11 @@ describe("createDaemon: API token", () => {
   it("accepts a hand-built config without the new fields", async () => {
     const cfg = testConfig();
     const { d } = make({
-      config: { ...cfg, server: { host: "127.0.0.1", port: 0 }, apps: { ...cfg.apps, launcher: { url: cfg.apps.launcher.url } } },
+      config: {
+        ...cfg,
+        server: { host: "127.0.0.1", port: 0 },
+        apps: { ...cfg.apps, launcher: { url: cfg.apps.launcher.url } },
+      },
       autoLaunch: false,
     });
     expect(d.config.server.auth_token).toBe("");
@@ -288,7 +310,9 @@ describe("createDaemon: native global hotkeys", () => {
     const { d, log } = make({ hotkeyApi: api, autoLaunch: false });
     expect(d.hotkeyAdapter).not.toBeNull();
     expect(d.hotkeyAdapter!.running).toBe(false); // nothing happens before start()
-    const launch = vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "launcher", started: false, focused: true, pid: 1 });
+    const launch = vi
+      .spyOn(d.appManager, "launch")
+      .mockResolvedValue({ app: "launcher", started: false, focused: true, pid: 1 });
     const actions: string[] = [];
     d.inputRouter.on("action", (a) => actions.push(a));
 
@@ -310,7 +334,9 @@ describe("createDaemon: native global hotkeys", () => {
   it("polls automatically after start()", async () => {
     const api = new FakeHotkeyApi();
     const { d } = make({ hotkeyApi: api, autoLaunch: false });
-    const launch = vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "launcher", started: false, focused: true, pid: 1 });
+    const launch = vi
+      .spyOn(d.appManager, "launch")
+      .mockResolvedValue({ app: "launcher", started: false, focused: true, pid: 1 });
     await d.start();
     api.press(VK.VK_BROWSER_HOME);
     await waitFor(() => launch.mock.calls.length > 0);
@@ -388,7 +414,12 @@ describe("createDaemon: blue key → VPN overlay in the launcher", () => {
 
   it("a failing broadcast is logged, never thrown", async () => {
     const { d, log } = make({ autoLaunch: false });
-    vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "launcher", started: false, focused: true, pid: 1 });
+    vi.spyOn(d.appManager, "launch").mockResolvedValue({
+      app: "launcher",
+      started: false,
+      focused: true,
+      pid: 1,
+    });
     vi.spyOn(d.api, "broadcastUiCommand").mockImplementation(() => {
       throw new Error("socket exploded");
     });
@@ -399,7 +430,12 @@ describe("createDaemon: blue key → VPN overlay in the launcher", () => {
 
   it("ACTION_SWITCH_TO_LAUNCHER does not toggle the overlay", async () => {
     const { d } = make({ autoLaunch: false });
-    vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "launcher", started: false, focused: true, pid: 1 });
+    vi.spyOn(d.appManager, "launch").mockResolvedValue({
+      app: "launcher",
+      started: false,
+      focused: true,
+      pid: 1,
+    });
     const broadcast = vi.spyOn(d.api, "broadcastUiCommand");
     d.inputRouter.routeKey("HOME");
     await new Promise((r) => setTimeout(r, 10));

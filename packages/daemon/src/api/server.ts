@@ -168,7 +168,11 @@ export type DaemonApiServerOptions = DaemonApiDeps;
 // ---------------------------------------------------------------------------
 
 const appSchema = z.enum(APP_IDS);
-const rgbSchema = z.tuple([z.number().int().min(0).max(255), z.number().int().min(0).max(255), z.number().int().min(0).max(255)]);
+const rgbSchema = z.tuple([
+  z.number().int().min(0).max(255),
+  z.number().int().min(0).max(255),
+  z.number().int().min(0).max(255),
+]);
 
 export const launchBodySchema = z.object({ app: appSchema }).strict();
 export const keyBodySchema = z.object({ key: z.enum(REMOTE_KEYS) }).strict();
@@ -183,7 +187,9 @@ export const ambilightBodySchema = z
     color_rgb: rgbSchema.optional(),
   })
   .strict()
-  .refine((v) => Object.values(v).some((x) => x !== undefined), { message: "at least one field is required" });
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
+    message: "at least one field is required",
+  });
 export const powerBodySchema = z.object({ action: z.enum(SYSTEM_POWER_ACTIONS) }).strict();
 export const bluetoothScanBodySchema = z
   .object({
@@ -194,7 +200,10 @@ export const bluetoothScanBodySchema = z
 export const bluetoothDeviceBodySchema = z.object({ id: z.string().trim().min(1).max(256) }).strict();
 
 const vpnActionSchema = z
-  .object({ action: z.enum(["connect", "disconnect"]), country: z.string().trim().min(1).optional() })
+  .object({
+    action: z.enum(["connect", "disconnect"]),
+    country: z.string().trim().min(1).optional(),
+  })
   .strict()
   .refine((v) => v.action !== "connect" || v.country !== undefined, {
     message: "country is required for action 'connect'",
@@ -247,7 +256,8 @@ export interface MappedError {
 
 /** Maps domain errors onto HTTP status codes. */
 export function mapError(err: unknown): MappedError {
-  if (err instanceof ApiError) return { status: err.status, code: err.code, message: err.message, details: err.details };
+  if (err instanceof ApiError)
+    return { status: err.status, code: err.code, message: err.message, details: err.details };
   if (err instanceof NordVpnError) {
     const status = err.code === "unknown_country" ? 400 : err.code === "disposed" ? 503 : 502;
     return { status, code: err.code, message: err.message };
@@ -390,7 +400,9 @@ export class DaemonApiServer {
     this.registerCors();
     this.registerAuth();
     const ui: ResolvedUi = {
-      ...(resolveUiDir(deps.staticUi?.launcherDistDir) ? { launcher: resolveUiDir(deps.staticUi?.launcherDistDir) } : {}),
+      ...(resolveUiDir(deps.staticUi?.launcherDistDir)
+        ? { launcher: resolveUiDir(deps.staticUi?.launcherDistDir) }
+        : {}),
       ...(resolveUiDir(deps.staticUi?.remoteDistDir) ? { remote: resolveUiDir(deps.staticUi?.remoteDistDir) } : {}),
     };
     this.registerErrorHandling(ui);
@@ -419,7 +431,8 @@ export class DaemonApiServer {
    * Returns the number of clients the command was sent to.
    */
   broadcastUiCommand(command: UiCommand): number {
-    if (!(UI_COMMANDS as readonly string[]).includes(command)) throw new TypeError(`Unknown UI command "${String(command)}"`);
+    if (!(UI_COMMANDS as readonly string[]).includes(command))
+      throw new TypeError(`Unknown UI command "${String(command)}"`);
     return this.broadcast({ type: "UI_COMMAND", payload: { command } });
   }
 
@@ -432,7 +445,11 @@ export class DaemonApiServer {
     await this.app.listen({ host, port });
     const addr = this.app.server.address() as AddressInfo;
     const shownHost = addr.address === "0.0.0.0" || addr.address === "::" ? "127.0.0.1" : addr.address;
-    this.listening = { host: addr.address, port: addr.port, url: `http://${shownHost}:${addr.port}` };
+    this.listening = {
+      host: addr.address,
+      port: addr.port,
+      url: `http://${shownHost}:${addr.port}`,
+    };
     return this.listening;
   }
 
@@ -497,10 +514,14 @@ export class DaemonApiServer {
         return {};
       case "tv_on":
         if (!this.deps.cec.powerOnTv()) throw new ApiError(503, "cec_unavailable", "HDMI-CEC is not running");
-        return { ambilight_synced: await this.syncAmbilight(() => this.deps.ambilight.handleTvWake()) };
+        return {
+          ambilight_synced: await this.syncAmbilight(() => this.deps.ambilight.handleTvWake()),
+        };
       case "tv_standby":
         if (!this.deps.cec.standbyTv()) throw new ApiError(503, "cec_unavailable", "HDMI-CEC is not running");
-        return { ambilight_synced: await this.syncAmbilight(() => this.deps.ambilight.handleTvStandby()) };
+        return {
+          ambilight_synced: await this.syncAmbilight(() => this.deps.ambilight.handleTvStandby()),
+        };
     }
   }
 
@@ -523,7 +544,8 @@ export class DaemonApiServer {
         // Restricted: echo only matching origins; caches must key on Origin.
         reply.header("Vary", "Origin");
         const origin = firstHeader(req.headers.origin);
-        if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins)) reply.header("Access-Control-Allow-Origin", origin);
+        if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins))
+          reply.header("Access-Control-Allow-Origin", origin);
       }
       reply.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
       reply.header(
@@ -562,7 +584,13 @@ export class DaemonApiServer {
   private registerStaticUi(ui: ResolvedUi): void {
     let first = true;
     const mount = (root: string, prefix: string): void => {
-      void this.app.register(fastifyStatic, { root, prefix, wildcard: false, index: ["index.html"], decorateReply: first });
+      void this.app.register(fastifyStatic, {
+        root,
+        prefix,
+        wildcard: false,
+        index: ["index.html"],
+        decorateReply: first,
+      });
       first = false;
     };
     if (ui.remote) {
@@ -588,28 +616,43 @@ export class DaemonApiServer {
 
   private registerErrorHandling(ui: ResolvedUi): void {
     const send = (reply: FastifyReply, m: MappedError): FastifyReply =>
-      reply
-        .code(m.status)
-        .send({ ok: false, error: m.code, message: m.message, ...(m.details !== undefined ? { details: m.details } : {}) });
+      reply.code(m.status).send({
+        ok: false,
+        error: m.code,
+        message: m.message,
+        ...(m.details !== undefined ? { details: m.details } : {}),
+      });
 
     this.app.setErrorHandler((err, _req, reply) => {
       const status = (err as { statusCode?: number }).statusCode;
       if (typeof status === "number" && status >= 400 && status < 500) {
-        return send(reply, { status, code: status === 400 ? "bad_request" : "request_error", message: err instanceof Error ? err.message : String(err) });
+        return send(reply, {
+          status,
+          code: status === 400 ? "bad_request" : "request_error",
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
       return send(reply, mapError(err));
     });
     this.app.setNotFoundHandler((req, reply) => {
       const root = this.spaRootFor(req.method, req.url, ui);
       if (root) return reply.type("text/html; charset=utf-8").sendFile("index.html", root);
-      return send(reply, { status: 404, code: "not_found", message: `Route ${req.method} ${req.url} not found` });
+      return send(reply, {
+        status: 404,
+        code: "not_found",
+        message: `Route ${req.method} ${req.url} not found`,
+      });
     });
   }
 
   private registerRoutes(): void {
     const { app } = this;
     // Liveness probe (watchdogs, deploy scripts): always public, reveals nothing about the appliance state.
-    app.get(HEALTH_PATH, async () => ({ ok: true, status: "ok", uptime_sec: Math.floor((Date.now() - this.startedAt) / 1000) }));
+    app.get(HEALTH_PATH, async () => ({
+      ok: true,
+      status: "ok",
+      uptime_sec: Math.floor((Date.now() - this.startedAt) / 1000),
+    }));
 
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
@@ -635,7 +678,10 @@ export class DaemonApiServer {
       return { ok: true, vpn: await this.vpnAction("connect", country) };
     });
 
-    app.post("/api/v1/vpn/disconnect", async () => ({ ok: true, vpn: await this.vpnAction("disconnect") }));
+    app.post("/api/v1/vpn/disconnect", async () => ({
+      ok: true,
+      vpn: await this.vpnAction("disconnect"),
+    }));
 
     app.post("/api/v1/ambilight/state", async (req) => {
       await this.ambilightAction(parse(ambilightBodySchema, req.body) as AmbilightPatch);
@@ -705,7 +751,12 @@ export class DaemonApiServer {
       // Cross-site WebSocket hijacking guard: browsers always send Origin; with a CORS allow-list only
       // listed origins and the daemon's own UIs (same host) may connect. Non-browser clients send no Origin.
       const origin = firstHeader(req.headers.origin);
-      if (this.corsOrigins !== null && origin !== undefined && !isOriginAllowed(origin, this.corsOrigins) && !isSameOrigin(origin, req.headers.host)) {
+      if (
+        this.corsOrigins !== null &&
+        origin !== undefined &&
+        !isOriginAllowed(origin, this.corsOrigins) &&
+        !isSameOrigin(origin, req.headers.host)
+      ) {
         reject(socket, "403 Forbidden");
         return;
       }

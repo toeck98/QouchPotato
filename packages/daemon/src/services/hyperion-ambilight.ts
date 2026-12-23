@@ -94,7 +94,11 @@ export function parseServerInfo(info: unknown): Omit<AmbilightState, "reachable"
   const enabled = all && led;
 
   let brightness = 100;
-  if (Array.isArray(info.adjustment) && isObj(info.adjustment[0]) && typeof info.adjustment[0].brightness === "number") {
+  if (
+    Array.isArray(info.adjustment) &&
+    isObj(info.adjustment[0]) &&
+    typeof info.adjustment[0].brightness === "number"
+  ) {
     brightness = Math.max(0, Math.min(100, info.adjustment[0].brightness));
   }
 
@@ -230,7 +234,10 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
   // ---- JSON-RPC -----------------------------------------------------------
 
   private headers(): Record<string, string> {
-    const h: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
+    const h: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
     if (this.cfg.token !== "") {
       h.Authorization = this.authScheme === "bearer" ? `Bearer ${this.cfg.token}` : `token ${this.cfg.token}`;
     }
@@ -259,7 +266,10 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     }
     if (!isObj(json)) throw new HyperionError("rpc_error", "Hyperion returned an unexpected response");
     if (json.success === false) {
-      throw new HyperionError("rpc_error", `Hyperion ${String(body.command)} failed: ${String(json.error ?? "unknown error")}`);
+      throw new HyperionError(
+        "rpc_error",
+        `Hyperion ${String(body.command)} failed: ${String(json.error ?? "unknown error")}`,
+      );
     }
     return json;
   }
@@ -278,7 +288,8 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
   }
 
   async switchInstance(instance: number): Promise<void> {
-    if (!Number.isInteger(instance) || instance < 0) throw new HyperionError("invalid_argument", "instance must be an integer >= 0");
+    if (!Number.isInteger(instance) || instance < 0)
+      throw new HyperionError("invalid_argument", "instance must be an integer >= 0");
     await this.rpc({ command: "instance", subcommand: "switchTo", instance });
     this.instanceSelected = true;
   }
@@ -342,7 +353,12 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
         if (!name) throw new HyperionError("invalid_argument", "mode 'effect' requires an effect name");
         await this.sendComponent("ALL", true);
         await this.sendComponent("LEDDEVICE", true);
-        await this.rpc({ command: "effect", effect: { name }, priority: HYPERION_PRIORITY, origin: ORIGIN });
+        await this.rpc({
+          command: "effect",
+          effect: { name },
+          priority: HYPERION_PRIORITY,
+          origin: ORIGIN,
+        });
         break;
       }
       case "off":
@@ -405,7 +421,10 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     this.saved = null;
     // An effect whose name Hyperion did not report cannot be restarted: fall back to plain "LEDs on".
     if (saved && saved.mode !== "off" && (saved.mode !== "effect" || saved.effect)) {
-      await this.setMode(saved.mode, { effect: saved.effect ?? undefined, color_rgb: saved.color ?? undefined });
+      await this.setMode(saved.mode, {
+        effect: saved.effect ?? undefined,
+        color_rgb: saved.color ?? undefined,
+      });
     } else {
       await this.setEnabled(true);
     }

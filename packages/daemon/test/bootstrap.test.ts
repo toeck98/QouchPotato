@@ -31,7 +31,13 @@ function testConfig() {
 describe("createDaemon (simulate mode)", () => {
   const daemons: QouchPotatoDaemon[] = [];
   const make = (opts: CreateDaemonOptions = {}) => {
-    const d = createDaemon({ config: testConfig(), simulate: true, logger: quietLogger, staticUi: {}, ...opts });
+    const d = createDaemon({
+      config: testConfig(),
+      simulate: true,
+      logger: quietLogger,
+      staticUi: {},
+      ...opts,
+    });
     daemons.push(d);
     return d;
   };
@@ -111,15 +117,17 @@ describe("createDaemon (simulate mode)", () => {
 
   describe("global action wiring", () => {
     const sources = {
-      "InputRouter": (d: QouchPotatoDaemon, a: string) => d.inputRouter.emit("action", a as never, "remote_key"),
-      "CEC": (d: QouchPotatoDaemon, a: string) => d.cec.emit("action", a as never, "CEC_TEST"),
+      InputRouter: (d: QouchPotatoDaemon, a: string) => d.inputRouter.emit("action", a as never, "remote_key"),
+      CEC: (d: QouchPotatoDaemon, a: string) => d.cec.emit("action", a as never, "CEC_TEST"),
     };
 
     for (const [name, emit] of Object.entries(sources)) {
       describe(`via ${name}`, () => {
         const setup = () => {
           const d = make();
-          const launch = vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "launcher", started: false, focused: true } as never);
+          const launch = vi
+            .spyOn(d.appManager, "launch")
+            .mockResolvedValue({ app: "launcher", started: false, focused: true } as never);
           const toggle = vi.spyOn(d.hyperion, "toggle").mockResolvedValue(null);
           return { d, launch, toggle };
         };
@@ -165,7 +173,9 @@ describe("createDaemon (simulate mode)", () => {
 
     it("routes remote keys (colour buttons) from the REST API to actions", async () => {
       const d = make();
-      const launch = vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "youtube", started: true, focused: true } as never);
+      const launch = vi
+        .spyOn(d.appManager, "launch")
+        .mockResolvedValue({ app: "youtube", started: true, focused: true } as never);
       const info = await d.start();
       const res = await fetch(`${info.url}/api/v1/input/key`, {
         method: "POST",
@@ -178,7 +188,9 @@ describe("createDaemon (simulate mode)", () => {
 
     it("forwards hotkey events (e.g. VK_F12) as actions", () => {
       const d = make();
-      const launch = vi.spyOn(d.appManager, "launch").mockResolvedValue({ app: "launcher", started: false, focused: true } as never);
+      const launch = vi
+        .spyOn(d.appManager, "launch")
+        .mockResolvedValue({ app: "launcher", started: false, focused: true } as never);
       const vkF12 = 0x7b;
       expect(d.hotkeyListener.handleKeyEvent({ vk: vkF12, down: true }).intercepted).toBe(true);
       expect(launch).toHaveBeenCalledWith("launcher");

@@ -55,7 +55,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function setup(keys: Record<string, string> = defaultConfig().keymaps.global_intercept_keys, opts: { pollIntervalMs?: number } = {}) {
+function setup(
+  keys: Record<string, string> = defaultConfig().keymaps.global_intercept_keys,
+  opts: { pollIntervalMs?: number } = {},
+) {
   const listener = new GlobalHotkeyListener(keys);
   const api = new FakeHotkeyApi();
   const adapter = new Win32GlobalHotkeyAdapter(listener, { api, ...opts });
@@ -124,7 +127,10 @@ describe("Win32GlobalHotkeyAdapter", () => {
 
     api.press(VK.VK_BROWSER_HOME);
     expect(adapter.poll()).toBe(1);
-    expect(spy.mock.calls).toEqual([[{ vk: VK.VK_BROWSER_HOME, down: true }], [{ vk: VK.VK_BROWSER_HOME, down: false }]]);
+    expect(spy.mock.calls).toEqual([
+      [{ vk: VK.VK_BROWSER_HOME, down: true }],
+      [{ vk: VK.VK_BROWSER_HOME, down: false }],
+    ]);
     expect(actions).toEqual([ACTION_SWITCH_TO_LAUNCHER]);
     expect(hotkeys).toEqual([{ vk: VK.VK_BROWSER_HOME, name: "VK_BROWSER_HOME", action: ACTION_SWITCH_TO_LAUNCHER }]);
   });
@@ -343,7 +349,10 @@ describe("createKoffiWin32HotkeyApi", () => {
     expect(api.RegisterHotKey(HOTKEY_ID_BASE, MOD.NOREPEAT, VK.VK_BROWSER_HOME)).toBe(true);
     expect(api.RegisterHotKey(HOTKEY_ID_BASE + 1, MOD.NOREPEAT, VK.VK_F12)).toBe(false);
     expect(api.UnregisterHotKey(HOTKEY_ID_BASE)).toBe(true);
-    expect(calls[0]).toEqual({ fn: "RegisterHotKey", args: [null, HOTKEY_ID_BASE, MOD.NOREPEAT, VK.VK_BROWSER_HOME] });
+    expect(calls[0]).toEqual({
+      fn: "RegisterHotKey",
+      args: [null, HOTKEY_ID_BASE, MOD.NOREPEAT, VK.VK_BROWSER_HOME],
+    });
     expect(calls[2]).toEqual({ fn: "UnregisterHotKey", args: [null, HOTKEY_ID_BASE] });
   });
 
@@ -353,8 +362,15 @@ describe("createKoffiWin32HotkeyApi", () => {
       const api = createKoffiWin32HotkeyApi("win32", () => koffi, ptr);
       expect(api.PeekHotkeyMessage()).toBeNull();
       pending.push(encodeHotkeyMessage({ id: HOTKEY_ID_BASE + 2, vk: VK.VK_F10, modifiers: MOD.NOREPEAT }, ptr));
-      expect(api.PeekHotkeyMessage()).toEqual({ id: HOTKEY_ID_BASE + 2, vk: VK.VK_F10, modifiers: MOD.NOREPEAT });
-      expect(calls.at(-1)).toEqual({ fn: "PeekMessageW", args: [null, WM_HOTKEY, WM_HOTKEY, PM_REMOVE] });
+      expect(api.PeekHotkeyMessage()).toEqual({
+        id: HOTKEY_ID_BASE + 2,
+        vk: VK.VK_F10,
+        modifiers: MOD.NOREPEAT,
+      });
+      expect(calls.at(-1)).toEqual({
+        fn: "PeekMessageW",
+        args: [null, WM_HOTKEY, WM_HOTKEY, PM_REMOVE],
+      });
     }
   });
 
@@ -363,7 +379,9 @@ describe("createKoffiWin32HotkeyApi", () => {
     const listener = new GlobalHotkeyListener({ VK_BROWSER_HOME: ACTION_SWITCH_TO_LAUNCHER });
     const actions: string[] = [];
     listener.on("action", (a) => actions.push(a));
-    const adapter = new Win32GlobalHotkeyAdapter(listener, { api: () => createKoffiWin32HotkeyApi("win32", () => koffi) });
+    const adapter = new Win32GlobalHotkeyAdapter(listener, {
+      api: () => createKoffiWin32HotkeyApi("win32", () => koffi),
+    });
     adapters.push(adapter);
     const [reg] = adapter.start().registered;
     pending.push(encodeHotkeyMessage({ id: reg!.id, vk: VK.VK_BROWSER_HOME, modifiers: MOD.NOREPEAT }));
