@@ -12,6 +12,7 @@ import {
   type VpnMode,
 } from "./constants.js";
 import type { Equals } from "./type-utils.js";
+import { type UpdateStatusDto, updateStatusSchema } from "./updates.js";
 
 /**
  * Daemon state DTO: `GET /api/v1/state`, v1 `STATE_UPDATED.payload`, v2 `SNAPSHOT.state` (+ `PATCH` ops on it).
@@ -94,6 +95,11 @@ export interface SystemState {
   vpn: VpnState;
   ambilight: AmbilightState;
   bluetooth?: BluetoothState;
+  /**
+   * Self-update status (daemons ≥ 0.3, PR 15). Absent until the update service published its first status and on
+   * older daemons; drives Home Assistant's `update` entity and the launcher's update banner.
+   */
+  updates?: UpdateStatusDto;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -171,6 +177,7 @@ export const systemStateSchema = z.object({
   vpn: vpnStateSchema,
   ambilight: ambilightStateSchema,
   bluetooth: bluetoothStateSchema.optional(),
+  updates: updateStatusSchema.optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

@@ -35,19 +35,99 @@ public sealed class BrokerDispatcherTests : IDisposable
     }
 
     [Fact]
-    public async Task Accepts_update_apply_inside_the_staging_root()
+    public async Task Accepts_update_apply_with_version_and_pid()
     {
-        var package = Path.Combine(_staging.Path, "qouchpotato-v1.0.0.zip");
-        var sha = TestSupport.RandomSha256Hex().ToUpperInvariant();
-        var line = JsonLine(9, "update_apply", ("packagePath", package), ("sha256", sha));
-
-        var response = await _dispatcher.DispatchLineAsync(line);
+        var response = await _dispatcher.DispatchLineAsync("{\"id\":9,\"command\":\"update_apply\",\"version\":\"1.2.3\",\"pid\":4242}");
 
         Assert.True(response.Ok, response.Error?.Message);
         var command = Assert.Single(_handler.Commands);
         Assert.Equal(BrokerCommandKind.UpdateApply, command.Kind);
-        Assert.Equal(package, command.PackagePath);
-        Assert.Equal(sha.ToLowerInvariant(), command.Sha256);
+        Assert.Equal("1.2.3", command.Version);
+        Assert.Equal(4242, command.Pid);
+        Assert.Null(command.Profile);
+    }
+
+    [Theory]
+    [InlineData("\"version\":\"v1.2.3\",\"pid\":1")]
+    [InlineData("\"version\":\"1.2.3-beta.1\",\"pid\":1")]
+    [InlineData("\"version\":\"1.2\",\"pid\":1")]
+    [InlineData("\"version\":\"1.2.3 \",\"pid\":1")]
+    [InlineData("\"version\":\"1.2.3\\n\",\"pid\":1")]
+    [InlineData("\"version\":\"1.2.3;calc\",\"pid\":1")]
+    [InlineData("\"version\":\"..\\\\..\\\\x\",\"pid\":1")]
+    [InlineData("\"version\":\"1234567.0.0\",\"pid\":1")]
+    [InlineData("\"version\":\"\",\"pid\":1")]
+    [InlineData("\"pid\":1")]
+    [InlineData("\"version\":\"1.2.3\"")]
+    [InlineData("\"version\":\"1.2.3\",\"pid\":0")]
+    [InlineData("\"version\":\"1.2.3\",\"pid\":-5")]
+    [InlineData("\"version\":\"1.2.3\",\"pid\":4294967296")]
+    [InlineData("\"version\":\"1.2.3\",\"pid\":1,\"profile\":\"de\"")]
+    public async Task Rejects_invalid_update_apply_parameters(string fields)
+    {
+        var response = await _dispatcher.DispatchLineAsync("{\"id\":4,\"command\":\"update_apply\"," + fields + "}");
+
+        Assert.False(response.Ok);
+        Assert.Equal(RpcErrorCodes.InvalidParams, response.Error?.Code);
+        Assert.Empty(_handler.Commands);
+    }
+
+    [Theory]
+    [InlineData("{\"id\":1,\"command\":\"update_apply\",\"version\":\"1.2.3\",\"pid\":\"42\"}")]
+    [InlineData("{\"id\":1,\"command\":\"update_apply\",\"version\":\"1.2.3\",\"pid\":1.5}")]
+    [InlineData("{\"id\":1,\"command\":\"update_apply\",\"version\":1,\"pid\":1}")]
+    [InlineData("{\"id\":1,\"command\":\"update_apply\",\"packagePath\":\"C:\\\\x.zip\",\"sha256\":\"00\"}")]
+    [InlineData("{\"id\":1,\"command\":\"update_apply\",\"version\":\"1.2.3\",\"pid\":1,\"exe\":\"cmd.exe\"}")]
+    public async Task Rejects_malformed_or_legacy_update_apply_requests(string line)
+    {
+        var response = await _dispatcher.DispatchLineAsync(line);
+
+        Assert.False(response.Ok);
+        Assert.Equal(RpcErrorCodes.ParseError, response.Error?.Code);
+        Assert.Empty(_handler.Commands);
+    }
+
+    [Theory]
+    [InlineData("{\"id\":1,\"command\":\"vpn_status\",\"version\":\"1.2.3\"}")]
+    [InlineData("{\"id\":1,\"command\":\"service_status\",\"pid\":1}")]
+    [InlineData("{\"id\":1,\"command\":\"vpn_connect\",\"profile\":\"de\",\"version\":\"1.2.3\"}")]
+    public async Task Rejects_update_fields_on_other_commands(string line)
+    {
+        var response = await _dispatcher.DispatchLineAsync(line);
+
+        Assert.Equal(RpcErrorCodes.InvalidParams, response.Error?.Code);
+        Assert.Empty(_handler.Commands);
+    }
+
+    [Fact]
+    public async Task Default_handler_delegates_update_apply_to_the_launcher()
+    {
+        var service = new RecordingUpdateService();
+        var dispatcher = new BrokerCommandDispatcher(
+            new DefaultBrokerCommandHandler("test", service),
+            new BrokerValidationOptions { UpdateStagingRoot = _staging.Path });
+
+        var response = await dispatcher.DispatchLineAsync("{\"id\":7,\"command\":\"update_apply\",\"version\":\"2.0.1\",\"pid\":31337}");
+
+        Assert.True(response.Ok, response.Error?.Message);
+        Assert.Equal(("2.0.1", 31337), Assert.Single(service.Calls));
+        var result = response.Result!.Value;
+        Assert.True(result.GetProperty("accepted").GetBoolean());
+        Assert.Equal(service.RunId, result.GetProperty("runId").GetString());
+        Assert.Equal(777, result.GetProperty("updaterPid").GetInt32());
+    }
+
+    [Fact]
+    public async Task Default_handler_without_launcher_refuses_update_apply()
+    {
+        var dispatcher = new BrokerCommandDispatcher(
+            new DefaultBrokerCommandHandler("test"),
+            new BrokerValidationOptions { UpdateStagingRoot = _staging.Path });
+
+        var response = await dispatcher.DispatchLineAsync("{\"id\":7,\"command\":\"update_apply\",\"version\":\"2.0.1\",\"pid\":1}");
+
+        Assert.False(response.Ok);
+        Assert.Equal(RpcErrorCodes.NotSupported, response.Error?.Code);
     }
 
     [Theory]
@@ -115,34 +195,26 @@ public sealed class BrokerDispatcherTests : IDisposable
     }
 
     [Fact]
-    public async Task Rejects_invalid_update_paths()
+    public void Staging_path_check_rejects_paths_outside_or_unnormalised()
     {
-        var sha = TestSupport.RandomSha256Hex();
-        var outside = Path.Combine(Path.GetTempPath(), "elsewhere", "pkg.zip");
-        var traversal = _staging.Path + Path.DirectorySeparatorChar + ".." + Path.DirectorySeparatorChar + "pkg.zip";
-        var notZip = Path.Combine(_staging.Path, "payload.exe");
+        var inside = Path.Combine(_staging.Path, "run", "abc", "qp-updater.exe");
         string[] invalid =
         [
-            outside,
-            traversal,
-            notZip,
-            "relative/pkg.zip",
-            @"\\server\share\pkg.zip",
-            "//server/share/pkg.zip",
-            Path.Combine(_staging.Path, "pkg.zip:evil"),
-            Path.Combine(_staging.Path, "pkg\n.zip"),
+            Path.Combine(Path.GetTempPath(), "elsewhere", "qp-updater.exe"),
+            _staging.Path + Path.DirectorySeparatorChar + ".." + Path.DirectorySeparatorChar + "qp-updater.exe",
+            "relative/qp-updater.exe",
+            @"\\server\share\qp-updater.exe",
+            "//server/share/qp-updater.exe",
+            Path.Combine(_staging.Path, "qp-updater.exe:evil"),
+            Path.Combine(_staging.Path, "qp\n-updater.exe"),
+            _staging.Path,
         ];
 
+        Assert.True(BrokerRequestValidator.IsSafeStagingPath(inside, _staging.Path, out var error), error);
         foreach (var path in invalid)
         {
-            var response = await _dispatcher.DispatchLineAsync(JsonLine(4, "update_apply", ("packagePath", path), ("sha256", sha)));
-            Assert.Equal(RpcErrorCodes.InvalidParams, response.Error?.Code);
+            Assert.False(BrokerRequestValidator.IsSafeStagingPath(path, _staging.Path, out _), path);
         }
-
-        var badSha = await _dispatcher.DispatchLineAsync(
-            JsonLine(5, "update_apply", ("packagePath", Path.Combine(_staging.Path, "pkg.zip")), ("sha256", "abc")));
-        Assert.Equal(RpcErrorCodes.InvalidParams, badSha.Error?.Code);
-        Assert.Empty(_handler.Commands);
     }
 
     [Fact]
@@ -201,7 +273,7 @@ public sealed class BrokerDispatcherTests : IDisposable
     {
         var properties = typeof(BrokerRequest).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
 
-        Assert.Equal(new[] { "Command", "Id", "PackagePath", "Profile", "Sha256" }, properties);
+        Assert.Equal(new[] { "Command", "Id", "Pid", "Profile", "Version" }, properties);
         Assert.Equal(6, BrokerCommands.All.Count);
         Assert.Equal(6, Enum.GetValues<BrokerCommandKind>().Length);
     }
@@ -240,6 +312,19 @@ public sealed class BrokerDispatcherTests : IDisposable
             Commands.Add(command);
             using var doc = JsonDocument.Parse("{\"handled\":true}");
             return Task.FromResult(doc.RootElement.Clone());
+        }
+    }
+
+    private sealed class RecordingUpdateService : IUpdateApplyService
+    {
+        public string RunId { get; } = Guid.NewGuid().ToString("N");
+
+        public List<(string Version, int Pid)> Calls { get; } = [];
+
+        public BrokerUpdateApplyResult Apply(string version, int pid)
+        {
+            Calls.Add((version, pid));
+            return new BrokerUpdateApplyResult { Accepted = true, RunId = RunId, UpdaterPid = 777 };
         }
     }
 

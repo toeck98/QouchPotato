@@ -29,7 +29,6 @@ export const BROKER_MAX_LINE_BYTES = 1024 * 1024;
 
 /** Tunnel/profile names accepted by `vpn_connect` (`BrokerRequestValidator.IsValidProfileName`). */
 export const BROKER_PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const SHA256_PATTERN = /^[0-9a-fA-F]{64}$/;
 
 /** Broker error codes (`RpcErrorCodes`) plus client-local ones. */
 export type BrokerErrorCode =
@@ -90,15 +89,24 @@ export interface BrokerVpnStatus {
 /** Result of `firewall_status` (shape owned by the broker; passed through). */
 export type BrokerFirewallStatus = Record<string, unknown>;
 
-/** Staged update package for `update_apply` (must live in the broker's update staging directory). */
+/**
+ * `update_apply` (PR 15): the broker copies its own `qp-updater.exe` into the protected staging directory
+ * (`<dataDir>\updates\run\<guid>\`) and starts it detached (no kill-on-close job). The updater then downloads,
+ * verifies (SHA256SUMS.txt + Authenticode) and installs release `version` itself – the daemon never hands over a
+ * path, URL or executable.
+ */
 export interface BrokerUpdateApplyRequest {
-  /** Absolute, normalised path of a `.zip` under `%ProgramData%\QouchPotato\updates`. */
-  packagePath: string;
-  /** Expected SHA-256 of the package (64 hex characters). */
-  sha256: string;
+  /** Target release, strict `MAJOR.MINOR.PATCH` (no `v`, no pre-release). */
+  version: string;
+  /** PID of the daemon the updater waits for (it never terminates it). */
+  pid: number;
 }
 
+/** Result of `update_apply`: `{ accepted: true, runId, updaterPid }` (unknown fields are passed through). */
 export type BrokerUpdateApplyResult = Record<string, unknown>;
+
+/** `update_apply.version`: exactly what `Qp.Broker` accepts. */
+export const BROKER_UPDATE_VERSION_PATTERN = /^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/;
 
 export interface BrokerClient {
   /** True if the broker answers `service_status` right now. Never throws. */
@@ -112,7 +120,7 @@ export interface BrokerClient {
   getFirewallStatus(): Promise<BrokerFirewallStatus>;
   /** Status of a service the broker reports on – currently only the broker itself ({@link BROKER_SERVICE_NAME}). */
   getServiceStatus(serviceName?: string): Promise<BrokerServiceStatus>;
-  /** Asks the broker to verify and apply a staged update package. */
+  /** Asks the broker to start the native updater for release `version` (see {@link BrokerUpdateApplyRequest}). */
   requestUpdateApply(request?: BrokerUpdateApplyRequest): Promise<BrokerUpdateApplyResult>;
   /** Aborts pending requests; later calls reject with `closed`. Idempotent. */
   close(): Promise<void>;
@@ -130,17 +138,14 @@ function validateProfile(target: unknown): string {
 }
 
 function validateUpdateRequest(request: BrokerUpdateApplyRequest | undefined): BrokerUpdateApplyRequest {
-  if (!request || typeof request.packagePath !== "string" || request.packagePath.trim() === "") {
-    throw new BrokerError("invalid_params", "update_apply needs the path of a staged update package.");
+  // Same checks as the broker (`BrokerRequestValidator`), which re-validates everything anyway.
+  if (!request || typeof request.version !== "string" || !BROKER_UPDATE_VERSION_PATTERN.test(request.version)) {
+    throw new BrokerError("invalid_params", "update_apply needs a release version MAJOR.MINOR.PATCH.");
   }
-  if (typeof request.sha256 !== "string" || !SHA256_PATTERN.test(request.sha256)) {
-    throw new BrokerError("invalid_params", "sha256 must be 64 hexadecimal characters.");
+  if (!Number.isSafeInteger(request.pid) || request.pid < 1 || request.pid > 0x7fffffff) {
+    throw new BrokerError("invalid_params", "update_apply needs the positive PID of the daemon.");
   }
-  // Same cheap pre-checks as the broker (it re-validates everything, incl. the staging root).
-  if (!request.packagePath.toLowerCase().endsWith(".zip") || /[\p{Cc}"*?<>|]/u.test(request.packagePath)) {
-    throw new BrokerError("invalid_params", "Invalid update package path.");
-  }
-  return { packagePath: request.packagePath, sha256: request.sha256.toLowerCase() };
+  return { version: request.version, pid: request.pid };
 }
 
 function validateServiceName(serviceName: string | undefined): void {
@@ -279,15 +284,19 @@ export class NamedPipeBrokerClient implements BrokerClient {
   }
 
   async requestUpdateApply(request?: BrokerUpdateApplyRequest): Promise<BrokerUpdateApplyResult> {
-    const { packagePath, sha256 } = validateUpdateRequest(request);
-    return asRecord(await this.send("update_apply", { packagePath, sha256 }), "update_apply");
+    const { version, pid } = validateUpdateRequest(request);
+    return asRecord(await this.send("update_apply", { version, pid }), "update_apply");
   }
 
   /**
    * Sends one whitelisted command with its fields and resolves with the broker's `result`. Unknown commands and
    * requests above the broker's 16 KiB limit are rejected locally (`method_not_found` / `request_too_large`).
    */
-  send(command: string, fields: Record<string, string> = {}, timeoutMs = this.requestTimeoutMs): Promise<unknown> {
+  send(
+    command: string,
+    fields: Record<string, string | number> = {},
+    timeoutMs = this.requestTimeoutMs,
+  ): Promise<unknown> {
     if (this.closed) return Promise.reject(new BrokerError("closed", "Broker client is closed."));
     if (!(BROKER_COMMANDS as readonly string[]).includes(command)) {
       return Promise.reject(new BrokerError("method_not_found", `Unknown broker command "${command}".`));
@@ -430,7 +439,7 @@ export interface SimulatedBrokerOptions {
 
 export interface SimulatedBrokerCall {
   command: BrokerCommand;
-  fields: Record<string, string>;
+  fields: Record<string, string | number>;
 }
 
 /**
@@ -505,16 +514,16 @@ export class SimulatedBrokerClient implements BrokerClient {
   }
 
   async requestUpdateApply(request?: BrokerUpdateApplyRequest): Promise<BrokerUpdateApplyResult> {
-    const { packagePath, sha256 } = validateUpdateRequest(request);
-    this.guard("update_apply", { packagePath, sha256 });
-    return { accepted: true, packagePath };
+    const { version, pid } = validateUpdateRequest(request);
+    this.guard("update_apply", { version, pid });
+    return { accepted: true, runId: "00000000000000000000000000000000", updaterPid: 0 };
   }
 
   async close(): Promise<void> {
     this.closed = true;
   }
 
-  private guard(command: BrokerCommand, fields: Record<string, string> = {}): void {
+  private guard(command: BrokerCommand, fields: Record<string, string | number> = {}): void {
     if (this.closed) throw new BrokerError("closed", "Broker client is closed.");
     if (!this.available) throw new BrokerError("unavailable", "Simulated broker is not available.");
     this.calls.push({ command, fields });

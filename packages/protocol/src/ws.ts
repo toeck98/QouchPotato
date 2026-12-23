@@ -148,6 +148,10 @@ export const REQUEST_METHODS = [
   "vpn.connect",
   "vpn.disconnect",
   "ambilight.set",
+  /** PR 15 self-update: all three are strictly parameterless (`params` absent or `{}`). */
+  "updates.check",
+  "updates.install",
+  "updates.cancel",
 ] as const;
 export type RequestMethod = (typeof REQUEST_METHODS)[number];
 

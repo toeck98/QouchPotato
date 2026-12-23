@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Qp.Common.Rpc;
-using Qp.Common.Security;
+using Qp.Common.Updater;
 
 namespace Qp.Common.Broker;
 
@@ -87,11 +87,27 @@ public sealed class BrokerRequest
     /// <summary><c>vpn_connect</c> only: tunnel/profile name (see <see cref="BrokerRequestValidator.IsValidProfileName"/>).</summary>
     public string? Profile { get; set; }
 
-    /// <summary><c>update_apply</c> only: absolute path of a staged <c>.zip</c> under the update staging root.</summary>
-    public string? PackagePath { get; set; }
+    /// <summary>
+    /// <c>update_apply</c> only: release version to install (<c>MAJOR.MINOR.PATCH</c>, see
+    /// <see cref="Qp.Common.Updater.UpdateVersionFormat"/>). The broker never accepts a path or URL: the updater
+    /// resolves the installer from the fixed release repository itself.
+    /// </summary>
+    public string? Version { get; set; }
 
-    /// <summary><c>update_apply</c> only: expected SHA-256 of <see cref="PackagePath"/> (64 hex characters).</summary>
-    public string? Sha256 { get; set; }
+    /// <summary><c>update_apply</c> only: PID of the daemon the updater waits for (it is never terminated).</summary>
+    public long? Pid { get; set; }
+}
+
+/// <summary>Result of <c>update_apply</c>: the updater was copied into protected staging and started detached.</summary>
+public sealed class BrokerUpdateApplyResult
+{
+    public bool Accepted { get; set; }
+
+    /// <summary>Run id (<c>updates\run\&lt;runId&gt;\qp-updater.exe</c>, GUID "N" format).</summary>
+    public string RunId { get; set; } = "";
+
+    /// <summary>PID of the detached <c>qp-updater</c> process.</summary>
+    public int UpdaterPid { get; set; }
 }
 
 public sealed class BrokerResponse
@@ -124,12 +140,15 @@ public sealed record ValidatedBrokerCommand(
     long Id,
     BrokerCommandKind Kind,
     string? Profile = null,
-    string? PackagePath = null,
-    string? Sha256 = null);
+    string? Version = null,
+    int? Pid = null);
 
 public sealed class BrokerValidationOptions
 {
-    /// <summary>Directory that staged update packages must live in (absolute).</summary>
+    /// <summary>
+    /// Protected update directory (<c>&lt;dataDir&gt;\updates</c>, writable by SYSTEM/Administrators only). The
+    /// update run launcher copies <c>qp-updater.exe</c> into <c>run\&lt;guid&gt;\</c> below it.
+    /// </summary>
     public required string UpdateStagingRoot { get; init; }
 
     /// <summary>Default: <c>%ProgramData%\QouchPotato\updates</c>.</summary>
@@ -188,7 +207,7 @@ public static partial class BrokerRequestValidator
         switch (kind)
         {
             case BrokerCommandKind.VpnConnect:
-                if (request.PackagePath is not null || request.Sha256 is not null)
+                if (request.Version is not null || request.Pid is not null)
                 {
                     return UnexpectedFields(kind);
                 }
@@ -208,22 +227,24 @@ public static partial class BrokerRequestValidator
                     return UnexpectedFields(kind);
                 }
 
-                if (!IsValidUpdatePackagePath(request.PackagePath, options.UpdateStagingRoot, out var pathError))
+                if (!UpdateVersionFormat.IsValid(request.Version))
                 {
-                    return BrokerValidationResult.Fail(RpcErrorCodes.InvalidParams, $"Invalid update package path: {pathError}");
+                    return BrokerValidationResult.Fail(
+                        RpcErrorCodes.InvalidParams,
+                        "version must be MAJOR.MINOR.PATCH (digits only, no 'v', no pre-release).");
                 }
 
-                if (!Sha256SumsParser.IsSha256Hex(request.Sha256))
+                if (request.Pid is not { } pid || pid < 1 || pid > int.MaxValue)
                 {
-                    return BrokerValidationResult.Fail(RpcErrorCodes.InvalidParams, "sha256 must be 64 hexadecimal characters.");
+                    return BrokerValidationResult.Fail(RpcErrorCodes.InvalidParams, "pid must be a positive integer.");
                 }
 
                 return new BrokerValidationResult(
-                    new ValidatedBrokerCommand(id, kind, PackagePath: request.PackagePath, Sha256: request.Sha256!.ToLowerInvariant()),
+                    new ValidatedBrokerCommand(id, kind, Version: request.Version, Pid: (int)pid),
                     null);
 
             default:
-                if (request.Profile is not null || request.PackagePath is not null || request.Sha256 is not null)
+                if (request.Profile is not null || request.Version is not null || request.Pid is not null)
                 {
                     return UnexpectedFields(kind);
                 }
@@ -234,9 +255,10 @@ public static partial class BrokerRequestValidator
 
     /// <summary>
     /// Absolute, local (no UNC / device paths), already normalised (no <c>.</c>/<c>..</c> segments), no alternate
-    /// data streams, <c>.zip</c> extension and located strictly inside <paramref name="stagingRoot"/>.
+    /// data streams and located strictly inside <paramref name="stagingRoot"/>. The update run launcher checks the
+    /// path it copies <c>qp-updater.exe</c> to with this before anything is written.
     /// </summary>
-    public static bool IsValidUpdatePackagePath(string? path, string stagingRoot, out string? error)
+    public static bool IsSafeStagingPath(string? path, string stagingRoot, out string? error)
     {
         error = null;
         if (string.IsNullOrEmpty(path) || path.Length > MaxPathLength)
@@ -279,12 +301,6 @@ public static partial class BrokerRequestValidator
         if (!string.Equals(Path.GetFullPath(path), path, comparison))
         {
             error = "path must be normalised (no '.' or '..' segments).";
-            return false;
-        }
-
-        if (!string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase))
-        {
-            error = "only .zip packages are accepted.";
             return false;
         }
 

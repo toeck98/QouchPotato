@@ -84,6 +84,8 @@ $issLines = @($iss -split "`r?`n" | ForEach-Object { $_.Trim() })
 foreach ($directive in @(
         'PrivilegesRequired=lowest',
         'PrivilegesRequiredOverridesAllowed=commandline dialog',
+        'UsePreviousPrivileges=yes',
+        'UsePreviousAppDir=yes',
         'DefaultDirName={autopf}\QouchPotato',
         'CloseApplications=no',
         'RestartApplications=no',
@@ -123,6 +125,11 @@ It 'system mode: service, firewall (private/domain only), restrictive ACLs; unin
         Assert-True ($iss.Contains($needle)) ('missing: ' + $needle)
     }
     Assert-True (-not ($iss -match 'profile=(any|public)')) 'firewall rule must not cover the public profile'
+}
+It 'upgrades keep mode and data dir (self-update): previous install.json data_dir, no silent per-user shadow install' {
+    foreach ($needle in @('PreviousInstallJsonDataDir()', "'SystemInstallExists'", 'WizardSilent and not IsAdminInstallMode', "'{param:DATADIR|}'")) {
+        Assert-True ($iss.Contains($needle)) ('missing: ' + $needle)
+    }
 }
 
 Write-Host '== PowerShell sources'

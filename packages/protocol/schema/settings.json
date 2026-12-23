@@ -283,7 +283,7 @@
         },
         "check_interval_hours": {
           "default": 24,
-          "maximum": 168,
+          "maximum": 720,
           "minimum": 1,
           "type": "integer"
         },

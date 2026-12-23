@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using Qp.Common.Json;
 using Qp.Common.Security;
+using Qp.Common.Updater;
 
 namespace Qp.Updater;
 
@@ -13,8 +14,12 @@ namespace Qp.Updater;
 /// qp-updater --version
 /// qp-updater check --current 0.2.4
 /// qp-updater apply --current 0.2.4 --install-dir "C:\Program Files\QouchPotato\app" --pid 4242 [--exit-timeout 60]
+/// qp-updater install --install-dir "C:\Program Files\QouchPotato" --target 0.3.0 --pid 4242 [--exit-timeout 60]
 /// </code>
-/// The result is written to stdout as one JSON object (<c>UpdateStatusReport</c>); logs go to stderr.
+/// <c>install</c> is started by the broker (system mode) or the Windows helper (user mode) from a private copy in
+/// <c>&lt;dataDir&gt;\updates\run\&lt;id&gt;\</c>; the install mode and data directory are read from
+/// <c>&lt;install-dir&gt;\install.json</c> only. The result is written to stdout as one JSON object
+/// (<c>UpdateStatusReport</c>); logs go to stderr.
 /// </summary>
 public static class UpdaterProgram
 {
@@ -24,9 +29,11 @@ public static class UpdaterProgram
           qp-updater --version
           qp-updater check --current <version>
           qp-updater apply --current <version> --install-dir <dir> --pid <daemon-pid> [--exit-timeout <seconds>]
+          qp-updater install --install-dir <app-dir> --target <X.Y.Z> --pid <daemon-pid> [--exit-timeout <seconds>]
 
         Releases are resolved from https://github.com/toeck98/QouchPotato only (fixed, HTTPS, allowlisted hosts),
         verified against SHA256SUMS.txt and Authenticode, and applied only after the daemon exited gracefully.
+        Do not run "install" by hand from the app directory: QouchPotato starts it from a private copy.
         """;
 
     public static string Version { get; } =
@@ -63,6 +70,38 @@ public static class UpdaterProgram
         };
 
         using var transport = new HttpClientUpdateTransport(Version);
+        if (args[0] == "install")
+        {
+            if (parsed.InstallDir is not { } appDir || parsed.Target is not { } target || parsed.Pid is not { } daemonPid
+                || parsed.Current is not null)
+            {
+                await Console.Error.WriteLineAsync(Usage).ConfigureAwait(false);
+                return 2;
+            }
+
+            var installer = new InstallerUpdatePipeline(
+                transport,
+                new PlatformAuthenticodeVerifier(),
+                CreateShutdownSignaler(),
+                new ProcessExitWaiter(),
+                new ProcessInstallerRunner(Console.Error),
+                CreateDaemonStarter(),
+                log: Console.Error);
+            installer.StateChanged += state => Console.Error.WriteLine($"[qp-updater] state: {state}");
+            var result = await installer.ApplyAsync(
+                    new InstallerUpdateOptions
+                    {
+                        InstallDirectory = appDir,
+                        TargetVersion = target,
+                        TargetPid = daemonPid,
+                        ExitTimeout = TimeSpan.FromSeconds(parsed.ExitTimeoutSeconds ?? 60),
+                    },
+                    cts.Token)
+                .ConfigureAwait(false);
+            Console.Out.WriteLine(JsonSerializer.Serialize(result.ToReport(result.FromVersion), QpJsonContext.Default.UpdateStatusReport));
+            return result.Succeeded ? 0 : 1;
+        }
+
         var pipeline = new UpdatePipeline(
             transport,
             new PlatformAuthenticodeVerifier(),
@@ -112,6 +151,16 @@ public static class UpdaterProgram
         return new NullShutdownSignaler();
     }
 
+    private static IDaemonStarter CreateDaemonStarter()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new ScheduledTaskDaemonStarter(Console.Error);
+        }
+
+        return new NullDaemonStarter();
+    }
+
     private sealed class ParsedOptions
     {
         public string? Current { get; set; }
@@ -121,6 +170,8 @@ public static class UpdaterProgram
         public int? Pid { get; set; }
 
         public int? ExitTimeoutSeconds { get; set; }
+
+        public string? Target { get; set; }
     }
 
     private static bool TryParseOptions(ReadOnlySpan<string> args, out ParsedOptions parsed, out string? error)
@@ -145,7 +196,10 @@ public static class UpdaterProgram
                 case "--install-dir":
                     parsed.InstallDir = value;
                     break;
-                case "--pid" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var pid):
+                case "--target" when UpdateVersionFormat.IsValid(value):
+                    parsed.Target = value;
+                    break;
+                case "--pid" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid > 0:
                     parsed.Pid = pid;
                     break;
                 case "--exit-timeout" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)

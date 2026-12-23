@@ -39,6 +39,8 @@ async function main(): Promise<void> {
     ...(args.dataDir ? { dataDir: args.dataDir } : {}),
     ...(args.installMode ? { installMode: args.installMode } : {}),
     ...(args.simulate || isSimulateEnv() ? { simulate: true } : {}),
+    // Self-update handoff: the daemon already said BYE and stopped; exiting lets qp-updater install.
+    onUpdateShutdown: () => process.exit(0),
   });
   const log = daemon.logger;
 

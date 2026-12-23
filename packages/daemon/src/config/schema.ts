@@ -83,6 +83,33 @@ export const mediaSchema = z
   })
   .strict();
 
+export const UPDATE_POLICIES = ["enabled", "check_only", "disabled"] as const;
+export type UpdatePolicy = (typeof UPDATE_POLICIES)[number];
+export const DEFAULT_UPDATE_REPO = "toeck98/QouchPotato";
+
+/**
+ * GitHub repository as `owner/name` – never a URL, host or path: the daemon always talks to
+ * `https://api.github.com/repos/<owner>/<name>/releases/latest` and nothing else. Owner: 1–39 letters, digits or
+ * inner hyphens (GitHub rules); name: 1–100 of `[A-Za-z0-9._-]`, not `.` / `..`.
+ */
+export const GITHUB_REPO_PATTERN =
+  /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * Self-update (PR 15). `policy` is an administrator decision and therefore lives in the config, not in the
+ * runtime settings: `enabled` (check + install), `check_only` (check and report, never install), `disabled`.
+ */
+export const updatesConfigSchema = z
+  .object({
+    policy: z.enum(UPDATE_POLICIES).default("enabled"),
+    repo: z
+      .string()
+      .trim()
+      .regex(GITHUB_REPO_PATTERN, 'must be a GitHub repository "owner/name" (no URL)')
+      .default(DEFAULT_UPDATE_REPO),
+  })
+  .strict();
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -185,6 +212,7 @@ export const configSchema = z
       })
       .strict(),
     media: mediaSchema.prefault({}),
+    updates: updatesConfigSchema.prefault({}),
     mqtt: z
       .object({
         enabled: z.boolean(),
@@ -221,18 +249,23 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  * (`server.auth_token`, `server.allow_insecure_no_auth`, `server.cors_origins`, `server.allowed_hosts`,
  * `server.max_ws_per_ip`, `apps.launcher.auto_launch`).
  */
-export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" | "media"> & {
+export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" | "media" | "updates"> & {
   server: ServerConfigInput;
   apps: Omit<QouchPotatoConfig["apps"], "launcher"> & { launcher: z.input<typeof launcherSchema> };
   /** Optional: a missing `media` section (or missing fields in it) falls back to the schema defaults. */
   media?: z.input<typeof mediaSchema>;
+  /** Optional: a missing `updates` section falls back to `{ policy: "enabled", repo: "toeck98/QouchPotato" }`. */
+  updates?: z.input<typeof updatesConfigSchema>;
 };
 
 /** Fills the schema defaults of {@link QouchPotatoConfigInput} without re-validating the rest. */
 export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotatoConfig {
   const media = config.media;
+  // `updates` is security relevant (the repo is part of a URL): always validated, even for configs built in code.
+  const updates = updatesConfigSchema.parse(config.updates ?? {});
   return {
     ...config,
+    updates,
     media: {
       enabled: media?.enabled ?? true,
       poll_interval_ms: media?.poll_interval_ms ?? 2000,

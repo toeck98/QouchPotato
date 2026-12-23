@@ -1,3 +1,4 @@
+import type { UpdateStatusDto } from "@qouchpotato/protocol";
 import type {
   AmbilightState,
   AppId,
@@ -195,6 +196,19 @@ export class StateStore {
 
   updateBluetooth(patch: Partial<BluetoothState>): StateDiff | null {
     return this.update({ bluetooth: patch });
+  }
+
+  /**
+   * Replaces the self-update block (`state.updates`, PR 15). The block is optional – it only exists once the
+   * update service published a status – so it bypasses the strict known-fields check of {@link update}.
+   */
+  setUpdates(updates: UpdateStatusDto): StateDiff | null {
+    if (valuesEqual(this.state.updates, updates)) return null;
+    const previous = this.state;
+    this.state = deepFreeze({ ...previous, updates: clone(updates) } as SystemState);
+    const diff = { updates: clone(updates) } as StateDiff;
+    this.emit({ previous, state: this.state, diff });
+    return diff;
   }
 
   private emit(event: StateChangeEvent): void {

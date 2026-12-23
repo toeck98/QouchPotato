@@ -47,7 +47,25 @@ const HELPER_KEYS = [
   "display_topology",
   "job_objects",
 ] as const;
-const BROKER_KEYS = ["vpn_elevated", "firewall_status", "self_update"] as const;
+const BROKER_KEYS = ["vpn_elevated", "firewall_status"] as const;
+
+/** PR 15: system installs update through the broker, user installs through the helper, dev never. */
+function expectedSelfUpdate(mode: InstallMode, broker: BrokerProbe, helper: HelperProbe) {
+  if (mode === "dev") {
+    return { available: false, reason: CAPABILITY_REASONS.updatesDevMode, source: "install_mode" };
+  }
+  if (mode === "user") {
+    return helper.state === "ok"
+      ? { available: true, source: "win_helper" }
+      : { available: false, reason: CAPABILITY_REASONS.helperUnreachable, source: "win_helper" };
+  }
+  if (broker.state === "ok") return { available: true, source: "broker" };
+  return {
+    available: false,
+    reason: broker.state === "none" ? CAPABILITY_REASONS.brokerNotConfigured : CAPABILITY_REASONS.brokerUnreachable,
+    source: "broker",
+  };
+}
 
 const helperCaps = (overrides: Partial<WinHelperCapabilities> = {}): WinHelperCapabilities => ({
   platform: "win32",
@@ -134,10 +152,12 @@ describe("evaluateCapabilities: matrix", () => {
                 : { available: false, reason: CAPABILITY_REASONS.helperUnreachable, source: "win_helper" },
             );
           }
+          const selfUpdate = expectedSelfUpdate(mode, broker, helper);
+          expect(caps["self_update"]).toEqual(selfUpdate);
           expect(features).toEqual({
             pairing: true,
             broker: broker.state === "ok",
-            self_update: mode === "system" && broker.state === "ok",
+            self_update: selfUpdate.available,
           });
         });
       }
@@ -155,7 +175,7 @@ describe("evaluateCapabilities: matrix", () => {
       helper: helperOk,
       broker: brokerOk,
     });
-    for (const key of [...BROKER_KEYS, ...HELPER_KEYS]) {
+    for (const key of [...BROKER_KEYS, ...HELPER_KEYS, "self_update"]) {
       expect(linux.capabilities[key]).toEqual({
         available: false,
         reason: CAPABILITY_REASONS.windowsOnly,
@@ -171,6 +191,47 @@ describe("evaluateCapabilities: matrix", () => {
     });
     expect(simulated.capabilities["vpn_elevated"]?.available).toBe(true);
     expect(simulated.capabilities["smtc"]?.available).toBe(true);
+    // Simulated runs never install updates.
+    expect(simulated.capabilities["self_update"]).toEqual({
+      available: false,
+      reason: CAPABILITY_REASONS.updatesSimulated,
+      source: "platform",
+    });
+    expect(simulated.features.self_update).toBe(false);
+  });
+
+  it("self_update follows updates.policy (check_only / disabled switch installing off)", () => {
+    const base = { installMode: "system" as const, platform: "win32", helper: helperOk, broker: brokerOk };
+    expect(evaluateCapabilities({ ...base, updatesPolicy: "enabled" }).features.self_update).toBe(true);
+    const checkOnly = evaluateCapabilities({ ...base, updatesPolicy: "check_only" });
+    expect(checkOnly.capabilities["self_update"]).toEqual({
+      available: false,
+      reason: CAPABILITY_REASONS.updatesCheckOnly,
+      source: "policy",
+    });
+    expect(checkOnly.features.self_update).toBe(false);
+    const disabled = evaluateCapabilities({ ...base, installMode: "user", updatesPolicy: "disabled" });
+    expect(disabled.capabilities["self_update"]).toEqual({
+      available: false,
+      reason: CAPABILITY_REASONS.updatesDisabled,
+      source: "policy",
+    });
+    // Other broker capabilities are unaffected by the update policy.
+    expect(checkOnly.capabilities["vpn_elevated"]?.available).toBe(true);
+  });
+
+  it("CapabilityProbe re-reads a dynamic updates policy on every probe", async () => {
+    let policy: "enabled" | "check_only" | "disabled" = "enabled";
+    const probe = new CapabilityProbe({
+      installMode: "system",
+      platform: "win32",
+      broker: new SimulatedBrokerClient(),
+      updatesPolicy: () => policy,
+      cacheTtlMs: 0,
+    });
+    expect((await probe.probe()).features.self_update).toBe(true);
+    policy = "disabled";
+    expect((await probe.probe({ force: true })).features.self_update).toBe(false);
   });
 
   it("distinguishes denied broker access, unsupported broker commands and unsupported helper features", () => {
@@ -507,7 +568,13 @@ describe("createDaemon wiring (simulate)", () => {
 
     const diag = (await (await fetch(`${info.url}/api/v1/diagnostics`, { headers: AUTH })).json()) as any;
     expect(diagnosticsResponseSchema.safeParse(diag).success).toBe(true);
-    expect(diag.diagnostics.capabilities.self_update).toEqual({ available: true, source: "broker" });
+    // Simulated runs never self-update (PR 15), even with a reachable (simulated) broker.
+    expect(diag.diagnostics.capabilities.self_update).toEqual({
+      available: false,
+      reason: CAPABILITY_REASONS.updatesSimulated,
+      source: "platform",
+    });
+    expect(diag.diagnostics.services.updates).toMatchObject({ policy: "enabled", state: "unsupported" });
     expect(diag.diagnostics.services.broker).toEqual({ configured: true, reachable: true, version: "0.0.0-simulated" });
     expect(diag.diagnostics.services.win_helper).toMatchObject({ configured: true, reachable: true });
   });

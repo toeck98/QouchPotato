@@ -62,6 +62,11 @@ DefaultDirName={autopf}\QouchPotato
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=commandline dialog
+; Upgrades (incl. unattended self-updates by qp-updater) keep the install mode and the app directory of the
+; previous installation; qp-updater additionally passes /ALLUSERS or /CURRENTUSER, /DIR= and /DATADIR= from
+; the existing install.json, so a system install is never turned into a per-user one.
+UsePreviousPrivileges=yes
+UsePreviousAppDir=yes
 UsedUserAreasWarning=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -93,6 +98,8 @@ english.ServiceWarning=The QouchPotatoBroker service could not be set up (%1). P
 german.ServiceWarning=Der Dienst QouchPotatoBroker konnte nicht eingerichtet werden (%1). Privilegierte Funktionen (VPN-Tunneldienst, Energieaktionen) bleiben nicht verfügbar. Details stehen im Setup-Protokoll.
 english.DataKept=Your QouchPotato data was kept in "%1". Run the uninstaller with /PURGEDATA to delete it as well.
 german.DataKept=Ihre QouchPotato-Daten wurden in "%1" beibehalten. Mit /PURGEDATA löscht die Deinstallation sie ebenfalls.
+english.SystemInstallExists=QouchPotato is installed for all users on this computer. An unattended per-user installation was refused; run the installer with /ALLUSERS to update it.
+german.SystemInstallExists=QouchPotato ist auf diesem Computer für alle Benutzer installiert. Eine unbeaufsichtigte Installation nur für den aktuellen Benutzer wurde abgelehnt; zum Aktualisieren den Installer mit /ALLUSERS ausführen.
 
 [InstallDelete]
 ; Clean upgrades: no stale modules / bundles from an older version.
@@ -150,6 +157,8 @@ type
 var
   DataDirCache: String;
   TaskRegistered: Boolean;
+  { True once the installation step started, i.e. the app directory constant is final and may be expanded. }
+  AppDirKnown: Boolean;
 
 procedure GetSystemTime(var lpSystemTime: TQpSystemTime);
   external 'GetSystemTime@kernel32.dll stdcall';
@@ -216,7 +225,66 @@ begin
     Result := ExpandConstant('{localappdata}\QouchPotato');
 end;
 
-{ /DATADIR= > data dir of the previous install (registry) > mode default. }
+{ data_dir of an install.json left in the app directory by the previous installation (ASCII, \\ \" and \uXXXX
+  escapes as written by WriteInstallJson). Returns '' if there is none or the value is not an absolute path. }
+function PreviousInstallJsonDataDir(): String;
+var
+  Raw: AnsiString;
+  S, Key: String;
+  P, I, Code: Integer;
+  C: Char;
+begin
+  Result := '';
+  if not LoadStringFromFile(ExpandConstant('{app}\install.json'), Raw) then
+    Exit;
+  S := String(Raw);
+  Key := '"data_dir": "';
+  P := Pos(Key, S);
+  if P = 0 then
+    Exit;
+  I := P + Length(Key);
+  while I <= Length(S) do
+  begin
+    C := S[I];
+    if C = '"' then
+    begin
+      if not IsAbsolutePath(Result) then
+        Result := '';
+      Exit;
+    end;
+    if C = '\' then
+    begin
+      if I + 1 > Length(S) then
+        Break;
+      C := S[I + 1];
+      if C = 'u' then
+      begin
+        if I + 5 > Length(S) then
+          Break;
+        Code := StrToIntDef('$' + Copy(S, I + 2, 4), -1);
+        { Only Latin-1 is decoded here; other paths come from the registry or /DATADIR= (qp-updater passes it). }
+        if (Code < 32) or (Code > 255) then
+          Break;
+        Result := Result + Chr(Code);
+        I := I + 6;
+      end
+      else
+      begin
+        Result := Result + C;
+        I := I + 2;
+      end;
+    end
+    else
+    begin
+      Result := Result + C;
+      I := I + 1;
+    end;
+  end;
+  { Unterminated or malformed value. }
+  Result := '';
+end;
+
+{ /DATADIR= > data dir of the previous install (registry) > data_dir of the previous install.json > mode default. }
 function GetDataDir(): String;
 var
   Previous: String;
@@ -227,6 +295,12 @@ begin
     if DataDirCache = '' then
       if RegQueryStringValue(StateRoot(), StateKey, 'DataDir', Previous) and IsAbsolutePath(Previous) then
         DataDirCache := Previous;
+    if (DataDirCache = '') and AppDirKnown then
+    begin
+      DataDirCache := PreviousInstallJsonDataDir();
+      if DataDirCache <> '' then
+        Log('Data directory taken from the previous install.json: ' + DataDirCache);
+    end;
     if DataDirCache = '' then
       DataDirCache := DefaultDataDir();
     DataDirCache := RemoveBackslashUnlessRoot(DataDirCache);
@@ -490,13 +564,24 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  Requested: String;
+  Requested, PreviousMode: String;
 begin
   Result := True;
   Requested := ExpandConstant('{param:DATADIR|}');
   if (Requested <> '') and not IsAbsolutePath(Requested) then
   begin
     SuppressibleMsgBox(FmtMessage(CustomMessage('InvalidDataDir'), [Requested]), mbCriticalError, MB_OK, IDOK);
+    Result := False;
+    Exit;
+  end;
+  { An unattended per-user run next to a system-wide installation would shadow it (and look like a revert to
+    user mode): refuse it. Interactive users still see the normal mode choice. }
+  if WizardSilent and not IsAdminInstallMode and
+    RegQueryStringValue(HKEY_LOCAL_MACHINE, StateKey, 'Mode', PreviousMode) and
+    (CompareText(PreviousMode, 'system') = 0) then
+  begin
+    Log('Refusing an unattended per-user install: QouchPotato is installed system-wide (run with /ALLUSERS).');
+    SuppressibleMsgBox(CustomMessage('SystemInstallExists'), mbCriticalError, MB_OK, IDOK);
     Result := False;
   end;
 end;
@@ -518,6 +603,8 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    AppDirKnown := True;
   if CurStep = ssPostInstall then
   begin
     CreateDataDirs();

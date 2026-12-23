@@ -40,11 +40,20 @@ import {
   UI_COMMAND_EVENT,
   UI_COMMANDS,
   type UiCommand,
+  type UpdateStatusDto,
+  type UpdateTriggerSource,
   vpnConnectBodySchema,
   WS_TOPICS,
   type WsTopic,
 } from "@qouchpotato/protocol";
-import Fastify, { type FastifyInstance, type FastifyReply, type RouteShorthandOptions } from "fastify";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type onRequestHookHandler,
+  type preHandlerHookHandler,
+  type preValidationHookHandler,
+  type RouteShorthandOptions,
+} from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import type { ServerConfigInput } from "../config/index.js";
@@ -70,6 +79,7 @@ import { AppLaunchError, type AppLaunchResult } from "../services/app-manager.js
 import { BluetoothError } from "../services/bluetooth.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { ImageProxy, ImageProxyError, MAX_IMAGE_REF_LENGTH, PROVIDER_NAME_PATTERN } from "../services/image-proxy.js";
+import { UpdateServiceError } from "../services/update-service.js";
 import { NordVpnError } from "../services/vpn-nordvpn.js";
 import type { StateStore } from "../state/state-store.js";
 import type { AmbilightState, AppId, BluetoothState, StateSnapshot, VpnState } from "../state/types.js";
@@ -144,6 +154,19 @@ export interface ApiActivity {
 
 /** Builds the `GET /api/v1/diagnostics` report (secret names only, redacted log entries). */
 export type ApiDiagnostics = () => Promise<DiagnosticsReport>;
+
+/** Self-update (`UpdateService`, PR 15). Errors are `UpdateServiceError`s (`409 { error: <code> }`). */
+export interface ApiUpdates {
+  status(): UpdateStatusDto;
+  check(): Promise<UpdateStatusDto>;
+  install(source: UpdateTriggerSource): Promise<{ status: "started" | "deferred" }>;
+  cancel(): { cancelled: boolean };
+}
+
+/** Header a master-token client (e.g. a script acting for HA) may use to declare a non-launcher install source. */
+export const UPDATE_SOURCE_HEADER = "x-qp-update-source";
+/** Bodies of the parameterless update routes are limited to this (only an empty body / `{}` is accepted). */
+export const UPDATES_BODY_LIMIT = 1024;
 
 export interface SystemPowerController {
   suspend(): Promise<void>;
@@ -259,6 +282,8 @@ export interface DaemonApiDeps {
    * `self_update`) to `GET /api/v1/capabilities` and `HELLO_ACK`. Absent: the static PR 09/10 response.
    */
   capabilityProbe?: ApiCapabilityProbe;
+  /** `/api/v1/updates/*` and the `updates.*` REQUEST methods (absent: 503 `updates_unavailable`). */
+  updates?: ApiUpdates;
 }
 
 /** What the API needs from the `CapabilityProbe`. */
@@ -304,6 +329,8 @@ export interface ApiRateLimits {
   pairing: number;
   /** `GET /img/v1/*` (signed image proxy) */
   images: number;
+  /** `POST /api/v1/updates/check` (every check is a GitHub API request; GitHub rate-limits anonymous clients) */
+  updatesCheck: number;
 }
 
 export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
@@ -315,7 +342,11 @@ export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
   settings: 120,
   pairing: 10,
   images: 600,
+  updatesCheck: 1,
 });
+
+/** Minimum pause between two `updates.check` REQUESTs over WebSocket (same budget as the REST route). */
+export const WS_UPDATE_CHECK_INTERVAL_MS = 60_000;
 
 /** Body limit of `POST /api/v1/pairing/complete`. */
 export const PAIRING_BODY_LIMIT = 1024;
@@ -456,6 +487,7 @@ export function mapError(err: unknown): MappedError {
     return { status, code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) };
   }
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
+  if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
   const message = err instanceof Error ? err.message : String(err);
   return { status: 500, code: "internal_error", message };
 }
@@ -611,7 +643,40 @@ const REQUEST_METHOD_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Obje
   "vpn.connect": "vpn",
   "vpn.disconnect": "vpn",
   "ambilight.set": "ambilight",
+  "updates.check": "updates",
+  "updates.install": "updates",
+  "updates.cancel": "updates",
 });
+
+/**
+ * Install source of a request: decided by the role, never by the body. `device` → `remote`, `ha` → `ha`; a master
+ * token (the TV launcher) installs right away (`launcher`) unless it declares `remote` / `ha` itself (header on
+ * REST, `HELLO.client_kind` on WebSocket) – it can only ever choose the *more cautious* path.
+ */
+export function updateSourceFor(role: DeviceRole, declared?: string | null): UpdateTriggerSource {
+  if (role === "device") return "remote";
+  if (role === "ha") return "ha";
+  const d = declared?.trim().toLowerCase();
+  return d === "remote" || d === "ha" ? d : "launcher";
+}
+
+/** True for an absent / empty body or an empty JSON object `{}` – the only bodies the update routes accept. */
+export function isEmptyBody(body: unknown): boolean {
+  if (body === undefined || body === "") return true;
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    !Array.isArray(body) &&
+    Object.getPrototypeOf(body) === Object.prototype &&
+    Object.keys(body).length === 0
+  );
+}
+
+function requireEmptyBody(body: unknown, prefix = "body"): void {
+  if (!isEmptyBody(body)) {
+    throw new ApiError(400, "validation_error", `${prefix}: this request takes no parameters`);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Server
@@ -681,6 +746,8 @@ export class DaemonApiServer {
   >();
   private closed = false;
   private listening: ListenInfo | null = null;
+  /** Last accepted `updates.check` REQUEST (WebSocket counterpart of the REST rate limit). */
+  private lastWsUpdateCheckAt = Number.NEGATIVE_INFINITY;
 
   constructor(config: DaemonApiConfig, deps: DaemonApiDeps) {
     this.server = config.server;
@@ -1261,6 +1328,7 @@ export class DaemonApiServer {
           settings: limiter(limits.settings),
           pairing: limiter(limits.pairing),
           images: limiter(limits.images),
+          updatesCheck: limiter(limits.updatesCheck),
         }
       : null;
     const limited = (
@@ -1375,6 +1443,66 @@ export class DaemonApiServer {
 
     this.registerPairingRoutes(app, limited);
     this.registerImageRoute(app, limited);
+    this.registerUpdateRoutes(app, limiters?.updatesCheck ?? null);
+  }
+
+  // ---- self-update (PR 15) ----------------------------------------------------
+
+  private requireUpdates(): ApiUpdates {
+    if (!this.deps.updates) throw new ApiError(503, "updates_unavailable", "Self-update is not available");
+    return this.deps.updates;
+  }
+
+  /**
+   * `GET status` / `POST check|install|cancel`. The POST routes take no parameters at all: anything but an empty
+   * body (or `{}`) is a `400`, so neither a version, a URL nor an install source can ever be smuggled in. The
+   * install source is derived from the caller's role ({@link updateSourceFor}).
+   */
+  private registerUpdateRoutes(app: FastifyInstance, checkLimiter: onRequestHookHandler | null): void {
+    // Runs before the body is parsed: non-JSON bodies are rejected outright, an empty body with a JSON
+    // Content-Type is treated as "no body" (Fastify would otherwise refuse it as invalid JSON).
+    const bodyGuard: onRequestHookHandler = async (req) => {
+      const length = firstHeader(req.headers["content-length"]);
+      const chunked = req.headers["transfer-encoding"] !== undefined;
+      if (!chunked && (length === undefined || length === "0")) {
+        delete req.headers["content-type"];
+        return;
+      }
+      const type = firstHeader(req.headers["content-type"])?.split(";", 1)[0]?.trim().toLowerCase();
+      if (type !== "application/json") {
+        throw new ApiError(400, "validation_error", "body: this request takes no parameters");
+      }
+    };
+    // After parsing: only "no body" / `{}` passes. The rate limiter runs last, so rejected requests cost no budget.
+    const emptyBody: preValidationHookHandler = async (req) => requireEmptyBody(req.body);
+    const post = (limiter: onRequestHookHandler | null): RouteShorthandOptions => ({
+      bodyLimit: UPDATES_BODY_LIMIT,
+      onRequest: bodyGuard,
+      preValidation: emptyBody,
+      ...(limiter ? { preHandler: limiter as unknown as preHandlerHookHandler } : {}),
+    });
+
+    app.get("/api/v1/updates/status", async () => ({ ok: true, updates: this.requireUpdates().status() }));
+
+    app.post("/api/v1/updates/check", post(checkLimiter), async (req) => {
+      requireEmptyBody(req.body);
+      return { ok: true, updates: await this.requireUpdates().check() };
+    });
+
+    app.post("/api/v1/updates/install", post(null), async (req, reply) => {
+      requireEmptyBody(req.body);
+      const updates = this.requireUpdates();
+      const source = updateSourceFor(req.auth?.role ?? "master", firstHeader(req.headers[UPDATE_SOURCE_HEADER]));
+      const { status } = await updates.install(source);
+      return reply.code(status === "deferred" ? 202 : 200).send({ ok: true, status, updates: updates.status() });
+    });
+
+    app.post("/api/v1/updates/cancel", post(null), async (req) => {
+      requireEmptyBody(req.body);
+      const updates = this.requireUpdates();
+      const { cancelled } = updates.cancel();
+      return { ok: true, cancelled, updates: updates.status() };
+    });
   }
 
   // ---- pairing (master: start/list/revoke; public: complete) ----------------
@@ -1746,6 +1874,27 @@ export class DaemonApiServer {
       case "ambilight.set":
         await this.ambilightAction(parse(ambilightBodySchema, p, "params") as AmbilightPatch);
         return this.deps.state.getState().ambilight;
+      case "updates.check": {
+        requireEmptyBody(p, "params");
+        const updates = this.requireUpdates();
+        const now = Date.now();
+        if (this.rateLimits && now - this.lastWsUpdateCheckAt < WS_UPDATE_CHECK_INTERVAL_MS) {
+          throw new ApiError(429, "rate_limited", "Too many update checks, retry in a minute");
+        }
+        this.lastWsUpdateCheckAt = now;
+        return updates.check();
+      }
+      case "updates.install": {
+        requireEmptyBody(p, "params");
+        const updates = this.requireUpdates();
+        const { status } = await updates.install(updateSourceFor(client.auth.role, client.clientKind));
+        return { status, updates: updates.status() };
+      }
+      case "updates.cancel": {
+        requireEmptyBody(p, "params");
+        const updates = this.requireUpdates();
+        return { ...updates.cancel(), updates: updates.status() };
+      }
       default:
         throw new ApiError(400, "unknown_method", `Unknown method "${req.method}"`);
     }

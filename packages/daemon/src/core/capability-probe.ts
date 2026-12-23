@@ -26,7 +26,13 @@ export const CAPABILITY_REASONS = Object.freeze({
   helperUnreachable: "Windows-Hilfsprogramm (qp-winhelper) nicht erreichbar",
   helperUnsupported: "Auf diesem System vom Windows-Hilfsprogramm nicht unterstützt",
   vpnUnknown: "VPN-Status unbekannt",
+  updatesDisabled: "Updates sind deaktiviert (updates.policy: disabled)",
+  updatesCheckOnly: "Nur Update-Prüfung erlaubt (updates.policy: check_only)",
+  updatesSimulated: "Im Simulationsmodus nicht verfügbar",
+  updatesDevMode: "In Entwicklungsinstallationen nicht verfügbar",
 });
+
+export type UpdatesPolicy = "enabled" | "check_only" | "disabled";
 
 /** Helper capability flag behind each helper-backed capability. */
 const HELPER_CAPABILITIES = {
@@ -39,12 +45,14 @@ const HELPER_CAPABILITIES = {
   job_objects: "jobObjects",
 } as const satisfies Partial<Record<CapabilityKey, keyof WinHelperCapabilities>>;
 
-/** Broker command behind each broker-backed capability. */
+/** Broker command behind each broker-backed capability (`self_update` is evaluated separately, see below). */
 const BROKER_CAPABILITIES = {
   vpn_elevated: "vpn_connect",
   firewall_status: "firewall_status",
-  self_update: "update_apply",
 } as const satisfies Partial<Record<CapabilityKey, string>>;
+
+/** Broker command that starts the native updater in system mode. */
+const UPDATE_APPLY_COMMAND = "update_apply";
 
 export type HelperProbe =
   { state: "none" } | { state: "unreachable"; error: string } | { state: "ok"; capabilities: WinHelperCapabilities };
@@ -63,6 +71,8 @@ export interface CapabilityEvaluationInput {
   broker: BrokerProbe;
   /** VPN backend (absent: no `vpn` entry). */
   vpn?: VpnBackendInfo | null;
+  /** Config `updates.policy` (default `enabled`). */
+  updatesPolicy?: UpdatesPolicy;
   /** Extra / overriding entries (e.g. features of optional modules). */
   extra?: Record<string, CapabilityEntry>;
 }
@@ -112,6 +122,8 @@ export function evaluateCapabilities(input: CapabilityEvaluationInput): Capabili
     caps[key] = entry;
   }
 
+  caps["self_update"] = evaluateSelfUpdate(input, windowsOk);
+
   // ---- native helper ----
   for (const [key, flag] of Object.entries(HELPER_CAPABILITIES)) {
     let entry: CapabilityEntry;
@@ -139,6 +151,50 @@ export function evaluateCapabilities(input: CapabilityEvaluationInput): Capabili
   };
 }
 
+/**
+ * Self-update (PR 15): installs need a real Windows install (`system` → `update_apply` of the broker, `user` →
+ * the helper starts the updater detached via `process.launchBreakaway`), never a `dev` checkout or a simulated run,
+ * and `updates.policy: enabled`. `check_only` / `disabled` turn installing off with an explanation.
+ */
+function evaluateSelfUpdate(input: CapabilityEvaluationInput, windowsOk: boolean): CapabilityEntry {
+  const policy = input.updatesPolicy ?? "enabled";
+  if (!windowsOk) return { available: false, reason: CAPABILITY_REASONS.windowsOnly, source: "platform" };
+  if (policy === "disabled") return { available: false, reason: CAPABILITY_REASONS.updatesDisabled, source: "policy" };
+  if (policy === "check_only") {
+    return { available: false, reason: CAPABILITY_REASONS.updatesCheckOnly, source: "policy" };
+  }
+  if (input.simulate === true) {
+    return { available: false, reason: CAPABILITY_REASONS.updatesSimulated, source: "platform" };
+  }
+  if (input.installMode === "dev") {
+    return { available: false, reason: CAPABILITY_REASONS.updatesDevMode, source: "install_mode" };
+  }
+  if (input.installMode === "user") {
+    if (input.helper.state === "none") {
+      return { available: false, reason: CAPABILITY_REASONS.helperNotConfigured, source: "win_helper" };
+    }
+    if (input.helper.state === "unreachable") {
+      return { available: false, reason: CAPABILITY_REASONS.helperUnreachable, source: "win_helper" };
+    }
+    return { available: true, source: "win_helper" };
+  }
+  if (input.broker.state === "none") {
+    return { available: false, reason: CAPABILITY_REASONS.brokerNotConfigured, source: "broker" };
+  }
+  if (input.broker.state === "unreachable") {
+    const denied = input.broker.code === "permission_denied";
+    return {
+      available: false,
+      reason: denied ? CAPABILITY_REASONS.brokerAccessDenied : CAPABILITY_REASONS.brokerUnreachable,
+      source: "broker",
+    };
+  }
+  if (!input.broker.status.commands.includes(UPDATE_APPLY_COMMAND)) {
+    return { available: false, reason: CAPABILITY_REASONS.brokerUnsupported, source: "broker" };
+  }
+  return { available: true, source: "broker" };
+}
+
 // ---------------------------------------------------------------------------
 // Probe (I/O, caching)
 // ---------------------------------------------------------------------------
@@ -163,6 +219,8 @@ export interface CapabilityProbeOptions {
   broker?: Pick<BrokerClient, "ping"> | null;
   /** VPN service (`NordVpnService.describeBackend`). */
   vpn?: { describeBackend(): Promise<VpnBackendInfo> } | null;
+  /** Config `updates.policy` (re-read on every probe; default `enabled`). */
+  updatesPolicy?: UpdatesPolicy | (() => UpdatesPolicy);
   /** Extra / overriding entries. */
   extra?: () => Record<string, CapabilityEntry>;
   /** Per-source timeout. Default 1500 ms. */
@@ -236,10 +294,12 @@ export class CapabilityProbe {
       /* optional modules must not break the probe */
     }
     const platform = this.opts.platform ?? process.platform;
+    const policy = this.opts.updatesPolicy;
     const evaluation = evaluateCapabilities({
       installMode: this.opts.installMode,
       platform,
       ...(this.opts.simulate !== undefined ? { simulate: this.opts.simulate } : {}),
+      ...(policy !== undefined ? { updatesPolicy: typeof policy === "function" ? policy() : policy } : {}),
       helper,
       broker,
       vpn,
