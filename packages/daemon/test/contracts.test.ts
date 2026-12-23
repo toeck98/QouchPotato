@@ -133,7 +133,7 @@ describe("Contracts: config ↔ apps / deploy", () => {
     expect(jmp.sections.cec).toMatchObject({ enabled: false });
   });
 
-  it("the deploy entrypoint (packages/daemon/dist/main.js) is the CLI wrapper around createDaemon()", () => {
+  it("the deploy entrypoint (packages/daemon/dist/main.js) is the CLI wrapper around bootstrapDaemon() → createDaemon()", () => {
     const pkg = JSON.parse(read("packages/daemon/package.json")) as {
       bin: Record<string, string>;
       scripts: Record<string, string>;
@@ -141,8 +141,10 @@ describe("Contracts: config ↔ apps / deploy", () => {
     expect(pkg.bin["qouchpotato-daemon"]).toBe("dist/main.js");
     expect(pkg.scripts["start"]).toBe("node dist/main.js");
     const main = read("packages/daemon/src/main.ts");
-    expect(main).toContain('import { createDaemon, isSimulateEnv } from "./bootstrap.js"');
-    expect(main).toMatch(/createDaemon\(/);
+    expect(main).toContain('import { bootstrapDaemon, isSimulateEnv } from "./bootstrap.js"');
+    expect(main).toMatch(/bootstrapDaemon\(/);
+    // bootstrapDaemon() (async: data dirs, secret store, token migration) ends in createDaemon().
+    expect(read("packages/daemon/src/bootstrap.ts")).toMatch(/return createDaemon\(\{/);
     expect(main).toMatch(/daemon\.start\(\)/);
     expect(main).toMatch(/daemon\.stop\(\)/);
     expect(read("deploy/windows/setup-appliance.ps1")).toContain("packages\\daemon\\dist\\main.js");

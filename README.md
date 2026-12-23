@@ -132,9 +132,28 @@ node packages/daemon/dist/main.js --config /pfad/zu/override.yaml
 | Variable                       | Wirkung                                                                                                  |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `QOUCHPOTATO_CONFIG`           | Pfad zur Override-Datei (Alternative zu `--config <file>`)                                               |
+| `QOUCHPOTATO_DATA_DIR`         | Datenverzeichnis (Alternative zu `--data-dir <dir>`)                                                     |
+| `QOUCHPOTATO_INSTALL_MODE`     | `system` / `user` / `dev` (Alternative zu `--install-mode`)                                              |
 | `QOUCHPOTATO_SIMULATE`         | `1` erzwingt simulierte Plattform-Adapter (Alternative zu `--simulate`; auf Nicht-Windows ohnehin aktiv) |
-| `QOUCHPOTATO_API_TOKEN`        | API-Token für `/api/v1/*` und `/ws`; hat Vorrang vor `server.auth_token` und der Token-Datei             |
-| `QOUCHPOTATO_JELLYFIN_API_KEY` | überschreibt `media.jellyfin.api_key`                                                                    |
+| `QOUCHPOTATO_API_TOKEN`        | API-Token für `/api/v1/*` und `/ws`; hat Vorrang vor Secret-Store, `server.auth_token` und Token-Datei   |
+| `QOUCHPOTATO_JELLYFIN_API_KEY` | überschreibt `media.jellyfin.api_key` (analog `QOUCHPOTATO_MQTT_PASSWORD`, `QOUCHPOTATO_HYPERION_TOKEN`) |
+| `QOUCHPOTATO_LOG_LEVEL`        | `trace` … `fatal` / `silent` (Standard `info`)                                                           |
+| `QOUCHPOTATO_LOG_FILE`         | `0`/`1`: tägliche Logdateien `<Daten>/logs/daemon-YYYY-MM-DD.log` aus/an (Standard: an, außer Simulate)  |
+
+**Datenverzeichnis.** Alles, was der Daemon schreibt, liegt unter einem Verzeichnis (`config/`, `state/`,
+`secrets/`, `cache/{images,steam,immich,trailers,yt-dlp}/`, `tools/`, `logs/`, `updates/`, `vpn/`). Vorrang:
+`--data-dir` / `QOUCHPOTATO_DATA_DIR` > `data_dir` aus der `install.json` des Installers > Modus-Standard
+(`system`: `%ProgramData%\QouchPotato`; `user`: `%LOCALAPPDATA%\QouchPotato`; `dev`/Linux:
+`$XDG_CONFIG_HOME/qouchpotato`). Ohne `install.json` gilt unter Windows `user`, sonst `dev` – also derselbe Ort
+wie bisher. Liegt `<Daten>/config/config.yaml` vor, wird sie automatisch als Override verwendet (Vorrang:
+`--config` > `QOUCHPOTATO_CONFIG` > `<Daten>/config/config.yaml`).
+
+**Secrets** (API-Token, API-Keys, Passwörter) liegen im Secret-Store unter `<Daten>/secrets/` – unter Windows mit
+DPAPI verschlüsselt (`*.dpapi`, benötigt `koffi`), sonst als `*.secret`-Dateien mit `0600`. Vorrang:
+Umgebungsvariable > Secret-Store > YAML (mit Warnung im Log). Die bestehende Token-Datei `secrets/api-token` wird
+beim Start automatisch nach `api.master_token` übernommen und bleibt erhalten. **Einstellungen** der Oberflächen
+(`<Daten>/state/settings.json`) laufen über `GET`/`PATCH /api/v1/settings`; `GET /api/v1/diagnostics` liefert
+Version, Pfade, Dienststatus, die _Namen_ konfigurierter Secrets und die letzten (geschwärzten) Fehler.
 
 Wichtige Abschnitte von `config/default.yaml`:
 
@@ -259,7 +278,12 @@ MQTT auto-discovery.
   then open <http://127.0.0.1:8080/>.
 
 **Configuration:** defaults live in `config/default.yaml`; override via `--config <file>` / `QOUCHPOTATO_CONFIG`.
-Environment variables: `QOUCHPOTATO_CONFIG`, `QOUCHPOTATO_SIMULATE`, `QOUCHPOTATO_API_TOKEN`, `QOUCHPOTATO_JELLYFIN_API_KEY`.
+Environment variables: `QOUCHPOTATO_CONFIG`, `QOUCHPOTATO_DATA_DIR`, `QOUCHPOTATO_INSTALL_MODE`, `QOUCHPOTATO_SIMULATE`,
+`QOUCHPOTATO_API_TOKEN`, `QOUCHPOTATO_JELLYFIN_API_KEY`, `QOUCHPOTATO_LOG_LEVEL`, `QOUCHPOTATO_LOG_FILE`.
+All writable data lives in one data directory (`--data-dir`, else `install.json`, else `%LOCALAPPDATA%\QouchPotato`
+on Windows / `$XDG_CONFIG_HOME/qouchpotato` elsewhere). Secrets go to `<dataDir>/secrets` (DPAPI on Windows,
+`0600` files otherwise; precedence env > secret store > YAML). UI settings: `GET`/`PATCH /api/v1/settings`;
+support snapshot: `GET /api/v1/diagnostics` (secret names only, redacted errors).
 Run it on your LAN only — see [SECURITY.md](SECURITY.md).
 
 **Breaking change (secure defaults):** authentication is always on. Precedence: `QOUCHPOTATO_API_TOKEN` >

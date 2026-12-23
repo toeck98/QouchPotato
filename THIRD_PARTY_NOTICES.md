@@ -33,6 +33,7 @@ Stand: Lockfile `pnpm-lock.yaml` (Release 0.1.5), erzeugt mit `pnpm licenses lis
 | fastify                                  | daemon                 | MIT    |
 | @fastify/static                          | daemon                 | MIT    |
 | mqtt                                     | daemon                 | MIT    |
+| pino                                     | daemon                 | MIT    |
 | ws                                       | daemon                 | MIT    |
 | yaml                                     | daemon                 | ISC    |
 | zod                                      | daemon                 | MIT    |
