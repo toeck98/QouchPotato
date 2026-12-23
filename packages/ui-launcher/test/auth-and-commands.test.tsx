@@ -62,7 +62,8 @@ describe("Launcher useDaemon: API token", () => {
     const { result } = renderHook(() => useDaemon());
     await flushAsync();
     expect(result.current.token).toBeNull();
-    expect(fakes.fetchMock.mock.calls[0]).toEqual(["http://htpc.local:8080/api/v1/state", undefined]);
+    // only the abort signal (race protection) – no Authorization header
+    expect(fakes.fetchMock.mock.calls[0]).toEqual(["http://htpc.local:8080/api/v1/state", { signal: expect.any(AbortSignal) }]);
     expect(FakeWebSocket.last.url).toBe("ws://htpc.local:8080/ws");
     act(() => result.current.launchApp("youtube"));
     await flushAsync();

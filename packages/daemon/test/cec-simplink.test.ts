@@ -109,6 +109,16 @@ describe("Cec: argument building", () => {
     expect(buildCecClientArgs(cec)).toEqual(["-t", "p", "-p", "2", "-b", "0", "-o", "Couch", "-d", "15", "COM3"]);
   });
 
+  it("falls back to the legacy device_name only when osd_name is blank", () => {
+    const { cec } = makeConfig({ osd_name: "  ", device_name: "Legacy" });
+    expect(buildCecClientArgs(cec)).toContain("Legacy");
+    const both = makeConfig({ osd_name: "Couch", device_name: "Legacy" }).cec;
+    expect(buildCecClientArgs(both)).toContain("Couch");
+    expect(buildCecClientArgs(both)).not.toContain("Legacy");
+    const none = makeConfig({ osd_name: " ", device_name: undefined }).cec;
+    expect(buildCecClientArgs(none)).toContain("QouchPotato");
+  });
+
   it("omits the com port for auto-detection", () => {
     const { cec } = makeConfig({ com_port: "" });
     const args = buildCecClientArgs(cec);
@@ -158,20 +168,47 @@ describe("Cec: stdout line parsing", () => {
   });
 
   it("parses power transitions", () => {
-    expect(parseCecLine("TV (0): power status changed from 'on' to 'standby'")).toEqual({ type: "power", state: "standby" });
-    expect(parseCecLine("TV (0): power status changed from 'standby' to 'on'")).toEqual({ type: "power", state: "on" });
+    expect(parseCecLine("TV (0): power status changed from 'on' to 'standby'")).toEqual({
+      type: "power",
+      state: "standby",
+      transition: true,
+    });
+    expect(parseCecLine("TV (0): power status changed from 'standby' to 'on'")).toEqual({
+      type: "power",
+      state: "on",
+      transition: true,
+    });
     expect(parseCecLine("power status changed from 'on' to 'in transition from on to standby'")).toEqual({
       type: "power",
       state: "standby",
+      transition: true,
     });
-    expect(parseCecLine("power status: on")).toEqual({ type: "power", state: "on" });
-    expect(parseCecLine("power status: standby")).toEqual({ type: "power", state: "standby" });
+  });
+
+  it("marks 'power status changed' without a known or different origin as no transition", () => {
+    // unknown origin state
+    expect(parseCecLine("power status changed from 'unknown' to 'on'")).toEqual({
+      type: "power",
+      state: "on",
+      transition: false,
+    });
+    // same state on both sides
+    expect(parseCecLine("power status changed from 'on' to 'on'")).toEqual({
+      type: "power",
+      state: "on",
+      transition: false,
+    });
+  });
+
+  it("parses plain 'power status:' answers as snapshots (no transition)", () => {
+    expect(parseCecLine("power status: on")).toEqual({ type: "power", state: "on", transition: false });
+    expect(parseCecLine("power status: standby")).toEqual({ type: "power", state: "standby", transition: false });
   });
 
   it("parses CEC standby / report-power-status opcodes only from the TV", () => {
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:36")).toEqual({ type: "power", state: "standby" });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:00")).toEqual({ type: "power", state: "on" });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:01")).toEqual({ type: "power", state: "standby" });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:36")).toEqual({ type: "power", state: "standby", transition: true });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:00")).toEqual({ type: "power", state: "on", transition: false });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:01")).toEqual({ type: "power", state: "standby", transition: false });
     expect(parseCecLine("TRAFFIC: [ 5]\t>> 4f:36")).toBeNull(); // not from the TV
   });
 
@@ -316,8 +353,77 @@ describe("Cec: TV power and StateStore", () => {
     const proc = startReady(ctx);
     expect(proc.stdin).toEqual(["pow 0"]);
     proc.stdout("power status: on");
-    expect(ctx.events).toEqual(["tv_wake"]);
+    // Initial status snapshot: tv_cec_connected is synced, but the LEDs must not be switched on by a "wake".
+    expect(ctx.events).toEqual([]);
     expect(ctx.state.getState().tv_cec_connected).toBe(true);
+  });
+
+  it("the initial `pow 0` answer via REPORT_POWER_STATUS does not fire tv_wake either", () => {
+    const ctx = setup();
+    const proc = startReady(ctx);
+    proc.stdout("TRAFFIC: [ 9]\t>> 0f:90:00");
+    expect(ctx.events).toEqual([]);
+    expect(ctx.state.getState().tv_cec_connected).toBe(true);
+  });
+
+  it("an initial standby snapshot does not fire tv_standby", () => {
+    const ctx = setup();
+    const proc = startReady(ctx);
+    proc.stdout("power status: standby");
+    expect(ctx.events).toEqual([]);
+    expect(ctx.state.getState().tv_cec_connected).toBe(false);
+    expect(ctx.service.tvPowerState).toBe("standby");
+  });
+
+  it("a real standby → on transition after the initial snapshot fires tv_wake", () => {
+    const ctx = setup();
+    const proc = startReady(ctx);
+    proc.stdout("power status: on");
+    proc.stdout("TV (0): power status changed from 'on' to 'standby'");
+    proc.stdout("TV (0): power status changed from 'standby' to 'on'");
+    expect(ctx.events).toEqual(["tv_standby", "tv_wake"]);
+  });
+
+  it("a status snapshot after a known standby still counts as wake-up (transition was missed)", () => {
+    const ctx = setup();
+    const proc = startReady(ctx);
+    proc.stdout("power status: on");
+    proc.stdout("TRAFFIC: [ 9]\t>> 0f:36");
+    proc.stdout("power status: on");
+    expect(ctx.events).toEqual(["tv_standby", "tv_wake"]);
+  });
+
+  it("a status snapshot of standby after a known on fires tv_standby", () => {
+    const ctx = setup();
+    const proc = startReady(ctx);
+    proc.stdout("power status: on");
+    proc.stdout("power status: standby");
+    expect(ctx.events).toEqual(["tv_standby"]);
+  });
+
+  it("a cec-client reconnect re-learns the power state without firing tv_wake, but later wake-ups work", () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = setup({}, { reconnectDelayMs: 100 });
+      const first = startReady(ctx);
+      first.stdout("power status: on");
+      expect(ctx.events).toEqual([]);
+
+      first.exit({ code: 1, signal: null });
+      expect(ctx.state.getState().tv_cec_connected).toBe(false);
+      vi.advanceTimersByTime(100);
+      expect(ctx.runner.spawned).toHaveLength(2);
+      ctx.runner.last.stdout("waiting for input");
+      ctx.runner.last.stdout("power status: on");
+      expect(ctx.state.getState().tv_cec_connected).toBe(true);
+      expect(ctx.events).toEqual([]);
+
+      ctx.runner.last.stdout("TV (0): power status changed from 'on' to 'standby'");
+      ctx.runner.last.stdout("TV (0): power status changed from 'standby' to 'on'");
+      expect(ctx.events).toEqual(["tv_standby", "tv_wake"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("notifies state subscribers about tv_cec_connected diffs", () => {

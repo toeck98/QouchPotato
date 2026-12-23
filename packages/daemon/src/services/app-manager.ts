@@ -157,13 +157,43 @@ function hasFlag(args: readonly string[], name: string): boolean {
   return args.some((a) => a === name || a.startsWith(`${name}=`));
 }
 
-/** YouTube TV: Edge/Chromium kiosk with Smart-TV user agent and all configured flags. */
+/**
+ * Replaces every `name=value` / `name value` occurrence in `args` by a single `name=<value>`: the first
+ * occurrence keeps its position, later duplicates (and the detached value of the two-argument form) are
+ * dropped. Appends the flag when there was none.
+ */
+function setFlag(args: readonly string[], name: string, value: string): string[] {
+  const out: string[] = [];
+  let placed = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    const bare = arg === name;
+    if (!bare && !arg.startsWith(`${name}=`)) {
+      out.push(arg);
+      continue;
+    }
+    // `--user-agent <value>`: the value is a separate argument (anything that is not itself a flag).
+    if (bare && i + 1 < args.length && !args[i + 1]!.startsWith("--")) i++;
+    if (!placed) {
+      out.push(`${name}=${value}`);
+      placed = true;
+    }
+  }
+  if (!placed) out.push(`${name}=${value}`);
+  return out;
+}
+
+/**
+ * YouTube TV: Edge/Chromium kiosk with Smart-TV user agent and all configured flags. `apps.youtube.user_agent`
+ * and `apps.youtube.url` always win over `--user-agent` / `--app` entries already present in `flags`.
+ */
 export function buildYoutubeCommand(config: QouchPotatoConfig, browser?: string): LaunchCommand {
   const yt = config.apps.youtube;
-  const args = [...yt.flags];
+  let args = [...yt.flags];
   if (!hasFlag(args, "--kiosk")) args.unshift("--kiosk");
-  if (!hasFlag(args, "--user-agent")) args.push(`--user-agent=${yt.user_agent}`);
-  if (!hasFlag(args, "--app") && !args.includes(yt.url)) args.push(`--app=${yt.url}`);
+  args = setFlag(args, "--user-agent", yt.user_agent);
+  // A bare positional copy of the URL is redundant once `--app=<url>` is set (it would open a second tab).
+  args = setFlag(args, "--app", yt.url).filter((a) => a !== yt.url);
   return { command: browser ?? yt.executable, args };
 }
 

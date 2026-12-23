@@ -160,7 +160,12 @@ export async function createHarness(opts: HarnessOptions = {}) {
       disconnectVpn: () => vpn.disconnect(),
       applyAmbilight: (patch) => ambilight.applyState(patch),
       sendKey: (key) => router.routeKey(key),
-      tvStandby: () => cec.standbyTv(),
+      // Mirrors bootstrap.ts: same behaviour as REST `tv_standby` (TV off + eager, best-effort Hyperion sync).
+      tvStandby: async () => {
+        const ok = cec.standbyTv();
+        if (ok) await ambilight.handleTvStandby().catch(() => false);
+        return ok;
+      },
     },
   });
   mqtt.on("mqtt_error", (e) => errors.push(e));

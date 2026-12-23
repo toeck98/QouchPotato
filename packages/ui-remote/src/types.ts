@@ -81,7 +81,7 @@ export type UiCommand = "toggle_vpn_overlay";
 export type ServerMessage =
   | { type: "STATE_UPDATED"; payload: SystemState }
   | { type: "UI_COMMAND"; payload: { command: UiCommand } }
-  | { type: "ERROR"; payload: { message: string } };
+  | { type: "ERROR"; payload: { message: string; error?: string } };
 
 export type ClientMessage =
   | { type: "INPUT_KEY"; payload: { key: RemoteKey } }

@@ -461,6 +461,93 @@ describe("Mqtt command topics", () => {
     expect(s.errors).toHaveLength(2);
   });
 
+  describe("mediaTransport handler (direct player control with key fallback)", () => {
+    const withTransport = (mediaTransport: NonNullable<MqttCommandHandlers["mediaTransport"]>) => {
+      const s = setup();
+      const handlers = { ...s.handlers, mediaTransport } satisfies MqttCommandHandlers;
+      const svc = new HomeAssistantMqttService(baseConfig(true), { state: s.state, handlers, clientFactory: s.factory });
+      const errors: Error[] = [];
+      svc.on("mqtt_error", (e) => errors.push(e));
+      svc.start();
+      s.client.emit("connect");
+      const send = async (payload: string): Promise<void> => {
+        svc.handleMessage("qouchpotato/media/set", payload);
+        await new Promise((r) => setTimeout(r, 0));
+      };
+      return { ...s, svc, errors, send };
+    };
+
+    const COMMANDS: [string, string, string][] = [
+      ["PLAY", "play", "PLAY_PAUSE"],
+      ["pause", "pause", "PLAY_PAUSE"],
+      ["PLAY_PAUSE", "play_pause", "PLAY_PAUSE"],
+      ["STOP", "stop", "STOP"],
+      ["NEXT", "next", "NEXT"],
+      ["NEXT_TRACK", "next", "NEXT"],
+      ["PREV", "prev", "PREV"],
+      ["PREVIOUS", "prev", "PREV"],
+      ["PREVIOUS_TRACK", "prev", "PREV"],
+    ];
+
+    it.each(COMMANDS)("%s uses the transport first and skips the key when it succeeds", async (payload, cmd) => {
+      const transport = vi.fn(async () => true);
+      const s = withTransport(transport);
+      await s.send(payload);
+      expect(transport).toHaveBeenCalledWith(cmd);
+      expect(s.handlers.sendKey).not.toHaveBeenCalled();
+      expect(s.errors).toEqual([]);
+    });
+
+    it.each(COMMANDS)("%s falls back to the key when the transport declines (false)", async (payload, cmd, key) => {
+      const transport = vi.fn(() => false);
+      const s = withTransport(transport);
+      await s.send(payload);
+      expect(transport).toHaveBeenCalledWith(cmd);
+      expect(s.handlers.sendKey.mock.calls).toEqual([[key]]);
+      expect(s.errors).toEqual([]);
+    });
+
+    it("falls back to the key when the transport rejects or throws", async () => {
+      const rejecting = withTransport(async () => {
+        throw new Error("PowerShell failed");
+      });
+      await rejecting.send("PLAY");
+      expect(rejecting.handlers.sendKey.mock.calls).toEqual([["PLAY_PAUSE"]]);
+      expect(rejecting.errors).toEqual([]);
+
+      const throwing = withTransport(() => {
+        throw new Error("sync failure");
+      });
+      await throwing.send("STOP");
+      expect(throwing.handlers.sendKey.mock.calls).toEqual([["STOP"]]);
+      expect(throwing.errors).toEqual([]);
+    });
+
+    it("keeps the sync key path without a transport handler", () => {
+      const s = connected();
+      s.svc.handleMessage("qouchpotato/media/set", "NEXT");
+      expect(s.handlers.sendKey).toHaveBeenCalledTimes(1); // no await needed
+    });
+
+    it("still reports a failing key fallback and leaves mute / turn_off / unknown commands alone", async () => {
+      const transport = vi.fn(async () => false);
+      const s = withTransport(transport);
+      s.handlers.sendKey.mockImplementationOnce(() => {
+        throw new Error("injector down");
+      });
+      await s.send("PLAY");
+      expect(s.errors.map((e) => e.message)).toEqual(["injector down"]);
+
+      await s.send("MUTE");
+      await s.send("TURN_OFF");
+      await s.send("EXPLODE");
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(s.handlers.sendKey).toHaveBeenLastCalledWith("MUTE");
+      expect(s.handlers.tvStandby).toHaveBeenCalled();
+      expect(s.errors.map((e) => e.message)).toEqual(["injector down", 'Unknown media command "EXPLODE"']);
+    });
+  });
+
   it("homeassistant/status online republishes discovery and state (birth message)", () => {
     const s = connected();
     s.client.published.length = 0;

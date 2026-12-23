@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -30,6 +31,7 @@ import {
   Wifi,
   WifiOff,
   Hand,
+  X,
 } from "lucide-react";
 import { BluetoothView } from "./BluetoothView";
 import { haptic, useDaemon } from "./useDaemon";
@@ -464,6 +466,26 @@ export default function App() {
         </div>
       </Section>
         </>
+      )}
+
+      {/* REST/WebSocket errors: dismissible toast above the safe area, auto-hides after ~5 s */}
+      {d.lastError && (
+        <div
+          role="alert"
+          data-testid="error-toast"
+          className="fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-md items-start gap-3 rounded-2xl bg-red-700/95 px-4 py-3 text-sm font-semibold shadow-xl ring-1 ring-red-300/50"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 break-words">{d.lastError}</span>
+          <button
+            type="button"
+            aria-label="Fehlermeldung schließen"
+            onClick={d.clearError}
+            className="-m-1 rounded-full p-2 active:bg-white/20"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
       )}
     </div>
   );

@@ -161,8 +161,9 @@ describe("Integration: Hyperion TV-standby sync (CEC ↔ Hyperion ↔ StateStore
     const mqtt = h.connectMqtt();
     const client = await h.openWs();
     const cec = h.startCec();
-    cec.stdout("power status: on");
-    await waitFor(() => h.hyperion.commands().length > 0); // initial wake → LEDs on (no saved lighting)
+    cec.stdout("power status: on"); // initial `pow 0` answer: syncs tv_cec_connected but is not a wake-up
+    await waitFor(() => h.state.getState().tv_cec_connected);
+    expect(h.hyperion.commands()).toEqual([]);
 
     const res = await h.post("/api/v1/ambilight/state", { mode: "bias_light", color_rgb: [10, 20, 30] });
     expect(res.statusCode).toBe(200);
@@ -412,12 +413,12 @@ describe("Integration: Home Assistant MQTT commands drive the real services", ()
     expect(h.injector.virtualKeys).toEqual([VK.VK_MEDIA_PLAY_PAUSE, VK.VK_MEDIA_NEXT_TRACK, VK.VK_VOLUME_DOWN]);
     expect(cec.stdin).toContain("standby 0");
 
-    // Unlike REST `tv_standby`, the MQTT path does not sync Hyperion eagerly: the LEDs follow once the TV
-    // itself reports standby over CEC.
-    await new Promise((r) => setTimeout(r, 10));
-    expect(h.state.getState().ambilight.enabled).toBe(true);
-    cec.stdout("TRAFFIC: [ 99]\t>> 0f:36");
+    // Like REST `tv_standby`, the MQTT path syncs Hyperion right away (best effort) …
     await waitFor(() => h.state.getState().ambilight.enabled === false);
+    // … and the CEC <Standby> echo that follows keeps the lighting saved for the next wake-up.
+    cec.stdout("TRAFFIC: [ 99]\t>> 0f:36");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.state.getState().ambilight.enabled).toBe(false);
     expect(h.errors).toEqual([]);
   });
 

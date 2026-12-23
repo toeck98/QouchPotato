@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import QRCode from "qrcode";
 import {
+  AlertTriangle,
   Bluetooth,
   Gamepad2,
   Globe,
@@ -196,9 +197,14 @@ export default function App() {
 
   useGamepadNavigation(true);
 
-  const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({ focusKey: "ROOT", trackChildren: true });
+  // `preferredChildFocusKey` makes focusSelf() resolve straight to the YouTube tile (a separate setFocus() before
+  // focusSelf() would be pulled back to ROOT's first child again).
+  const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
+    focusKey: "ROOT",
+    trackChildren: true,
+    preferredChildFocusKey: "TILE_YOUTUBE",
+  });
   useEffect(() => {
-    setFocus("TILE_YOUTUBE");
     focusSelf();
   }, [focusSelf]);
 
@@ -278,7 +284,7 @@ export default function App() {
 
   return (
     <FocusContext.Provider value={focusKey}>
-      <div ref={ref} className="flex h-screen w-screen flex-col gap-[2rem] p-[2.5rem]">
+      <div ref={ref} className="relative flex h-screen w-screen flex-col gap-[2rem] p-[2.5rem]">
         {/* Status bar */}
         <header className="flex items-center justify-between gap-[1.5rem]">
           <div className="flex items-center gap-[1.2rem]">
@@ -415,6 +421,18 @@ export default function App() {
             </span>
           ))}
         </footer>
+
+        {/* REST/WebSocket errors (10-foot sized, not focusable: the remote's focus must not be stolen) */}
+        {daemon.lastError && (
+          <div
+            role="alert"
+            data-testid="error-banner"
+            className="pointer-events-none absolute inset-x-[2.5rem] bottom-[2.5rem] z-50 flex items-center justify-center gap-[1.2rem] rounded-[2rem] bg-red-700/95 px-[2.4rem] py-[1.6rem] text-[2rem] font-bold shadow-2xl ring-2 ring-red-300/60"
+          >
+            <AlertTriangle className="h-[2.6rem] w-[2.6rem] shrink-0" aria-hidden="true" />
+            <span>{daemon.lastError}</span>
+          </div>
+        )}
 
         {drawerOpen && <VpnDrawer state={state} onClose={closeDrawer} onConnect={daemon.vpnConnect} onDisconnect={daemon.vpnDisconnect} />}
         {btOpen && (

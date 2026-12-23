@@ -48,6 +48,13 @@ import {
 import { CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
 import { HyperionAmbilightService } from "./services/hyperion-ambilight.js";
+import {
+  JellyfinMediaAdapter,
+  MediaBridgeService,
+  SimulatedMediaAdapter,
+  WindowsSmtcAdapter,
+  type MediaTelemetryAdapter,
+} from "./services/media-bridge.js";
 import { NordVpnService } from "./services/vpn-nordvpn.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
@@ -92,6 +99,11 @@ export interface CreateDaemonOptions {
   cecRunner?: CecProcessRunner;
   hyperionFetch?: NonNullable<ConstructorParameters<typeof HyperionAmbilightService>[1]["fetch"]>;
   bluetoothAdapter?: BluetoothAdapter;
+  /**
+   * Media telemetry adapters. Default: Jellyfin (if configured) + Windows SMTC in native mode, a simulated
+   * (idle) adapter otherwise.
+   */
+  mediaAdapters?: MediaTelemetryAdapter[];
   mqttClientFactory?: MqttClientFactory;
 }
 
@@ -109,6 +121,7 @@ export interface QouchPotatoDaemon {
   readonly vpn: NordVpnService;
   readonly hyperion: HyperionAmbilightService;
   readonly bluetooth: BluetoothService;
+  readonly media: MediaBridgeService;
   readonly mqtt: HomeAssistantMqttService;
   readonly api: DaemonApiServer;
   /**
@@ -161,6 +174,27 @@ export function isSimulateEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   return v === "1" || v?.toLowerCase() === "true";
 }
 
+/**
+ * Default media telemetry adapters. Native Windows: Jellyfin first (only if enabled and a `server_url` is
+ * configured), then SMTC (if enabled). Simulate mode: one idle in-memory adapter (no PowerShell, no network).
+ */
+export function defaultMediaAdapters(config: Pick<QouchPotatoConfig, "media">, native: boolean): MediaTelemetryAdapter[] {
+  if (!native) return [new SimulatedMediaAdapter()];
+  const { jellyfin, smtc } = config.media;
+  return [
+    ...(jellyfin.enabled && jellyfin.server_url
+      ? [
+          new JellyfinMediaAdapter({
+            server_url: jellyfin.server_url,
+            api_key: jellyfin.api_key,
+            device_name: jellyfin.device_name,
+          }),
+        ]
+      : []),
+    ...(smtc.enabled ? [new WindowsSmtcAdapter()] : []),
+  ];
+}
+
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Appends `?token=<token>` to a URL (no-op for an empty token). */
@@ -178,9 +212,17 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     error: (m) => console.error(m),
   };
   const configPath = options.configPath ?? process.env["QOUCHPOTATO_CONFIG"];
-  const config: QouchPotatoConfig = options.config
+  const loadedConfig: QouchPotatoConfig = options.config
     ? applyConfigDefaults(options.config)
     : loadConfig(configPath ? { path: configPath } : {});
+  // QOUCHPOTATO_JELLYFIN_API_KEY overrides media.jellyfin.api_key (copy: the caller's config stays untouched).
+  const jellyfinKeyEnv = (options.env ?? process.env)["QOUCHPOTATO_JELLYFIN_API_KEY"]?.trim();
+  const config: QouchPotatoConfig = jellyfinKeyEnv
+    ? {
+        ...loadedConfig,
+        media: { ...loadedConfig.media, jellyfin: { ...loadedConfig.media.jellyfin, api_key: jellyfinKeyEnv } },
+      }
+    : loadedConfig;
   const simulate = options.simulate ?? (isSimulateEnv() || process.platform !== "win32");
   const native = !simulate && process.platform === "win32";
 
@@ -248,6 +290,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     options.bluetoothAdapter ?? (native ? new WindowsBluetoothAdapter() : new SimulatedBluetoothAdapter());
   const bluetooth = new BluetoothService(config, { state, adapter: bluetoothAdapter });
 
+  const mediaAdapters: MediaTelemetryAdapter[] = options.mediaAdapters ?? defaultMediaAdapters(config, native);
+  const media = new MediaBridgeService(config, { state, adapters: mediaAdapters });
+
   const mqtt = new HomeAssistantMqttService(config, {
     state,
     handlers: {
@@ -256,7 +301,20 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       disconnectVpn: () => vpn.disconnect(),
       applyAmbilight: (patch) => hyperion.applyState(patch),
       sendKey: (key) => inputRouter.routeKey(key),
-      tvStandby: () => cec.standbyTv(),
+      // Same behaviour as POST /api/v1/system/power { action: "tv_standby" }: put the TV to standby and switch
+      // the LEDs off right away (the CEC STANDBY echo that follows is a no-op for the saved lighting).
+      tvStandby: async () => {
+        const ok = cec.standbyTv();
+        if (ok) {
+          try {
+            await hyperion.handleTvStandby();
+          } catch (e) {
+            log.warn(`[hyperion] standby sync failed: ${errMsg(e)}`);
+          }
+        }
+        return ok;
+      },
+      mediaTransport: (command) => media.sendTransport(command),
     },
     ...(options.mqttClientFactory ? { clientFactory: options.mqttClientFactory } : {}),
   });
@@ -319,6 +377,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   vpn.on("vpn_error", (e) => log.warn(`[vpn] ${e.message}`));
   hyperion.on("hyperion_error", (e) => log.warn(`[hyperion] ${e.message}`));
   bluetooth.on("bluetooth_error", (e) => log.warn(`[bluetooth] ${e.message}`));
+  media.on("media_error", (e) => log.warn(`[media] ${e.message}`));
   mqtt.on("mqtt_error", (e) => log.warn(`[mqtt] ${e.message}`));
   hotkeyAdapter?.on("hotkey_error", (e) => log.warn(`[hotkeys] ${e.message}`));
 
@@ -338,6 +397,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("api", () => api.stop());
       await step("mqtt", () => mqtt.dispose());
+      await step("media", () => media.dispose());
       await step("bluetooth", () => bluetooth.dispose());
       await step("hyperion", () => hyperion.dispose());
       await step("vpn", () => vpn.dispose());
@@ -358,6 +418,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         cec.start();
         await hyperion.start().catch((e) => log.warn(`[hyperion] start failed: ${errMsg(e)}`));
         await bluetooth.start().catch((e) => log.warn(`[bluetooth] start failed: ${errMsg(e)}`));
+        await media.start().catch((e) => log.warn(`[media] start failed: ${errMsg(e)}`));
         mqtt.start();
         const info = await api.start();
         if (api.authEnabled) log.info("[api] token authentication enabled for /api/v1/* and /ws");
@@ -401,6 +462,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     vpn,
     hyperion,
     bluetooth,
+    media,
     mqtt,
     api,
     start,

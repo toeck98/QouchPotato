@@ -551,11 +551,19 @@ function cecSetup(patch: (c: ReturnType<typeof defaultConfig>) => void = () => {
 
 describe("Cec edge cases", () => {
   it("parses 'in transition' power reports and key lines with the current(...) suffix", () => {
-    expect(parseCecLine("power status: in transition from standby to on")).toEqual({ type: "power", state: "on" });
-    expect(parseCecLine("power status: in transition from on to standby")).toEqual({ type: "power", state: "standby" });
+    expect(parseCecLine("power status: in transition from standby to on")).toEqual({
+      type: "power",
+      state: "on",
+      transition: false,
+    });
+    expect(parseCecLine("power status: in transition from on to standby")).toEqual({
+      type: "power",
+      state: "standby",
+      transition: false,
+    });
     expect(parseCecLine("key pressed: right (4) current(0)")).toMatchObject({ token: "RIGHT", code: 4 });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:02")).toEqual({ type: "power", state: "standby" });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:03")).toEqual({ type: "power", state: "on" });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:02")).toEqual({ type: "power", state: "standby", transition: false });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:03")).toEqual({ type: "power", state: "on", transition: false });
     expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90")).toBeNull();
     expect(parseCecLine("key pressed: unknown (ee)")).toBeNull();
   });
@@ -605,7 +613,7 @@ describe("Cec edge cases", () => {
     expect(ctx.runner.spawned).toHaveLength(1);
   });
 
-  it("after a cec-client restart the TV power is re-learned (tv_wake fires again)", async () => {
+  it("after a cec-client restart the TV power is re-learned (snapshot syncs state, only real wake-ups fire tv_wake)", async () => {
     vi.useFakeTimers();
     const ctx = cecSetup();
     const wakes = vi.fn();
@@ -614,6 +622,7 @@ describe("Cec edge cases", () => {
     ctx.runner.last.stdout("waiting for input");
     ctx.runner.last.stdout("power status: on");
     expect(ctx.state.getState().tv_cec_connected).toBe(true);
+    expect(wakes).not.toHaveBeenCalled(); // initial snapshot
 
     ctx.runner.last.exit({ code: 1, signal: null });
     expect(ctx.state.getState().tv_cec_connected).toBe(false);
@@ -621,7 +630,13 @@ describe("Cec edge cases", () => {
     await vi.advanceTimersByTimeAsync(100);
     ctx.runner.last.stdout("waiting for input");
     ctx.runner.last.stdout("power status: on");
-    expect(wakes).toHaveBeenCalledTimes(2);
+    expect(ctx.state.getState().tv_cec_connected).toBe(true);
+    expect(ctx.service.tvPowerState).toBe("on");
+    expect(wakes).not.toHaveBeenCalled(); // reconnect: still no spurious wake
+
+    ctx.runner.last.stdout("power status changed from 'on' to 'standby'");
+    ctx.runner.last.stdout("power status changed from 'standby' to 'on'");
+    expect(wakes).toHaveBeenCalledTimes(1);
   });
 
   it("ignores lines from an old process after it was replaced", async () => {

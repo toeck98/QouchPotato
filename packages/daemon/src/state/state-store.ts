@@ -178,6 +178,11 @@ export class StateStore {
     return this.update({ media: patch });
   }
 
+  /** Replaces the whole media block (media bridge: new snapshot or reset to idle). */
+  setMedia(media: MediaState): StateDiff | null {
+    return this.update({ media });
+  }
+
   updateVpn(patch: Partial<VpnState>): StateDiff | null {
     return this.update({ vpn: patch });
   }

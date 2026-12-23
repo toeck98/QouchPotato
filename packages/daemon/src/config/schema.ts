@@ -32,6 +32,38 @@ export const launcherSchema = z
   })
   .strict();
 
+/**
+ * Media telemetry bridge (Windows SMTC + optional Jellyfin `/Sessions` polling). Every level falls back to its
+ * defaults (`prefault({})`), so a config without a `media:` section stays valid.
+ */
+export const mediaSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    poll_interval_ms: z.number().int().min(250).default(2000),
+    smtc: z
+      .object({
+        enabled: z.boolean().default(true),
+      })
+      .strict()
+      .prefault({}),
+    jellyfin: z
+      .object({
+        enabled: z.boolean().default(false),
+        /** `http(s)://host:port` of the Jellyfin server; empty = adapter disabled. */
+        server_url: z
+          .string()
+          .refine((v) => v === "" || /^https?:\/\/.+/.test(v), "must be empty or an http(s) URL")
+          .default(""),
+        /** Optional API key. Env: `QOUCHPOTATO_JELLYFIN_API_KEY`. Never logged. */
+        api_key: z.string().default(""),
+        /** Filter for `/Sessions` (matches `DeviceName` or `Client`, case-insensitive). Empty = first playing session. */
+        device_name: z.string().default("QouchPotato"),
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict();
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -74,7 +106,8 @@ export const configSchema = z
         enabled: z.boolean(),
         client_executable: nonEmpty,
         com_port: z.string(),
-        device_name: nonEmpty,
+        /** Legacy fallback for `osd_name` (older configs); `osd_name` is what cec-client announces. */
+        device_name: z.string().optional(),
         osd_name: nonEmpty,
         hdmi_port: z.number().int().min(1).max(15),
         base_device: z.number().int().min(0).max(15),
@@ -132,6 +165,7 @@ export const configSchema = z
         scan_duration_ms: z.number().int().min(1000).max(120000),
       })
       .strict(),
+    media: mediaSchema.prefault({}),
     mqtt: z
       .object({
         enabled: z.boolean(),
@@ -158,6 +192,7 @@ export const configSchema = z
   .strict();
 
 export type QouchPotatoConfig = z.infer<typeof configSchema>;
+export type MediaConfig = z.infer<typeof mediaSchema>;
 export type ServerConfig = z.infer<typeof serverSchema>;
 /** `server` section as written by hand: the optional fields fall back to their schema defaults. */
 export type ServerConfigInput = z.input<typeof serverSchema>;
@@ -166,15 +201,29 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  * A config object built in code (tests, embedders) that may omit fields added later with a schema default
  * (`server.auth_token`, `server.cors_origins`, `apps.launcher.auto_launch`).
  */
-export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps"> & {
+export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" | "media"> & {
   server: ServerConfigInput;
   apps: Omit<QouchPotatoConfig["apps"], "launcher"> & { launcher: z.input<typeof launcherSchema> };
+  /** Optional: a missing `media` section (or missing fields in it) falls back to the schema defaults. */
+  media?: z.input<typeof mediaSchema>;
 };
 
 /** Fills the schema defaults of {@link QouchPotatoConfigInput} without re-validating the rest. */
 export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotatoConfig {
+  const media = config.media;
   return {
     ...config,
+    media: {
+      enabled: media?.enabled ?? true,
+      poll_interval_ms: media?.poll_interval_ms ?? 2000,
+      smtc: { enabled: media?.smtc?.enabled ?? true },
+      jellyfin: {
+        enabled: media?.jellyfin?.enabled ?? false,
+        server_url: media?.jellyfin?.server_url ?? "",
+        api_key: media?.jellyfin?.api_key ?? "",
+        device_name: media?.jellyfin?.device_name ?? "QouchPotato",
+      },
+    },
     server: { ...config.server, auth_token: config.server.auth_token ?? "", cors_origins: config.server.cors_origins ?? [] },
     apps: { ...config.apps, launcher: { ...config.apps.launcher, auto_launch: config.apps.launcher.auto_launch ?? true } },
   };
