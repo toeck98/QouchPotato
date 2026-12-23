@@ -66,12 +66,21 @@ export const pingMessageSchema = z.object({
   ts: z.number().optional(),
 });
 
+/**
+ * User interaction on a UI (touch, click, key): feeds the daemon's idle tracking. Needs a negotiated v2
+ * connection; the daemon throttles it to one accepted event per second. No reply.
+ */
+export const uiActivityMessageSchema = z.object({
+  type: z.literal("UI_ACTIVITY"),
+});
+
 /** v2 control messages (client → daemon). */
 export const clientControlMessageSchema = z.discriminatedUnion("type", [
   helloMessageSchema,
   subscribeMessageSchema,
   requestMessageSchema,
   pingMessageSchema,
+  uiActivityMessageSchema,
 ]);
 
 /** Every message a client may send (v2 control messages + the v1 command messages). */
@@ -98,9 +107,12 @@ export interface PingMessage {
   type: "PING";
   ts?: number;
 }
-export type ClientControlMessage = HelloMessage | SubscribeMessage | RequestMessage | PingMessage;
+export interface UiActivityMessage {
+  type: "UI_ACTIVITY";
+}
+export type ClientControlMessage = HelloMessage | SubscribeMessage | RequestMessage | PingMessage | UiActivityMessage;
 export type ClientMessage = ClientControlMessage | CommandMessage;
-export const CLIENT_CONTROL_MESSAGE_TYPES = ["HELLO", "SUBSCRIBE", "REQUEST", "PING"] as const;
+export const CLIENT_CONTROL_MESSAGE_TYPES = ["HELLO", "SUBSCRIBE", "REQUEST", "PING", "UI_ACTIVITY"] as const;
 
 /**
  * Methods of `REQUEST` (v2 RPC). Params mirror the REST bodies; results mirror the REST responses.

@@ -19,3 +19,4 @@ export * from "./security/media-signer.js";
 export * from "./security/pairing.js";
 export * from "./api/server.js";
 export * from "./bootstrap.js";
+export * from "./services/activity-tracker.js";
