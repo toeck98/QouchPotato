@@ -1,6 +1,6 @@
 {
   "name": "@qouchpotato/ui-core",
-  "version": "0.2.2",
+  "version": "0.2.8",
   "private": true,
   "description": "Shared daemon client (REST + WebSocket v2) and React hooks for the QouchPotato UIs",
   "type": "module",
