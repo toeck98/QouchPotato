@@ -9,7 +9,10 @@
       "!**/coverage",
       "!pnpm-lock.yaml",
       "!CHANGELOG.md",
-      "!packages/protocol/schema"
+      "!packages/protocol/schema",
+      "!native/**/bin",
+      "!native/**/obj",
+      "!native/out"
     ]
   },
   "formatter": {

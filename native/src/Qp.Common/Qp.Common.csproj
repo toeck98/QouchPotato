@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Qp.Common</RootNamespace>
+    <AssemblyName>Qp.Common</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Blittable [LibraryImport] declarations (WinVerifyTrust) use pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+</Project>
