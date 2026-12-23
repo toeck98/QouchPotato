@@ -1,55 +1,37 @@
 #!/usr/bin/env node
 import { bootstrapDaemon, isSimulateEnv } from "./bootstrap.js";
-import { INSTALL_MODES, isInstallMode, type InstallMode } from "./core/install-context.js";
+import { type CliArgs, parseArgs, USAGE } from "./cli.js";
+import { createIcaclsAclRepairHook, formatRepairSummary, runRepair } from "./core/repair.js";
 
 /**
  * CLI entrypoint:
  * `node dist/main.js [--config <file>] [--data-dir <dir>] [--install-mode <system|user|dev>] [--simulate]`
+ * `node dist/main.js repair [--data-dir <dir>] [--install-mode <system|user|dev>] [--json]`
  * (env: QOUCHPOTATO_CONFIG, QOUCHPOTATO_DATA_DIR, QOUCHPOTATO_INSTALL_MODE, QOUCHPOTATO_SIMULATE=1,
  * QOUCHPOTATO_LOG_LEVEL, QOUCHPOTATO_LOG_FILE).
  */
 
-export interface CliArgs {
-  configPath?: string;
-  dataDir?: string;
-  installMode?: InstallMode;
-  simulate?: boolean;
-  help?: boolean;
-}
+export { type CliArgs, parseArgs };
 
-export function parseArgs(argv: readonly string[]): CliArgs {
-  const out: CliArgs = {};
-  const value = (flag: string, i: number, what: string): string => {
-    const v = argv[i];
-    if (v === undefined || v.startsWith("--")) throw new Error(`${flag} requires ${what}`);
-    return v;
-  };
-  const setMode = (v: string): void => {
-    if (!isInstallMode(v)) throw new Error(`--install-mode must be one of ${INSTALL_MODES.join(", ")} (got "${v}")`);
-    out.installMode = v;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i] as string;
-    if (a === "--simulate") out.simulate = true;
-    else if (a === "--help" || a === "-h") out.help = true;
-    else if (a === "--config" || a === "-c") out.configPath = value(a, ++i, "a file path");
-    else if (a.startsWith("--config=")) out.configPath = a.slice("--config=".length);
-    else if (a === "--data-dir") out.dataDir = value(a, ++i, "a directory");
-    else if (a.startsWith("--data-dir=")) out.dataDir = a.slice("--data-dir=".length);
-    else if (a === "--install-mode") setMode(value(a, ++i, "a mode"));
-    else if (a.startsWith("--install-mode=")) setMode(a.slice("--install-mode=".length));
-    else throw new Error(`Unknown argument: ${a}`);
-  }
-  return out;
+/** `repair` sub command: exit code 0 = ok, 1 = fatal errors. */
+async function repair(args: CliArgs): Promise<number> {
+  const summary = await runRepair({
+    ...(args.dataDir ? { dataDir: args.dataDir } : {}),
+    ...(args.installMode ? { mode: args.installMode } : {}),
+    aclRepairHook: process.platform === "win32" ? createIcaclsAclRepairHook() : null,
+  });
+  console.log(args.json ? JSON.stringify(summary, null, 2) : formatRepairSummary(summary));
+  return summary.ok ? 0 : 1;
 }
-
-const USAGE =
-  "Usage: qouchpotato-daemon [--config <file>] [--data-dir <dir>] [--install-mode <system|user|dev>] [--simulate]";
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(USAGE);
+    return;
+  }
+  if (args.command === "repair") {
+    process.exitCode = await repair(args);
     return;
   }
   const daemon = await bootstrapDaemon({

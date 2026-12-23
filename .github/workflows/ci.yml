@@ -163,14 +163,14 @@ jobs:
       - name: Build all packages
         run: pnpm build
 
-      - name: Validate PowerShell script syntax (deploy/ and scripts/)
+      - name: Validate PowerShell script syntax (deploy/, scripts/ and packaging/)
         shell: pwsh
         run: |
-          $files = @('deploy', 'scripts') |
+          $files = @('deploy', 'scripts', 'packaging') |
             Where-Object { Test-Path $_ } |
             ForEach-Object { Get-ChildItem -Path $_ -Filter '*.ps1' -Recurse -File }
           if (-not $files) {
-            Write-Error 'No .ps1 files found under deploy/ or scripts/'
+            Write-Error 'No .ps1 files found under deploy/, scripts/ or packaging/'
             exit 1
           }
           $failed = $false
@@ -240,7 +240,7 @@ jobs:
         run: |
           # Matches the Windows tree-kill command followed by its tree switch; built from parts so this step never matches itself.
           $pattern = '(?i)task' + 'kill\b[^\r\n]*[\s"''`]/t\b'
-          $hits = @('native', 'packages', 'deploy', 'scripts') |
+          $hits = @('native', 'packages', 'deploy', 'scripts', 'packaging') |
             Where-Object { Test-Path $_ } |
             ForEach-Object { Get-ChildItem -Path $_ -File -Recurse -ErrorAction SilentlyContinue } |
             Where-Object { $_.FullName -notmatch '[\\/](node_modules|bin|obj|out|dist)[\\/]' -and $_.Name -ne 'ProcessTreeKillGuardTests.cs' } |
@@ -250,6 +250,69 @@ jobs:
             exit 1
           }
           Write-Host 'No process-tree kill usage found.'
+
+  verify-windows-installer:
+    name: Verify (Windows / Inno installer, user mode)
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      QP_APP_VERSION: 0.0.1-ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install Inno Setup 6.7.1
+        shell: pwsh
+        run: |
+          choco install innosetup --version 6.7.1 --no-progress --yes --allow-downgrade
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Packaging self-test
+        shell: pwsh
+        run: ./packaging/windows/tests/Packaging.Tests.ps1
+
+      - name: Publish app tree and portable ZIP
+        shell: pwsh
+        run: ./packaging/windows/publish.ps1 -Version $env:QP_APP_VERSION
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: ./packaging/windows/build-installer.ps1 -Version $env:QP_APP_VERSION
+
+      - name: Test installer (silent /CURRENTUSER install, repair, uninstall)
+        shell: pwsh
+        run: ./packaging/windows/test-installer.ps1 -Version $env:QP_APP_VERSION
+
+      - name: Upload CI installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qouchpotato-windows-ci
+          path: |
+            artifacts/packaging/dist/QouchPotato-Setup-0.0.1-ci-x64.exe
+            artifacts/packaging/dist/QouchPotato-0.0.1-ci-win-x64.zip
+          if-no-files-found: error
+          retention-days: 3
 
   bundle-verify:
     name: Bundle verify (dry-run release bundle + simulate smoke test)
@@ -282,7 +345,7 @@ jobs:
       - name: Build all packages
         run: pnpm build
 
-      - name: Assemble dry-run bundle (same layout as release.yml)
+      - name: Assemble dry-run bundle (workspace layout staged by packaging/windows/publish.ps1)
         run: |
           set -euo pipefail
           STAGE_DIR="bundle-stage/qouchpotato-dryrun"

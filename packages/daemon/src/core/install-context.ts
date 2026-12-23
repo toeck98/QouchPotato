@@ -85,7 +85,8 @@ export interface InstallJsonResult {
 export function parseInstallJson(text: string, file = INSTALL_JSON_FILE_NAME): InstallJsonResult {
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    // Tolerate a UTF-8 BOM (Windows editors / PowerShell 5.1 `-Encoding UTF8` write one).
+    raw = JSON.parse(text.replace(/^﻿/, ""));
   } catch (e) {
     throw new InstallContextError(`Invalid JSON in install metadata "${file}": ${(e as Error).message}`, file);
   }

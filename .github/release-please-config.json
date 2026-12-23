@@ -17,7 +17,23 @@
   "packages": {
     ".": {
       "changelog-path": "CHANGELOG.md",
+      "draft": true,
+      "force-tag-creation": true,
       "extra-files": [
+        {
+          "type": "generic",
+          "path": "native/Directory.Build.props"
+        },
+        {
+          "type": "json",
+          "path": "packages/protocol/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/ui-core/package.json",
+          "jsonpath": "$.version"
+        },
         {
           "type": "json",
           "path": "packages/daemon/package.json",
