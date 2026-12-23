@@ -88,6 +88,19 @@ async function post(path: string, body: unknown, token: string | null, feedback:
   }
 }
 
+/** Fire-and-forget heartbeat POST: failures are ignored (no error banner for background signals). */
+async function postSilent(path: string, body: unknown, token: string | null): Promise<void> {
+  try {
+    await fetch(`${DAEMON_URL}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(token) },
+      body: JSON.stringify(body ?? {}),
+    });
+  } catch {
+    /* daemon unreachable: the main connection indicator already reports it */
+  }
+}
+
 /** Subtle haptic feedback on supported devices. */
 export function haptic(ms = 10): void {
   navigator.vibrate?.(ms);
@@ -113,6 +126,8 @@ export interface DaemonApi {
   btConnect(id: string): Promise<void>;
   btDisconnect(id: string): Promise<void>;
   btRemove(id: string): Promise<void>;
+  /** Registers/unregisters Bluetooth observation (daemon polls fast while a Bluetooth page is open). Silent. */
+  btObserve(active: boolean): Promise<void>;
 }
 
 /** Live daemon connection: WebSocket (/ws) with auto-reconnect + REST fallback. */
@@ -269,5 +284,6 @@ export function useDaemon(): DaemonApi {
     btConnect: (id) => post("/api/v1/bluetooth/connect", { id }, token, feedback),
     btDisconnect: (id) => post("/api/v1/bluetooth/disconnect", { id }, token, feedback),
     btRemove: (id) => post("/api/v1/bluetooth/remove", { id }, token, feedback),
+    btObserve: (active) => postSilent("/api/v1/bluetooth/observe", { active }, token),
   };
 }

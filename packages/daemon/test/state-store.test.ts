@@ -13,6 +13,8 @@ describe("StateStore", () => {
       artist_or_series: null,
       position_sec: 0,
       duration_sec: 0,
+      position_at: null,
+      playback_rate: 0,
     });
     expect(s.vpn.provider).toBe("nordvpn");
     expect(s.vpn.connected).toBe(false);
@@ -93,6 +95,8 @@ describe("StateStore", () => {
       artist_or_series: "2021",
       position_sec: 3,
       duration_sec: 9,
+      position_at: "2026-01-01T00:00:00.000Z",
+      playback_rate: 1,
     } as const;
     expect(store.setMedia(media)).toEqual({ media });
     expect(store.setMedia(media)).toBeNull(); // unchanged → no event
@@ -102,6 +106,8 @@ describe("StateStore", () => {
       artist_or_series: null,
       position_sec: 0,
       duration_sec: 0,
+      position_at: null,
+      playback_rate: 0,
     } as const;
     expect(store.setMedia(idle)).toEqual({ media: idle });
     expect(store.getState().media).toEqual(idle);

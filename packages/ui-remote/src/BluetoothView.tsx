@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Battery,
   Bluetooth,
@@ -40,10 +40,30 @@ export interface BluetoothViewProps {
   onConnect: (id: string) => Promise<void>;
   onDisconnect: (id: string) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
+  /** Registers Bluetooth observation while the view is mounted (daemon polls fast; renewed every 60 s). */
+  onObserve?: (active: boolean) => Promise<void>;
 }
 
-export function BluetoothView({ bluetooth, onScan, onPair, onConnect, onDisconnect, onRemove }: BluetoothViewProps) {
+export function BluetoothView({
+  bluetooth,
+  onScan,
+  onPair,
+  onConnect,
+  onDisconnect,
+  onRemove,
+  onObserve,
+}: BluetoothViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!onObserve) return;
+    void onObserve(true);
+    const timer = setInterval(() => void onObserve(true), 60_000);
+    return () => {
+      clearInterval(timer);
+      void onObserve(false);
+    };
+  }, [onObserve]);
 
   const devices = bluetooth?.devices ?? [];
   const controllers = devices.filter((d) => d.paired && d.category === "gamepad");

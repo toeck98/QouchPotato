@@ -43,6 +43,8 @@ export interface BluetoothPageProps {
   onConnect: (id: string) => Promise<void>;
   onDisconnect: (id: string) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
+  /** Registers Bluetooth observation while the page is open (daemon polls fast; renewed every 60 s). */
+  onObserve?: (active: boolean) => Promise<void>;
 }
 
 export function BluetoothPage({
@@ -53,8 +55,19 @@ export function BluetoothPage({
   onConnect,
   onDisconnect,
   onRemove,
+  onObserve,
 }: BluetoothPageProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!onObserve) return;
+    void onObserve(true);
+    const timer = setInterval(() => void onObserve(true), 60_000);
+    return () => {
+      clearInterval(timer);
+      void onObserve(false);
+    };
+  }, [onObserve]);
   const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
     focusKey: "BT_PAGE",
     isFocusBoundary: true,

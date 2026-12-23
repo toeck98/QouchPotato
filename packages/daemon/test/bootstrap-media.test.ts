@@ -146,6 +146,8 @@ describe("createDaemon: media bridge wiring", () => {
       artist_or_series: null,
       position_sec: 0,
       duration_sec: 0,
+      position_at: null,
+      playback_rate: 0,
     });
     expect(d.media.activeSource).toBeNull();
   });

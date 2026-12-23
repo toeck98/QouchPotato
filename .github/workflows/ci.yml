@@ -163,20 +163,31 @@ jobs:
       - name: Build all packages
         run: pnpm build
 
-      - name: Validate PowerShell setup script syntax
+      - name: Validate PowerShell script syntax (deploy/ and scripts/)
         shell: pwsh
         run: |
-          $errors = $null
-          $tokens = $null
-          $script = (Resolve-Path 'deploy/windows/setup-appliance.ps1').Path
-          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
-          if ($errors -and $errors.Count -gt 0) {
-            foreach ($err in $errors) {
-              Write-Error "PowerShell syntax error at line $($err.Extent.StartLineNumber): $($err.Message)"
-            }
+          $files = @('deploy', 'scripts') |
+            Where-Object { Test-Path $_ } |
+            ForEach-Object { Get-ChildItem -Path $_ -Filter '*.ps1' -Recurse -File }
+          if (-not $files) {
+            Write-Error 'No .ps1 files found under deploy/ or scripts/'
             exit 1
           }
-          Write-Host "PowerShell syntax check passed: $script"
+          $failed = $false
+          foreach ($file in $files) {
+            $errors = $null
+            $tokens = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              $failed = $true
+              foreach ($err in $errors) {
+                Write-Error "PowerShell syntax error in $($file.FullName) at line $($err.Extent.StartLineNumber): $($err.Message)"
+              }
+            } else {
+              Write-Host "PowerShell syntax check passed: $($file.FullName)"
+            }
+          }
+          if ($failed) { exit 1 }
 
   bundle-verify:
     name: Bundle verify (dry-run release bundle + simulate smoke test)

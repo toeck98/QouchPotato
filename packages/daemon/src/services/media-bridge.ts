@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import type { QouchPotatoConfig } from "../config/index.js";
 import type { StateStore } from "../state/state-store.js";
-import type { MediaPlaybackState } from "../state/types.js";
+import type { MediaPlaybackState, MediaState } from "../state/types.js";
 
 /**
  * Media telemetry bridge.
@@ -61,6 +61,11 @@ const IDLE_MEDIA = {
 
 function idleSnapshot(): MediaTelemetrySnapshot {
   return { ...IDLE_MEDIA };
+}
+
+/** Full `state.media` block for idle (no playback, no interpolation basis). */
+function idleMediaState(): MediaState {
+  return { ...IDLE_MEDIA, position_at: null, playback_rate: 0 };
 }
 
 const isActive = (s: MediaTelemetrySnapshot | null | undefined): s is MediaTelemetrySnapshot =>
@@ -461,16 +466,24 @@ export interface MediaBridgeDeps {
   adapters: readonly MediaTelemetryAdapter[];
 }
 
-function sameSnapshot(a: MediaTelemetrySnapshot, b: MediaTelemetrySnapshot): boolean {
+/** Same media item/state, ignoring the progressing position. */
+function sameMeta(a: MediaTelemetrySnapshot, b: MediaTelemetrySnapshot): boolean {
   return (
     a.state === b.state &&
     a.title === b.title &&
     a.artist_or_series === b.artist_or_series &&
-    a.position_sec === b.position_sec &&
     a.duration_sec === b.duration_sec &&
     (a.source ?? null) === (b.source ?? null)
   );
 }
+
+/** Poll interval (ms) in the launcher without active playback (never faster than `media.poll_interval_ms`). */
+export const MEDIA_IDLE_POLL_MS = 10_000;
+/** Poll interval (ms) while a game is in the foreground and no media is active. */
+export const MEDIA_GAMING_POLL_MS = 30_000;
+/** Position deviation (s) from the interpolated expectation that counts as a seek and is broadcast. */
+export const MEDIA_SEEK_THRESHOLD_SEC = 3;
+const MEDIA_GAMING_APPS: ReadonlySet<string> = new Set(["steam", "emulationstation"]);
 
 export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
   private readonly cfg: QouchPotatoConfig["media"];
@@ -482,6 +495,10 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
   private running = false;
   private disposed = false;
   private last: MediaTelemetrySnapshot;
+  /** What clients currently know (last broadcast) + when: the baseline for position interpolation. */
+  private published: { snapshot: MediaTelemetrySnapshot; at: number };
+  private pollInFlight = false;
+  private unsubscribeState: (() => void) | null = null;
   private activeAdapter: MediaTelemetryAdapter | null = null;
   /** Last error message per adapter: an unchanged failure is reported once, not every poll. */
   private readonly lastErrors = new Map<MediaTelemetryAdapter, string>();
@@ -491,7 +508,15 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
     this.cfg = config.media;
     this.state = deps.state;
     this.adapters = [...deps.adapters];
-    this.last = { ...this.state.getState().media };
+    const m = this.state.getState().media;
+    this.last = {
+      state: m.state,
+      title: m.title,
+      artist_or_series: m.artist_or_series,
+      position_sec: m.position_sec,
+      duration_sec: m.duration_sec,
+    };
+    this.published = { snapshot: { ...this.last }, at: m.position_at ? Date.parse(m.position_at) : Date.now() };
   }
 
   get enabled(): boolean {
@@ -508,10 +533,15 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
     if (!this.cfg.enabled) {
       // Disabled: nobody else feeds media.*, so make sure no stale playback lingers in the state.
       this.last = idleSnapshot();
-      this.state.setMedia({ ...IDLE_MEDIA });
+      this.published = { snapshot: idleSnapshot(), at: Date.now() };
+      this.state.setMedia(idleMediaState());
       return;
     }
     this.running = true;
+    this.unsubscribeState = this.state.subscribe((event) => {
+      // Foreground app changed (launcher / player / game): the poll cadence may have to change.
+      if (event.diff.active_app !== undefined) this.reschedule();
+    });
     await this.pollOnce();
   }
 
@@ -519,6 +549,8 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
     this.running = false;
     if (this.pollTimer) clearTimeout(this.pollTimer);
     this.pollTimer = null;
+    this.unsubscribeState?.();
+    this.unsubscribeState = null;
   }
 
   async dispose(): Promise<void> {
@@ -529,11 +561,34 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
     this.removeAllListeners();
   }
 
-  private async pollOnce(): Promise<void> {
-    await this.pollNow();
-    if (!this.running || this.disposed) return;
-    this.pollTimer = setTimeout(() => void this.pollOnce(), this.cfg.poll_interval_ms);
+  /**
+   * Delay until the next poll: normal while media is active (or another app such as a player is in the
+   * foreground), relaxed in the launcher without playback, throttled while gaming without playback.
+   */
+  pollDelayMs(): number {
+    const normal = this.cfg.poll_interval_ms;
+    if (this.last.state === "playing" || this.last.state === "paused") return normal;
+    const app = this.state.getState().active_app;
+    if (app === "launcher") return Math.max(normal, MEDIA_IDLE_POLL_MS);
+    if (MEDIA_GAMING_APPS.has(app)) return Math.max(normal, MEDIA_GAMING_POLL_MS);
+    return normal;
+  }
+
+  private reschedule(): void {
+    if (!this.running || this.disposed || this.pollInFlight) return;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = setTimeout(() => void this.pollOnce(), this.pollDelayMs());
     this.pollTimer.unref?.();
+  }
+
+  private async pollOnce(): Promise<void> {
+    this.pollInFlight = true;
+    try {
+      await this.pollNow();
+    } finally {
+      this.pollInFlight = false;
+    }
+    this.reschedule();
   }
 
   /**
@@ -587,16 +642,34 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
       duration_sec: secondsOf(next.duration_sec),
       ...(next.source !== undefined ? { source: next.source } : {}),
     };
-    if (sameSnapshot(normalized, this.last)) return;
+    const now = Date.now();
     this.last = normalized;
+    if (!this.needsBroadcast(normalized, now)) return;
+    this.published = { snapshot: normalized, at: now };
     this.state.setMedia({
       state: normalized.state,
       title: normalized.title,
       artist_or_series: normalized.artist_or_series,
       position_sec: normalized.position_sec,
       duration_sec: normalized.duration_sec,
+      position_at: normalized.state === "idle" ? null : new Date(now).toISOString(),
+      playback_rate: normalized.state === "playing" ? 1 : 0,
     });
     this.emit("updated", { ...normalized });
+  }
+
+  /**
+   * Metadata/state changes always broadcast. A merely advancing position does not (clients interpolate from
+   * `position_at`/`playback_rate`); only a deviation from the interpolated expectation > 3 s (seek/drift) does.
+   * While paused any position change counts.
+   */
+  private needsBroadcast(next: MediaTelemetrySnapshot, now: number): boolean {
+    const base = this.published.snapshot;
+    if (!sameMeta(next, base)) return true;
+    if (next.state === "idle") return false;
+    if (next.state === "paused") return next.position_sec !== base.position_sec;
+    const expected = base.position_sec + (now - this.published.at) / 1000;
+    return Math.abs(next.position_sec - expected) > MEDIA_SEEK_THRESHOLD_SEC;
   }
 
   private reportAdapterError(adapter: MediaTelemetryAdapter, err: unknown): void {
