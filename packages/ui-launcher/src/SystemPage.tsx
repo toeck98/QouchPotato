@@ -9,6 +9,7 @@ import {
   useCapabilities,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
+import { UpdatesSection } from "./UpdatesSection";
 
 const BADGE: Record<CapabilityStatus, string> = {
   available: "bg-emerald-500/20 text-emerald-200 ring-emerald-400/40",
@@ -100,43 +101,46 @@ export function SystemPage({ client, onClose }: SystemPageProps) {
           </div>
         </header>
 
-        <section aria-labelledby="system-features" className="flex min-h-0 flex-1 flex-col gap-[1.2rem]">
-          <h2 id="system-features" className="text-[1.9rem] font-bold">
-            Funktionen
-          </h2>
-          {rows.length === 0 ? (
-            <p className="text-[1.5rem] text-slate-400">
-              {error
-                ? "Funktionen konnten nicht geladen werden."
-                : capabilities
-                  ? "Dieser Daemon meldet keine Funktionsdetails."
-                  : "Funktionen werden geladen …"}
-            </p>
-          ) : (
-            <ul className="grid min-h-0 grid-cols-2 content-start gap-[1rem] overflow-y-auto">
-              {rows.map((row) => (
-                <li key={row.key}>
-                  <Focusable
-                    focusKey={`SYSTEM_CAP_${row.key}`}
-                    label={`${row.label}: ${row.statusLabel}${row.reason ? ` – ${row.reason}` : ""}`}
-                    className="flex h-full items-start justify-between gap-[1.2rem] rounded-[1.4rem] bg-white/5 px-[1.6rem] py-[1.2rem] ring-1 ring-white/10"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[1.6rem] font-bold">{row.label}</div>
-                      {row.reason && <div className="text-[1.2rem] leading-snug text-slate-400">{row.reason}</div>}
-                    </div>
-                    <span
-                      data-status={row.status}
-                      className={`inline-flex shrink-0 items-center gap-[0.5rem] rounded-full px-[1.1rem] py-[0.5rem] text-[1.2rem] font-semibold ring-2 ${BADGE[row.status]}`}
+        <div className="flex min-h-0 flex-1 flex-col gap-[2rem] overflow-y-auto">
+          <UpdatesSection client={client} />
+          <section aria-labelledby="system-features" className="flex flex-col gap-[1.2rem]">
+            <h2 id="system-features" className="text-[1.9rem] font-bold">
+              Funktionen
+            </h2>
+            {rows.length === 0 ? (
+              <p className="text-[1.5rem] text-slate-400">
+                {error
+                  ? "Funktionen konnten nicht geladen werden."
+                  : capabilities
+                    ? "Dieser Daemon meldet keine Funktionsdetails."
+                    : "Funktionen werden geladen …"}
+              </p>
+            ) : (
+              <ul className="grid grid-cols-2 content-start gap-[1rem]">
+                {rows.map((row) => (
+                  <li key={row.key}>
+                    <Focusable
+                      focusKey={`SYSTEM_CAP_${row.key}`}
+                      label={`${row.label}: ${row.statusLabel}${row.reason ? ` – ${row.reason}` : ""}`}
+                      className="flex h-full items-start justify-between gap-[1.2rem] rounded-[1.4rem] bg-white/5 px-[1.6rem] py-[1.2rem] ring-1 ring-white/10"
                     >
-                      <StatusIcon status={row.status} /> {row.statusLabel}
-                    </span>
-                  </Focusable>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                      <div className="min-w-0">
+                        <div className="text-[1.6rem] font-bold">{row.label}</div>
+                        {row.reason && <div className="text-[1.2rem] leading-snug text-slate-400">{row.reason}</div>}
+                      </div>
+                      <span
+                        data-status={row.status}
+                        className={`inline-flex shrink-0 items-center gap-[0.5rem] rounded-full px-[1.1rem] py-[0.5rem] text-[1.2rem] font-semibold ring-2 ${BADGE[row.status]}`}
+                      >
+                        <StatusIcon status={row.status} /> {row.statusLabel}
+                      </span>
+                    </Focusable>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </div>
     </FocusContext.Provider>
   );

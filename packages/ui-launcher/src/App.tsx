@@ -27,7 +27,9 @@ import { Focusable } from "./Focusable";
 import { MediaProgress } from "./MediaProgress";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
 import { SystemPage } from "./SystemPage";
-import { vpnCountriesOf } from "@qouchpotato/ui-core";
+import { useUpdates, vpnCountriesOf } from "@qouchpotato/ui-core";
+import { UpdateBanner } from "./UpdateBanner";
+import { UpdateOverlay } from "./UpdateOverlay";
 import { useDaemon } from "./useDaemon";
 import { useGamepadNavigation } from "./useGamepadNavigation";
 import type { AmbilightMode, AppId, SystemState } from "./types";
@@ -208,6 +210,7 @@ export default function App() {
     },
   });
   const { state, connected } = daemon;
+  const updates = useUpdates(daemon.client);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [btOpen, setBtOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
@@ -246,6 +249,8 @@ export default function App() {
   closePairRef.current = closePair;
   const closeSystem = (): void => {
     setSystemOpen(false);
+    // The System page has its own update state: re-read it so the banner reflects a check / install done there.
+    void updates.refresh();
     window.setTimeout(() => setFocus("BTN_SYSTEM"), 0);
   };
 
@@ -392,6 +397,9 @@ export default function App() {
             <Clock className="min-w-[8rem] text-right text-[2.8rem] font-bold tabular-nums" />
           </div>
         </header>
+
+        {/* Update banner: only while a newer release is available; never steals the focus */}
+        <UpdateBanner updates={updates} playing={state?.media?.state === "playing"} />
 
         {/* Main */}
         <main className="grid min-h-0 flex-1 grid-cols-[1fr_1fr_24rem] grid-rows-[1fr_auto] gap-[2rem]">
@@ -543,6 +551,7 @@ export default function App() {
         )}
         {pairOpen && <PairPhoneOverlay daemon={daemon} onClose={closePair} />}
         {systemOpen && <SystemPage client={daemon.client} onClose={closeSystem} />}
+        <UpdateOverlay client={daemon.client} />
       </div>
     </FocusContext.Provider>
   );

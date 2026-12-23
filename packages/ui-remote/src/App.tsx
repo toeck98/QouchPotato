@@ -41,8 +41,10 @@ import {
   readPairCodeFromUrl,
   scrubPairCodeFromUrl,
   storeApiToken,
+  useUpdates,
   vpnCountriesOf,
 } from "@qouchpotato/ui-core";
+import { UpdateBanner, UpdatingBanner } from "./UpdateBanner";
 import { BluetoothView } from "./BluetoothView";
 import { exchangePairingCode, PairingForm, pairingErrorMessage } from "./PairingForm";
 import { SystemView } from "./SystemView";
@@ -272,6 +274,7 @@ function RemoteApp({
 }) {
   const d = useDaemon();
   const { state, connected } = d;
+  const updates = useUpdates(d.client);
   const [page, setPage] = useState<"remote" | "bluetooth" | "system">("remote");
   const [padMode, setPadMode] = useState<"dpad" | "touch">("dpad");
   const [text, setText] = useState("");
@@ -354,6 +357,9 @@ function RemoteApp({
         </Btn>
       </nav>
 
+      {!d.unauthorized && <UpdatingBanner client={d.client} />}
+      {!d.unauthorized && <UpdateBanner updates={updates} />}
+
       {d.unauthorized ? (
         // No / rejected / revoked token: pair manually with the code shown on the TV.
         <PairingForm onPaired={onPaired} initialError={pairError} />
@@ -368,7 +374,7 @@ function RemoteApp({
           onObserve={d.btObserve}
         />
       ) : page === "system" ? (
-        <SystemView client={d.client} />
+        <SystemView client={d.client} updates={updates} />
       ) : (
         <>
           {/* App switcher */}

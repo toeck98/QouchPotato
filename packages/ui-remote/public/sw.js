@@ -11,6 +11,11 @@ self.addEventListener("install", (event) => {
   );
 });
 
+// The page asks a waiting worker to take over right after a daemon self-update (see src/reload.ts).
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+});
+
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches

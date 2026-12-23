@@ -21,3 +21,5 @@ export * from "./client.js";
 export * from "./pairing.js";
 export * from "./state-helpers.js";
 export * from "./react.js";
+export * from "./updates.js";
+export * from "./SafeMarkdown.js";
