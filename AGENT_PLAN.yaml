@@ -67,7 +67,7 @@ tech_stack:
       primary_silent_mode:
         description: "Uses official Windows WireGuard Tunnel Service with NordLynx profiles to prevent NordVPN GUI popups over fullscreen video"
         command_connect: "wireguard.exe /installtunnelservice \"C:\\ProgramData\\QouchPotato\\vpn\\nordlynx-<country>.conf\""
-        command_disconnect: "wireguard.exe /uninstalltunnelservice \"nordlynx-<country>\""
+        command_disconnect: 'wireguard.exe /uninstalltunnelservice "nordlynx-<country>"'
       fallback_cli_mode:
         description: "Uses official NordVPN Windows executable and immediately restores foreground window focus to active TV app"
         executable: "C:\\Program Files\\NordVPN\\NordVPN.exe"
@@ -396,4 +396,4 @@ implementation_phases:
     title: "Windows 11 Appliance Provisioning Scripts"
     agent_instructions:
       - "Create deploy/windows/setup-appliance.ps1 to configure Windows AutoLogon, deploy mpv.conf to %LOCALAPPDATA%\\JellyfinMediaPlayer, configure Windows Firewall LAN rules for port 8080, and register the QouchPotato Daemon (and local Hyperion/HyperHDR startup if installed locally) in Windows Task Scheduler at logon."
-    verification_command: "pwsh -NoProfile -Command \"Get-Command -Syntax ./deploy/windows/setup-appliance.ps1\" || true"
+    verification_command: 'pwsh -NoProfile -Command "Get-Command -Syntax ./deploy/windows/setup-appliance.ps1" || true'

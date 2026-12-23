@@ -86,7 +86,10 @@ describe("Remote useDaemon: API token", () => {
     });
     await flushAsync();
     for (let i = 1; i <= 4; i++) {
-      expect(headersOf(i)).toEqual({ "Content-Type": "application/json", Authorization: "Bearer phone-123" });
+      expect(headersOf(i)).toEqual({
+        "Content-Type": "application/json",
+        Authorization: "Bearer phone-123",
+      });
     }
     expect(fakes.posts.map((p) => [p.url.replace(ORIGIN, ""), p.body])).toEqual([
       ["/api/v1/input/key", { key: "UP" }],
@@ -115,7 +118,10 @@ describe("Remote useDaemon: API token", () => {
     await flushAsync();
     FakeWebSocket.last.serverOpen();
     const before = result.current.state;
-    FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "toggle_vpn_overlay" } });
+    FakeWebSocket.last.serverSend({
+      type: "UI_COMMAND",
+      payload: { command: "toggle_vpn_overlay" },
+    });
     expect(result.current.state).toBe(before);
   });
 

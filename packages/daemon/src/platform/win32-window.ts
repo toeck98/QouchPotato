@@ -84,15 +84,7 @@ export interface Win32Api {
   FindWindowW(className: string | null, title: string | null): number;
   SetForegroundWindow(hwnd: number): boolean;
   ShowWindow(hwnd: number, cmd: number): boolean;
-  SetWindowPos(
-    hwnd: number,
-    insertAfter: number,
-    x: number,
-    y: number,
-    cx: number,
-    cy: number,
-    flags: number,
-  ): boolean;
+  SetWindowPos(hwnd: number, insertAfter: number, x: number, y: number, cx: number, cy: number, flags: number): boolean;
   GetForegroundWindow(): number;
   GetWindowThreadProcessId(hwnd: number): { threadId: number; pid: number };
   /** Calls `cb` for each top-level window until it returns `false`. */
@@ -415,7 +407,13 @@ export class SimulatedWindowController implements WindowController {
 export { SimulatedWindowController as MockWindowController };
 
 function publicInfo(w: WindowInfo & { minimized?: boolean }): WindowInfo {
-  return { handle: w.handle, pid: w.pid, title: w.title, className: w.className, visible: w.visible };
+  return {
+    handle: w.handle,
+    pid: w.pid,
+    title: w.title,
+    className: w.className,
+    visible: w.visible,
+  };
 }
 
 /** Real controller on Windows, simulated one everywhere else. */

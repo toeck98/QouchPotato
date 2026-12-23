@@ -42,7 +42,11 @@ export interface CecProcessRunner {
 /** Default runner based on `child_process.spawn` with piped stdio. */
 export class ChildProcessCecRunner implements CecProcessRunner {
   spawn(command: string, args: readonly string[]): CecProcess {
-    const child = spawn(command, [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: false });
+    const child = spawn(command, [...args], {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      shell: false,
+    });
     const stdout = new Set<(line: string) => void>();
     const stderr = new Set<(line: string) => void>();
     const exits = new Set<(exit: ProcessExit) => void>();
@@ -112,11 +116,16 @@ export function buildCecClientArgs(cec: QouchPotatoConfig["cec"]): string[] {
   // osd_name is the announced name; the legacy device_name is only a fallback for older override files.
   const osd = cec.osd_name.trim() || cec.device_name?.trim() || "QouchPotato";
   const args = [
-    "-t", "p", // we are a playback device
-    "-p", String(cec.hdmi_port),
-    "-b", String(cec.base_device),
-    "-o", osd,
-    "-d", CEC_LOG_LEVEL,
+    "-t",
+    "p", // we are a playback device
+    "-p",
+    String(cec.hdmi_port),
+    "-b",
+    String(cec.base_device),
+    "-o",
+    osd,
+    "-d",
+    CEC_LOG_LEVEL,
   ];
   if (cec.com_port !== "") args.push(cec.com_port);
   return args;
@@ -140,24 +149,24 @@ export type CecLineEvent =
 
 /** CEC user-control code → token (the part after `CEC_USER_CONTROL_`). */
 export const CEC_KEY_CODE_TOKENS: Readonly<Record<number, string>> = {
-  0x00: "SELECT",
-  0x01: "UP",
-  0x02: "DOWN",
-  0x03: "LEFT",
-  0x04: "RIGHT",
-  0x09: "ROOT_MENU",
-  0x0d: "EXIT",
-  0x41: "VOLUME_UP",
-  0x42: "VOLUME_DOWN",
-  0x43: "MUTE",
-  0x44: "PLAY",
-  0x45: "STOP",
-  0x46: "PAUSE",
-  0x71: "F1_BLUE",
-  0x72: "F2_RED",
-  0x73: "F3_GREEN",
-  0x74: "F4_YELLOW",
-  0x91: "AN_RETURN", // LG SIMPLINK "BACK"
+  0: "SELECT",
+  1: "UP",
+  2: "DOWN",
+  3: "LEFT",
+  4: "RIGHT",
+  9: "ROOT_MENU",
+  13: "EXIT",
+  65: "VOLUME_UP",
+  66: "VOLUME_DOWN",
+  67: "MUTE",
+  68: "PLAY",
+  69: "STOP",
+  70: "PAUSE",
+  113: "F1_BLUE",
+  114: "F2_RED",
+  115: "F3_GREEN",
+  116: "F4_YELLOW",
+  145: "AN_RETURN", // LG SIMPLINK "BACK"
 };
 
 const NAME_ALIASES: Readonly<Record<string, string>> = {

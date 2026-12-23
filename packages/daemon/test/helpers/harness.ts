@@ -70,7 +70,12 @@ export async function createHarness(opts: HarnessOptions = {}) {
     state,
     windows,
     runner: appRunner,
-    options: { windowTimeoutMs: 50, windowPollMs: 5, autoStartFocusGuard: false, ...opts.appOptions },
+    options: {
+      windowTimeoutMs: 50,
+      windowPollMs: 5,
+      autoStartFocusGuard: false,
+      ...opts.appOptions,
+    },
   });
 
   const injector = new SimulatedInputInjector();
@@ -87,7 +92,10 @@ export async function createHarness(opts: HarnessOptions = {}) {
   });
 
   const hyperion = new FakeHyperion();
-  const ambilight = new HyperionAmbilightService(config, { state, fetch: hyperion.fetch as unknown as typeof fetch });
+  const ambilight = new HyperionAmbilightService(config, {
+    state,
+    fetch: hyperion.fetch as unknown as typeof fetch,
+  });
 
   // wireguard.exe / NordVPN.exe flip the (fake) public IP insights like the real tunnel would.
   const vpnRunner = new FakeCommandRunner();

@@ -123,7 +123,9 @@ describe("Contracts: config ↔ apps / deploy", () => {
   });
 
   it("Jellyfin Media Player runs fullscreen TV mode and leaves the CEC adapter to the daemon", () => {
-    const jmp = JSON.parse(read("config/jellyfinMediaPlayer.conf")) as { sections: Record<string, Record<string, unknown>> };
+    const jmp = JSON.parse(read("config/jellyfinMediaPlayer.conf")) as {
+      sections: Record<string, Record<string, unknown>>;
+    };
     expect(jmp.sections.main).toMatchObject({ webMode: "tv", fullscreen: true });
     expect(jmp.sections.audio).toMatchObject({ exclusive: true, "passthrough.truehd": true });
     // Only one process can own the Pulse-Eight adapter; the daemon's cec-client must win.
@@ -132,7 +134,10 @@ describe("Contracts: config ↔ apps / deploy", () => {
   });
 
   it("the deploy entrypoint (packages/daemon/dist/main.js) is the CLI wrapper around createDaemon()", () => {
-    const pkg = JSON.parse(read("packages/daemon/package.json")) as { bin: Record<string, string>; scripts: Record<string, string> };
+    const pkg = JSON.parse(read("packages/daemon/package.json")) as {
+      bin: Record<string, string>;
+      scripts: Record<string, string>;
+    };
     expect(pkg.bin["qouchpotato-daemon"]).toBe("dist/main.js");
     expect(pkg.scripts["start"]).toBe("node dist/main.js");
     const main = read("packages/daemon/src/main.ts");

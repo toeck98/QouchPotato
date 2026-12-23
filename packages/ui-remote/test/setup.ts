@@ -4,7 +4,10 @@ import { afterEach } from "vitest";
 
 // jsdom lacks pointer capture; the touchpad calls it on pointerdown like every mobile browser supports.
 if (!("setPointerCapture" in HTMLElement.prototype)) {
-  Object.defineProperty(HTMLElement.prototype, "setPointerCapture", { configurable: true, value() {} });
+  Object.defineProperty(HTMLElement.prototype, "setPointerCapture", {
+    configurable: true,
+    value() {},
+  });
 }
 // Older jsdom versions have no PointerEvent; MouseEvent carries clientX/clientY which is all the touchpad needs.
 if (typeof globalThis.PointerEvent === "undefined") {

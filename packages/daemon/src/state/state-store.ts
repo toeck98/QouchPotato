@@ -109,11 +109,13 @@ function applyPatch(
       const sub = applyPatch(old, value, `${path}${key}.`);
       if (sub.diff) {
         next[key] = sub.next;
-        (diff ??= {})[key] = sub.diff;
+        diff ??= {};
+        diff[key] = sub.diff;
       }
     } else if (!valuesEqual(old, value)) {
       next[key] = clone(value);
-      (diff ??= {})[key] = clone(value);
+      diff ??= {};
+      diff[key] = clone(value);
     }
   }
   return { next, diff };
@@ -126,11 +128,7 @@ export class StateStore {
 
   constructor(initial: DeepPartial<SystemState> = {}) {
     const base = createInitialState();
-    const { next } = applyPatch(
-      base as unknown as Record<string, unknown>,
-      initial as Record<string, unknown>,
-      "",
-    );
+    const { next } = applyPatch(base as unknown as Record<string, unknown>, initial as Record<string, unknown>, "");
     this.state = deepFreeze(next as unknown as SystemState);
   }
 

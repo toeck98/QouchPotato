@@ -48,7 +48,10 @@ describe("Remote useDaemon: connection", () => {
     expect(result.current.state?.active_app).toBe("launcher");
     FakeWebSocket.last.serverOpen();
     expect(result.current.connected).toBe(true);
-    FakeWebSocket.last.serverSend({ type: "STATE_UPDATED", payload: makeState({ active_app: "youtube" }) });
+    FakeWebSocket.last.serverSend({
+      type: "STATE_UPDATED",
+      payload: makeState({ active_app: "youtube" }),
+    });
     expect(result.current.state?.active_app).toBe("youtube");
     FakeWebSocket.last.serverSend("garbage");
     expect(result.current.state?.active_app).toBe("youtube");
@@ -141,7 +144,9 @@ describe("Remote useDaemon: commands", () => {
     const { result } = renderHook(() => useDaemon());
     act(() => result.current.sendText("abc", false));
     await flushAsync();
-    expect(fakes.posts.map((c) => [c.url, c.body])).toEqual([[`${ORIGIN}/api/v1/input/text`, { text: "abc", submit: false }]]);
+    expect(fakes.posts.map((c) => [c.url, c.body])).toEqual([
+      [`${ORIGIN}/api/v1/input/text`, { text: "abc", submit: false }],
+    ]);
 
     fakes.offline = true;
     act(() => {

@@ -285,7 +285,11 @@ export function parseJellyfinSessions(
   if (!Array.isArray(sessions)) return null;
   const filter = deviceName?.trim().toLowerCase() ?? "";
 
-  const candidates: { id: string; session: Record<string, unknown>; item: Record<string, unknown> }[] = [];
+  const candidates: {
+    id: string;
+    session: Record<string, unknown>;
+    item: Record<string, unknown>;
+  }[] = [];
   for (const s of sessions) {
     if (!isRecord(s)) continue;
     const item = s["NowPlayingItem"];

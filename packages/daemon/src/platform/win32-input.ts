@@ -126,7 +126,7 @@ const EXTENDED_VKS: ReadonlySet<number> = new Set([
 ]);
 
 export function isVirtualKeyName(value: unknown): value is VirtualKeyName {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(VK, value);
+  return typeof value === "string" && Object.hasOwn(VK, value);
 }
 
 /** Resolves a `VK_*` name or a numeric key code (1..254) to a numeric virtual-key code. */
@@ -275,9 +275,7 @@ export class Win32InputInjector implements InputInjector {
   private dispatch(events: readonly KeyboardInputEvent[]): void {
     const sent = this.api.SendInput(events);
     if (sent !== events.length) {
-      throw new Error(
-        `SendInput injected ${sent} of ${events.length} events (blocked by UIPI / secure desktop?)`,
-      );
+      throw new Error(`SendInput injected ${sent} of ${events.length} events (blocked by UIPI / secure desktop?)`);
     }
   }
 }
@@ -346,8 +344,7 @@ export function createKoffiWin32InputApi(
 // ---------------------------------------------------------------------------
 
 export type InputCall =
-  | { fn: "sendVirtualKey"; vk: number; key?: RemoteKey }
-  | { fn: "sendText"; text: string; submit: boolean };
+  { fn: "sendVirtualKey"; vk: number; key?: RemoteKey } | { fn: "sendText"; text: string; submit: boolean };
 
 export class SimulatedInputInjector implements InputInjector {
   readonly calls: InputCall[] = [];
@@ -495,8 +492,15 @@ export interface Win32HotkeyApi {
 }
 
 /** Byte offsets of `MSG.message`, `MSG.wParam`, `MSG.lParam` (x64: 48-byte struct, x86: 28). */
-function msgLayout(pointerSize: 4 | 8): { size: number; message: number; wParam: number; lParam: number } {
-  return pointerSize === 8 ? { size: 48, message: 8, wParam: 16, lParam: 24 } : { size: 28, message: 4, wParam: 8, lParam: 12 };
+function msgLayout(pointerSize: 4 | 8): {
+  size: number;
+  message: number;
+  wParam: number;
+  lParam: number;
+} {
+  return pointerSize === 8
+    ? { size: 48, message: 8, wParam: 16, lParam: 24 }
+    : { size: 28, message: 4, wParam: 8, lParam: 12 };
 }
 
 /** Decodes a raw Win32 `MSG` structure; returns `null` if it is not a WM_HOTKEY. */
@@ -720,9 +724,7 @@ export class Win32GlobalHotkeyAdapter extends EventEmitter<Win32HotkeyAdapterEve
 
 export type RouteSource = "remote_key" | "virtual_key" | "hotkey";
 
-export type RouteResult =
-  | { kind: "action"; action: GlobalAction }
-  | { kind: "key"; vk: number };
+export type RouteResult = { kind: "action"; action: GlobalAction } | { kind: "key"; vk: number };
 
 export interface InputRouterEvents {
   action: [action: GlobalAction, source: RouteSource];

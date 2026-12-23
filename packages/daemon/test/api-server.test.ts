@@ -18,7 +18,11 @@ function makeDeps() {
     apps: { launch: vi.fn(async (app: string) => ({ app, started: true, focused: true, pid: 1 })) },
     input: { routeKey: vi.fn(), sendText: vi.fn() },
     vpn: {
-      connect: vi.fn(async (country: string) => ({ ...state.getState().vpn, connected: true, country })),
+      connect: vi.fn(async (country: string) => ({
+        ...state.getState().vpn,
+        connected: true,
+        country,
+      })),
       disconnect: vi.fn(async () => ({ ...state.getState().vpn, connected: false })),
     },
     ambilight: {
@@ -28,7 +32,11 @@ function makeDeps() {
       handleTvWake: vi.fn(async () => true),
     },
     cec: { powerOnTv: vi.fn(() => true), standbyTv: vi.fn(() => true) },
-    power: { suspend: vi.fn(async () => {}), reboot: vi.fn(async () => {}), poweroff: vi.fn(async () => {}) },
+    power: {
+      suspend: vi.fn(async () => {}),
+      reboot: vi.fn(async () => {}),
+      poweroff: vi.fn(async () => {}),
+    },
   };
   return deps;
 }
@@ -56,7 +64,11 @@ describe("Api REST", () => {
   });
 
   it("sets CORS headers and answers preflight", async () => {
-    const res = await api.app.inject({ method: "OPTIONS", url: "/api/v1/input/key", headers: { origin: "http://x", "access-control-request-headers": "content-type" } });
+    const res = await api.app.inject({
+      method: "OPTIONS",
+      url: "/api/v1/input/key",
+      headers: { origin: "http://x", "access-control-request-headers": "content-type" },
+    });
     expect(res.statusCode).toBe(204);
     expect(res.headers["access-control-allow-origin"]).toBe("*");
     expect(res.headers["access-control-allow-headers"]).toBe("content-type");
@@ -88,7 +100,12 @@ describe("Api REST", () => {
       expect((await post("/api/v1/apps/launch", { app: "youtube", x: 1 })).statusCode).toBe(400);
     });
     it("rejects malformed JSON with 400", async () => {
-      const res = await api.app.inject({ method: "POST", url: "/api/v1/apps/launch", headers: { "content-type": "application/json" }, payload: "{oops" });
+      const res = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/apps/launch",
+        headers: { "content-type": "application/json" },
+        payload: "{oops",
+      });
       expect(res.statusCode).toBe(400);
     });
     it("maps launcher failures to 500", async () => {
@@ -106,7 +123,10 @@ describe("Api REST", () => {
     });
     it("falls back to sendKey for plain injectors", async () => {
       const sendKey = vi.fn();
-      const a = new DaemonApiServer(serverCfg, { ...deps, input: { sendKey, sendText: vi.fn() } } as unknown as DaemonApiDeps);
+      const a = new DaemonApiServer(serverCfg, {
+        ...deps,
+        input: { sendKey, sendText: vi.fn() },
+      } as unknown as DaemonApiDeps);
       await a.app.inject({ method: "POST", url: "/api/v1/input/key", payload: { key: "UP" } });
       expect(sendKey).toHaveBeenCalledWith("UP");
       await a.close();
@@ -253,7 +273,11 @@ describe("Api SystemPowerController", () => {
     expect(run).not.toHaveBeenCalled();
     const deps = makeDeps();
     const api = new DaemonApiServer(serverCfg, { ...deps, power } as unknown as DaemonApiDeps);
-    const res = await api.app.inject({ method: "POST", url: "/api/v1/system/power", payload: { action: "poweroff" } });
+    const res = await api.app.inject({
+      method: "POST",
+      url: "/api/v1/system/power",
+      payload: { action: "poweroff" },
+    });
     expect(res.statusCode).toBe(501);
     await api.close();
   });
@@ -380,7 +404,12 @@ describe("Api WebSocket", () => {
 
   it("VPN_ACTION connect / disconnect", async () => {
     const c = await open();
-    c.ws.send(JSON.stringify({ type: "VPN_ACTION", payload: { action: "connect", country: "Switzerland" } }));
+    c.ws.send(
+      JSON.stringify({
+        type: "VPN_ACTION",
+        payload: { action: "connect", country: "Switzerland" },
+      }),
+    );
     await until(() => deps.vpn.connect.mock.calls.length === 1);
     expect(deps.vpn.connect).toHaveBeenCalledWith("Switzerland");
     c.ws.send(JSON.stringify({ type: "VPN_ACTION", payload: { action: "disconnect" } }));

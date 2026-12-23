@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AmbilightPatch, AppId, ClientMessage, PowerAction, RemoteKey, SystemState } from "./types";
 
-const DAEMON_URL: string = (import.meta.env.VITE_DAEMON_URL as string | undefined)?.replace(/\/+$/, "") || window.location.origin;
+const DAEMON_URL: string =
+  (import.meta.env.VITE_DAEMON_URL as string | undefined)?.replace(/\/+$/, "") || window.location.origin;
 
 /** localStorage key of the optional daemon API token (shared with the launcher: same origin). */
 export const TOKEN_STORAGE_KEY = "qouchpotato.apiToken";
@@ -238,15 +239,24 @@ export function useDaemon(): DaemonApi {
     token,
     lastError,
     clearError,
-    launchApp: (app) => send({ type: "LAUNCH_APP", payload: { app } }, () => post("/api/v1/apps/launch", { app }, token, feedback)),
-    sendKey: (key) => send({ type: "INPUT_KEY", payload: { key } }, () => post("/api/v1/input/key", { key }, token, feedback)),
+    launchApp: (app) =>
+      send({ type: "LAUNCH_APP", payload: { app } }, () => post("/api/v1/apps/launch", { app }, token, feedback)),
+    sendKey: (key) =>
+      send({ type: "INPUT_KEY", payload: { key } }, () => post("/api/v1/input/key", { key }, token, feedback)),
     sendText: (text, submit) =>
-      send({ type: "INPUT_TEXT", payload: { text, submit } }, () => post("/api/v1/input/text", { text, submit }, token, feedback)),
+      send({ type: "INPUT_TEXT", payload: { text, submit } }, () =>
+        post("/api/v1/input/text", { text, submit }, token, feedback),
+      ),
     vpnConnect: (country) =>
-      send({ type: "VPN_ACTION", payload: { action: "connect", country } }, () => post("/api/v1/vpn/connect", { country }, token, feedback)),
+      send({ type: "VPN_ACTION", payload: { action: "connect", country } }, () =>
+        post("/api/v1/vpn/connect", { country }, token, feedback),
+      ),
     vpnDisconnect: () =>
-      send({ type: "VPN_ACTION", payload: { action: "disconnect" } }, () => post("/api/v1/vpn/disconnect", undefined, token, feedback)),
-    ambilight: (patch) => send({ type: "AMBILIGHT_ACTION", payload: patch }, () => post("/api/v1/ambilight/state", patch, token, feedback)),
+      send({ type: "VPN_ACTION", payload: { action: "disconnect" } }, () =>
+        post("/api/v1/vpn/disconnect", undefined, token, feedback),
+      ),
+    ambilight: (patch) =>
+      send({ type: "AMBILIGHT_ACTION", payload: patch }, () => post("/api/v1/ambilight/state", patch, token, feedback)),
     power: (action) => void post("/api/v1/system/power", { action }, token, feedback),
     btScan: (action) => post("/api/v1/bluetooth/scan", { action }, token, feedback),
     btPair: (id) => post("/api/v1/bluetooth/pair", { id }, token, feedback),

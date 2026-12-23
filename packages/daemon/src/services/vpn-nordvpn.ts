@@ -37,10 +37,18 @@ export class ExecFileCommandRunner implements CommandRunner {
       execFile(
         command,
         [...args],
-        { windowsHide: true, timeout: options.timeoutMs ?? 60_000, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
+        {
+          windowsHide: true,
+          timeout: options.timeoutMs ?? 60_000,
+          encoding: "utf8",
+          maxBuffer: 4 * 1024 * 1024,
+        },
         (error, stdout, stderr) => {
           if (!error) return resolve({ exitCode: 0, stdout, stderr });
-          const e = error as NodeJS.ErrnoException & { code?: number | string | null; killed?: boolean };
+          const e = error as NodeJS.ErrnoException & {
+            code?: number | string | null;
+            killed?: boolean;
+          };
           if (typeof e.code === "number") return resolve({ exitCode: e.code, stdout, stderr });
           if (e.killed) return resolve({ exitCode: null, stdout, stderr: stderr || "command timed out" });
           reject(error);
@@ -260,10 +268,7 @@ export function parseIpInsights(data: unknown): IpInsights {
 // Service
 // ---------------------------------------------------------------------------
 
-export type NordVpnErrorCode =
-  | "unknown_country"
-  | "command_failed"
-  | "disposed";
+export type NordVpnErrorCode = "unknown_country" | "command_failed" | "disposed";
 
 export class NordVpnError extends Error {
   constructor(
@@ -458,7 +463,13 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
         } catch (err) {
           // The old tunnel is already gone: do not keep reporting it as connected.
           if (previousRemoved) {
-            this.state.updateVpn({ connected: false, country: null, city: null, ip: null, isp: null });
+            this.state.updateVpn({
+              connected: false,
+              country: null,
+              city: null,
+              ip: null,
+              isp: null,
+            });
             this.publish();
           }
           throw err;
@@ -521,9 +532,7 @@ export class NordVpnService extends EventEmitter<NordVpnEvents> {
       if (attempt < this.statusAttempts && this.statusRetryDelayMs > 0) await this.sleep(this.statusRetryDelayMs);
     }
     if (last) {
-      const insights: IpInsights = expectConnected
-        ? { ...last, country: last.country ?? country }
-        : last;
+      const insights: IpInsights = expectConnected ? { ...last, country: last.country ?? country } : last;
       return this.applyInsights(insights);
     }
     this.state.updateVpn({

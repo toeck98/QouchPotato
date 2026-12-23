@@ -120,7 +120,9 @@ describe("Config edge cases", () => {
   });
 
   it("deep-merges nested overrides and keeps untouched siblings", () => {
-    const cfg = loadConfig({ path: write("o.yaml", "hyperion:\n  auto_sync:\n    on_on_playback: false\n") });
+    const cfg = loadConfig({
+      path: write("o.yaml", "hyperion:\n  auto_sync:\n    on_on_playback: false\n"),
+    });
     expect(cfg.hyperion.auto_sync).toEqual({
       enabled: true,
       off_on_tv_standby: true,
@@ -135,7 +137,11 @@ describe("Config edge cases", () => {
     const cfg = loadConfig({
       path: write("o.yaml", 'vpn:\n  mode: nordvpn_cli\n  countries: ["Austria"]\n  default_country: Austria\n'),
     });
-    expect(cfg.vpn).toMatchObject({ mode: "nordvpn_cli", countries: ["Austria"], default_country: "Austria" });
+    expect(cfg.vpn).toMatchObject({
+      mode: "nordvpn_cli",
+      countries: ["Austria"],
+      default_country: "Austria",
+    });
   });
 
   it("narrowing countries without adapting default_country is rejected", () => {
@@ -163,7 +169,9 @@ describe("Config edge cases", () => {
 
   it("rejects an invalid MQTT node_id (would break HA discovery topics)", () => {
     expect(() =>
-      loadConfig({ path: write("o.yaml", "mqtt:\n  home_assistant:\n    node_id: 'living room/tv'\n") }),
+      loadConfig({
+        path: write("o.yaml", "mqtt:\n  home_assistant:\n    node_id: 'living room/tv'\n"),
+      }),
     ).toThrow(/node_id may only contain/);
   });
 
@@ -174,7 +182,10 @@ describe("Config edge cases", () => {
   });
 
   it("deepMerge keeps __proto__ as an own key and ignores inherited base keys", () => {
-    const merged = deepMerge({ a: 1 }, JSON.parse('{"__proto__": {"x": 1}, "constructor": 2}')) as Record<string, unknown>;
+    const merged = deepMerge({ a: 1 }, JSON.parse('{"__proto__": {"x": 1}, "constructor": 2}')) as Record<
+      string,
+      unknown
+    >;
     expect(Object.getPrototypeOf(merged)).toBe(Object.prototype);
     expect(Object.keys(merged).sort()).toEqual(["__proto__", "a", "constructor"]);
     expect(merged.constructor).toBe(2);
@@ -216,7 +227,9 @@ describe("NordVpn edge cases", () => {
 
     runner.results.push({ exitCode: 0, stdout: "", stderr: "" }); // uninstall Germany ok
     runner.results.push({ exitCode: 1, stdout: "", stderr: "tunnel service failed" }); // install US fails
-    await expect(service.connect("United States")).rejects.toMatchObject({ code: "command_failed" });
+    await expect(service.connect("United States")).rejects.toMatchObject({
+      code: "command_failed",
+    });
 
     expect(service.activeTunnelName).toBeNull();
     expect(state.getState().vpn).toMatchObject({ connected: false, country: null, ip: null });
@@ -398,7 +411,10 @@ function hyperionSetup(patch: (c: ReturnType<typeof defaultConfig>) => void = ()
   patch(config);
   const state = new StateStore();
   const server = new FakeHyperion();
-  const service = new HyperionAmbilightService(config, { state, fetch: server.fetch as unknown as typeof fetch });
+  const service = new HyperionAmbilightService(config, {
+    state,
+    fetch: server.fetch as unknown as typeof fetch,
+  });
   const errors: Error[] = [];
   service.on("hyperion_error", (e) => errors.push(e));
   return { config, state, server, service, errors };
@@ -409,7 +425,11 @@ describe("Hyperion edge cases", () => {
     const { state, server, service } = hyperionSetup();
     server.priorities = [{ priority: 50, componentId: "EFFECT", visible: true }]; // no owner → no effect name
     await service.refreshStatus();
-    expect(state.getState().ambilight).toMatchObject({ mode: "effect", active_effect: null, enabled: true });
+    expect(state.getState().ambilight).toMatchObject({
+      mode: "effect",
+      active_effect: null,
+      enabled: true,
+    });
 
     await service.handleTvStandby();
     expect(state.getState().ambilight.enabled).toBe(false);
@@ -423,7 +443,11 @@ describe("Hyperion edge cases", () => {
     await service.handleTvStandby();
     await service.handleTvStandby();
     await service.handleTvWake();
-    expect(state.getState().ambilight).toMatchObject({ enabled: true, mode: "bias_light", color_rgb: [1, 2, 3] });
+    expect(state.getState().ambilight).toMatchObject({
+      enabled: true,
+      mode: "bias_light",
+      color_rgb: [1, 2, 3],
+    });
   });
 
   it("standby while Hyperion is unreachable rejects with 'unreachable' and marks the state", async () => {
@@ -438,7 +462,10 @@ describe("Hyperion edge cases", () => {
   it("reports HTTP errors, invalid JSON and non-object bodies with the right error codes", async () => {
     const make = (res: () => Response) => {
       const state = new StateStore();
-      return new HyperionAmbilightService(defaultConfig(), { state, fetch: (async () => res()) as unknown as typeof fetch });
+      return new HyperionAmbilightService(defaultConfig(), {
+        state,
+        fetch: (async () => res()) as unknown as typeof fetch,
+      });
     };
     await expect(make(() => new Response("x", { status: 401 })).rpc({ command: "serverinfo" })).rejects.toMatchObject({
       code: "unreachable",
@@ -454,7 +481,12 @@ describe("Hyperion edge cases", () => {
 
   it("applyState with enabled=false wins over mode/effect and still applies the brightness", async () => {
     const { state, server, service } = hyperionSetup();
-    await service.applyState({ enabled: false, mode: "effect", effect: "Rainbow Swirl", brightness: 30 });
+    await service.applyState({
+      enabled: false,
+      mode: "effect",
+      effect: "Rainbow Swirl",
+      brightness: 30,
+    });
     const cmds = server.commands().map((c) => c.command);
     expect(cmds).not.toContain("effect");
     expect(state.getState().ambilight).toMatchObject({ enabled: false, brightness: 30 });
@@ -477,7 +509,9 @@ describe("Hyperion edge cases", () => {
 
   it("an unknown mode passed by a JS caller is rejected as invalid_argument", async () => {
     const { service } = hyperionSetup();
-    await expect(service.setMode("disco" as never)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.setMode("disco" as never)).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
   });
 
   it("re-selects a non-default instance after a connection loss", async () => {
@@ -487,16 +521,26 @@ describe("Hyperion edge cases", () => {
     await service.rpc({ command: "serverinfo" });
     await service.rpc({ command: "serverinfo" });
     server.down = true;
-    await expect(service.rpc({ command: "serverinfo" })).rejects.toMatchObject({ code: "unreachable" });
+    await expect(service.rpc({ command: "serverinfo" })).rejects.toMatchObject({
+      code: "unreachable",
+    });
     server.down = false;
     await service.rpc({ command: "serverinfo" });
-    expect(server.requests.map((r) => r.command)).toEqual(["instance", "serverinfo", "serverinfo", "instance", "serverinfo"]);
+    expect(server.requests.map((r) => r.command)).toEqual([
+      "instance",
+      "serverinfo",
+      "serverinfo",
+      "instance",
+      "serverinfo",
+    ]);
   });
 
   it("disposed services reject commands and ignore auto-sync hooks", async () => {
     const { server, service } = hyperionSetup();
     service.dispose();
-    await expect(service.rpc({ command: "serverinfo" })).rejects.toMatchObject({ code: "disposed" });
+    await expect(service.rpc({ command: "serverinfo" })).rejects.toMatchObject({
+      code: "disposed",
+    });
     await expect(service.handleTvStandby()).resolves.toBe(false);
     await expect(service.handleMediaStateChange("playing")).resolves.toBe(false);
     expect(server.requests).toEqual([]);
@@ -504,7 +548,12 @@ describe("Hyperion edge cases", () => {
 
   it("parseServerInfo clamps values and picks the lowest visible priority", () => {
     const parsed = parseServerInfo({
-      components: [{ name: "ALL", enabled: true }, { name: "LEDDEVICE", enabled: true }, { name: "SYSTEMGRABBER", enabled: true }, "junk"],
+      components: [
+        { name: "ALL", enabled: true },
+        { name: "LEDDEVICE", enabled: true },
+        { name: "SYSTEMGRABBER", enabled: true },
+        "junk",
+      ],
       adjustment: [{ brightness: 250 }],
       priorities: [
         { priority: 240, componentId: "SYSTEMGRABBER", visible: true },
@@ -561,9 +610,20 @@ describe("Cec edge cases", () => {
       state: "standby",
       transition: false,
     });
-    expect(parseCecLine("key pressed: right (4) current(0)")).toMatchObject({ token: "RIGHT", code: 4 });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:02")).toEqual({ type: "power", state: "standby", transition: false });
-    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:03")).toEqual({ type: "power", state: "on", transition: false });
+    expect(parseCecLine("key pressed: right (4) current(0)")).toMatchObject({
+      token: "RIGHT",
+      code: 4,
+    });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:02")).toEqual({
+      type: "power",
+      state: "standby",
+      transition: false,
+    });
+    expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90:03")).toEqual({
+      type: "power",
+      state: "on",
+      transition: false,
+    });
     expect(parseCecLine("TRAFFIC: [ 5]\t>> 0f:90")).toBeNull();
     expect(parseCecLine("key pressed: unknown (ee)")).toBeNull();
   });
@@ -710,7 +770,10 @@ describe("Input edge cases", () => {
 
   it("a key-up without key-down for an intercepted key is swallowed without an action", () => {
     const l = new GlobalHotkeyListener({ VK_F10: ACTION_TOGGLE_AMBILIGHT });
-    expect(l.handleKeyEvent({ vk: VK.VK_F10, down: false })).toEqual({ intercepted: true, action: null });
+    expect(l.handleKeyEvent({ vk: VK.VK_F10, down: false })).toEqual({
+      intercepted: true,
+      action: null,
+    });
   });
 
   it("InputRouter with custom keyActions injects HOME instead of routing it", () => {
@@ -770,7 +833,10 @@ describe("Mqtt edge cases", () => {
     svc.start();
     client.emit("connect");
     state.setActiveApp("jellyfin");
-    expect(JSON.parse(client.last("qouchpotato/media/state")!)).toMatchObject({ source: "Jellyfin", state: "idle" });
+    expect(JSON.parse(client.last("qouchpotato/media/state")!)).toMatchObject({
+      source: "Jellyfin",
+      state: "idle",
+    });
   });
 
   it("volume_set steps relative to the last requested volume and ignores repeated values", () => {
@@ -814,14 +880,20 @@ describe("Mqtt edge cases", () => {
 
   it("haLightCommandToPatch edge cases", () => {
     expect(haLightCommandToPatch({ state: "on" })).toEqual({ enabled: true });
-    expect(haLightCommandToPatch({ state: "OFF", brightness: 50, effect: "Rainbow Swirl" })).toEqual({ enabled: false });
+    expect(haLightCommandToPatch({ state: "OFF", brightness: 50, effect: "Rainbow Swirl" })).toEqual({
+      enabled: false,
+    });
     expect(haLightCommandToPatch({ brightness: 250 })).toEqual({ brightness: 100 });
-    expect(haLightCommandToPatch({ color: { r: 300, g: -1, b: 10.4 } })).toEqual({ color_rgb: [255, 0, 10] });
+    expect(haLightCommandToPatch({ color: { r: 300, g: -1, b: 10.4 } })).toEqual({
+      color_rgb: [255, 0, 10],
+    });
     expect(haLightCommandToPatch({ effect: "Cinema Bias Light", color: { r: 1, g: 2, b: 3 } })).toEqual({
       mode: "bias_light",
       color_rgb: [1, 2, 3],
     });
-    expect(haLightCommandToPatch({ state: "ON", effect: "Ambilight (Screen Grabber)" })).toEqual({ mode: "ambilight" });
+    expect(haLightCommandToPatch({ state: "ON", effect: "Ambilight (Screen Grabber)" })).toEqual({
+      mode: "ambilight",
+    });
     expect(() => haLightCommandToPatch({ state: "BLINK" })).toThrow("invalid light state");
     expect(() => haLightCommandToPatch({ color: { r: 1, g: 2 } })).toThrow("invalid color");
     expect(() => haLightCommandToPatch({ effect: " " })).toThrow("invalid effect");
@@ -927,7 +999,10 @@ describe("AppManager edge cases", () => {
     ctx.mgr.on("launch-error", errors);
     await expect(ctx.mgr.launch("youtube")).rejects.toThrow("ENOENT");
     fail = false;
-    await expect(ctx.mgr.launch("jellyfin")).resolves.toMatchObject({ app: "jellyfin", started: true });
+    await expect(ctx.mgr.launch("jellyfin")).resolves.toMatchObject({
+      app: "jellyfin",
+      started: true,
+    });
     expect(errors).toHaveBeenCalledTimes(1);
   });
 

@@ -54,9 +54,14 @@ export interface MqttPublishOptions {
 
 /** The subset of `mqtt.MqttClient` that is used. Events: connect | message | error | close | offline. */
 export interface MqttClientLike {
-  publish(topic: string, payload: string, options: MqttPublishOptions, callback?: (err?: Error | null) => void): unknown;
+  publish(
+    topic: string,
+    payload: string,
+    options: MqttPublishOptions,
+    callback?: (err?: Error | null) => void,
+  ): unknown;
   subscribe(topic: string | string[], callback?: (err: Error | null) => void): unknown;
-  on(event: string, listener: (...args: any[]) => void): unknown; // eslint-disable-line @typescript-eslint/no-explicit-any
+  on(event: string, listener: (...args: any[]) => void): unknown;
   end(force?: boolean, opts?: object, callback?: () => void): unknown;
 }
 
@@ -131,7 +136,11 @@ export interface HaLightCommand {
 
 export function ambilightToHaLight(a: StateSnapshot["ambilight"]): HaLightState {
   const on = a.enabled && a.mode !== "off";
-  const out: HaLightState = { state: on ? "ON" : "OFF", brightness: Math.round(a.brightness), color_mode: "rgb" };
+  const out: HaLightState = {
+    state: on ? "ON" : "OFF",
+    brightness: Math.round(a.brightness),
+    color_mode: "rgb",
+  };
   if (a.color_rgb) out.color = { r: a.color_rgb[0], g: a.color_rgb[1], b: a.color_rgb[2] };
   if (on) {
     if (a.mode === "ambilight") out.effect = EFFECT_AMBILIGHT;
@@ -145,9 +154,11 @@ const clamp255 = (n: number): number => Math.max(0, Math.min(255, Math.round(n))
 
 /** Translates an HA JSON-light command into an `AmbilightPatch`; throws `Error` for invalid input. */
 export function haLightCommandToPatch(cmd: HaLightCommand): AmbilightPatch {
-  if (typeof cmd !== "object" || cmd === null || Array.isArray(cmd)) throw new Error("light command must be a JSON object");
+  if (typeof cmd !== "object" || cmd === null || Array.isArray(cmd))
+    throw new Error("light command must be a JSON object");
   const state = typeof cmd.state === "string" ? cmd.state.toUpperCase() : undefined;
-  if (cmd.state !== undefined && state !== "ON" && state !== "OFF") throw new Error(`invalid light state "${String(cmd.state)}"`);
+  if (cmd.state !== undefined && state !== "ON" && state !== "OFF")
+    throw new Error(`invalid light state "${String(cmd.state)}"`);
   if (state === "OFF") return { enabled: false };
 
   const patch: AmbilightPatch = {};
@@ -522,7 +533,9 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
       case MQTT_TOPICS.vpnSet: {
         const p = payload.toUpperCase();
         if (p === "ON") {
-          return h.connectVpn(this.selectedCountry ?? this.state.getState().vpn.country ?? this.cfg.vpn.default_country);
+          return h.connectVpn(
+            this.selectedCountry ?? this.state.getState().vpn.country ?? this.cfg.vpn.default_country,
+          );
         }
         if (p === "OFF") return h.disconnectVpn();
         throw new Error(`Invalid VPN switch payload "${payload}"`);
@@ -559,7 +572,8 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
         if (!Number.isFinite(v)) throw new Error(`Invalid volume "${payload}"`);
         const volume = Math.max(0, Math.min(100, v));
         // Absolute volume is not known: relative step in the requested direction.
-        const key: RemoteKey | null = volume > this.lastVolume ? "VOL_UP" : volume < this.lastVolume ? "VOL_DOWN" : null;
+        const key: RemoteKey | null =
+          volume > this.lastVolume ? "VOL_UP" : volume < this.lastVolume ? "VOL_DOWN" : null;
         this.lastVolume = volume;
         return key ? h.sendKey(key) : undefined;
       }

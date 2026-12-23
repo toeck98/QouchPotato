@@ -74,7 +74,11 @@ afterEach(async () => {
 });
 
 function make(opts: CreateDaemonOptions = {}): { d: QouchPotatoDaemon; log: Log } {
-  const log: Log = { info: vi.fn<(m: string) => void>(), warn: vi.fn<(m: string) => void>(), error: vi.fn<(m: string) => void>() };
+  const log: Log = {
+    info: vi.fn<(m: string) => void>(),
+    warn: vi.fn<(m: string) => void>(),
+    error: vi.fn<(m: string) => void>(),
+  };
   const d = createDaemon({
     config: baseConfig(),
     simulate: true,
@@ -88,12 +92,16 @@ function make(opts: CreateDaemonOptions = {}): { d: QouchPotatoDaemon; log: Log 
   return { d, log };
 }
 
-const allLogs = (log: Log): string => [...log.info.mock.calls, ...log.warn.mock.calls, ...log.error.mock.calls].flat().join("\n");
+const allLogs = (log: Log): string =>
+  [...log.info.mock.calls, ...log.warn.mock.calls, ...log.error.mock.calls].flat().join("\n");
 
 describe("defaultMediaAdapters", () => {
   const withMedia = (patch: Partial<QouchPotatoConfig["media"]["jellyfin"]>, smtc = true): QouchPotatoConfig => {
     const c = loadConfig();
-    return { ...c, media: { ...c.media, smtc: { enabled: smtc }, jellyfin: { ...c.media.jellyfin, ...patch } } };
+    return {
+      ...c,
+      media: { ...c.media, smtc: { enabled: smtc }, jellyfin: { ...c.media.jellyfin, ...patch } },
+    };
   };
 
   it("simulate mode uses exactly one idle simulated adapter, whatever the config says", async () => {
@@ -113,13 +121,15 @@ describe("defaultMediaAdapters", () => {
   it("native mode: only SMTC by default, nothing when both are off", () => {
     expect(defaultMediaAdapters(withMedia({}), true).map((a) => a.name)).toEqual(["smtc"]);
     // enabled but no server_url / url but not enabled → no Jellyfin adapter
-    expect(defaultMediaAdapters(withMedia({ enabled: true, server_url: "" }), true).map((a) => a.name)).toEqual(["smtc"]);
-    expect(defaultMediaAdapters(withMedia({ enabled: false, server_url: "http://jf" }), true).map((a) => a.name)).toEqual([
+    expect(defaultMediaAdapters(withMedia({ enabled: true, server_url: "" }), true).map((a) => a.name)).toEqual([
       "smtc",
     ]);
-    expect(defaultMediaAdapters(withMedia({ enabled: true, server_url: "http://jf" }, false), true).map((a) => a.name)).toEqual([
-      "jellyfin",
-    ]);
+    expect(
+      defaultMediaAdapters(withMedia({ enabled: false, server_url: "http://jf" }), true).map((a) => a.name),
+    ).toEqual(["smtc"]);
+    expect(
+      defaultMediaAdapters(withMedia({ enabled: true, server_url: "http://jf" }, false), true).map((a) => a.name),
+    ).toEqual(["jellyfin"]);
     expect(defaultMediaAdapters(withMedia({}, false), true)).toEqual([]);
   });
 });
@@ -153,9 +163,15 @@ describe("createDaemon: media bridge wiring", () => {
     expect(adapter.polls).toBe(0); // no side effects before start()
     await d.start();
     expect(adapter.polls).toBeGreaterThanOrEqual(1);
-    expect(d.state.getState().media).toMatchObject({ state: "playing", title: "Dune", artist_or_series: "2021" });
+    expect(d.state.getState().media).toMatchObject({
+      state: "playing",
+      title: "Dune",
+      artist_or_series: "2021",
+    });
     const info = await d.start();
-    const res = (await (await fetch(`${info.url}/api/v1/state`)).json()) as { media: { title: string } };
+    const res = (await (await fetch(`${info.url}/api/v1/state`)).json()) as {
+      media: { title: string };
+    };
     expect(res.media.title).toBe("Dune");
   });
 
@@ -196,7 +212,10 @@ describe("createDaemon: media bridge wiring", () => {
     const adapter = new ScriptedAdapter();
     adapter.snapshot = PLAYING;
     const config = baseConfig();
-    const { d } = make({ config: { ...config, media: { ...config.media, enabled: false } }, mediaAdapters: [adapter] });
+    const { d } = make({
+      config: { ...config, media: { ...config.media, enabled: false } },
+      mediaAdapters: [adapter],
+    });
     await d.start();
     expect(adapter.polls).toBe(0);
     expect(d.state.getState().media.state).toBe("idle");
@@ -257,7 +276,10 @@ describe("createDaemon: QOUCHPOTATO_JELLYFIN_API_KEY", () => {
   it("never appears in the logs even when the Jellyfin adapter fails", async () => {
     const adapter = new ScriptedAdapter("jellyfin");
     adapter.error = new Error("Jellyfin /Sessions failed: HTTP 401");
-    const { d, log } = make({ env: { QOUCHPOTATO_JELLYFIN_API_KEY: KEY }, mediaAdapters: [adapter] });
+    const { d, log } = make({
+      env: { QOUCHPOTATO_JELLYFIN_API_KEY: KEY },
+      mediaAdapters: [adapter],
+    });
     await d.start();
     expect(log.warn).toHaveBeenCalledWith("[media] [jellyfin] Jellyfin /Sessions failed: HTTP 401");
     expect(allLogs(log)).not.toContain(KEY);
@@ -366,7 +388,10 @@ describe("createDaemon: Home Assistant MQTT ↔ media bridge / TV standby", () =
 
       cecRunner.last.stdout("TV (0): power status changed from 'standby' to 'on'");
       await waitFor(() => d.state.getState().ambilight.enabled);
-      expect(d.state.getState().ambilight).toMatchObject({ mode: "bias_light", color_rgb: [3, 4, 5] });
+      expect(d.state.getState().ambilight).toMatchObject({
+        mode: "bias_light",
+        color_rgb: [3, 4, 5],
+      });
     });
 
     it("a failing Hyperion only produces a warning", async () => {

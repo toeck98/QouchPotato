@@ -116,7 +116,10 @@ export function installDaemonFakes(initial: SystemState = makeState()) {
     ctx.calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (ctx.offline) throw new TypeError("Failed to fetch");
     const body = method === "GET" && url.endsWith("/api/v1/state") ? ctx.state : { ok: true };
-    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
   });
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("WebSocket", FakeWebSocket);

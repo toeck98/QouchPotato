@@ -120,7 +120,9 @@ describe("parseSmtcOutput", () => {
       JSON.stringify({ session: true, status: "Playing", title: "  ", position: -5, end: 12.9 }),
     );
     expect(snap).toMatchObject({ title: null, position_sec: 0, duration_sec: 12 });
-    expect(parseSmtcOutput(JSON.stringify({ session: true, status: "Paused", position: "x", end: null }))).toMatchObject({
+    expect(
+      parseSmtcOutput(JSON.stringify({ session: true, status: "Paused", position: "x", end: null })),
+    ).toMatchObject({
       position_sec: 0,
       duration_sec: 0,
     });
@@ -137,16 +139,32 @@ describe("parseSmtcOutput", () => {
   });
 
   it("ignores PowerShell noise before the JSON line and handles CRLF + unicode", () => {
-    const json = JSON.stringify({ session: true, status: "Playing", title: "Größe – 進撃", artist: "Ärzte" });
+    const json = JSON.stringify({
+      session: true,
+      status: "Playing",
+      title: "Größe – 進撃",
+      artist: "Ärzte",
+    });
     const snap = parseSmtcOutput(`WARNING: something\r\n${json}\r\n`);
-    expect(snap).toMatchObject({ state: "playing", title: "Größe – 進撃", artist_or_series: "Ärzte" });
+    expect(snap).toMatchObject({
+      state: "playing",
+      title: "Größe – 進撃",
+      artist_or_series: "Ärzte",
+    });
   });
 });
 
 describe("WindowsSmtcAdapter", () => {
   it("polls through the injected PowerShell runner and parses the result", async () => {
     const run = vi.fn(async () =>
-      JSON.stringify({ session: true, status: "Paused", title: "Film", subtitle: "Ep 1", position: 5, end: 60 }),
+      JSON.stringify({
+        session: true,
+        status: "Paused",
+        title: "Film",
+        subtitle: "Ep 1",
+        position: 5,
+        end: 60,
+      }),
     );
     const adapter = new WindowsSmtcAdapter({ platform: "win32", run, timeoutMs: 1234 });
     expect(adapter.name).toBe("smtc");
@@ -174,7 +192,10 @@ describe("WindowsSmtcAdapter", () => {
   });
 
   it("returns null when there is no media session", async () => {
-    const adapter = new WindowsSmtcAdapter({ platform: "win32", run: async () => '{"session":false}' });
+    const adapter = new WindowsSmtcAdapter({
+      platform: "win32",
+      run: async () => '{"session":false}',
+    });
     expect(await adapter.poll()).toBeNull();
   });
 
@@ -211,7 +232,9 @@ describe("WindowsSmtcAdapter", () => {
     const script = (run.mock.calls[0] as unknown as [string])[0];
     expect(script).toContain(`$session.${method}()`);
     // exactly one transport method is invoked
-    expect(script.match(/\.Try[A-Za-z]+Async\(\)/g)?.filter((m) => !m.includes("Properties"))).toEqual([`.${method}()`]);
+    expect(script.match(/\.Try[A-Za-z]+Async\(\)/g)?.filter((m) => !m.includes("Properties"))).toEqual([
+      `.${method}()`,
+    ]);
 
     run.mockResolvedValueOnce("False");
     expect(await adapter.sendTransport(command)).toBe(false);
@@ -260,7 +283,13 @@ describe("parseJellyfinSessions", () => {
   });
 
   it("maps an episode to its series name", () => {
-    const item = { Type: "Episode", Name: "Pilot", SeriesName: "Lost", ProductionYear: 2004, RunTimeTicks: ticks(2600) };
+    const item = {
+      Type: "Episode",
+      Name: "Pilot",
+      SeriesName: "Lost",
+      ProductionYear: 2004,
+      RunTimeTicks: ticks(2600),
+    };
     expect(parseJellyfinSessions([jfSession({ NowPlayingItem: item })])?.snapshot).toMatchObject({
       title: "Pilot",
       artist_or_series: "Lost",
@@ -275,9 +304,9 @@ describe("parseJellyfinSessions", () => {
   it("maps audio to the first artist, then the album artist", () => {
     const audio = (extra: Record<string, unknown>): Record<string, unknown> =>
       jfSession({ NowPlayingItem: { Type: "Audio", Name: "Track", ...extra } });
-    expect(parseJellyfinSessions([audio({ Artists: ["A1", "A2"], AlbumArtist: "AA" })])?.snapshot.artist_or_series).toBe(
-      "A1",
-    );
+    expect(
+      parseJellyfinSessions([audio({ Artists: ["A1", "A2"], AlbumArtist: "AA" })])?.snapshot.artist_or_series,
+    ).toBe("A1");
     expect(parseJellyfinSessions([audio({ Artists: [], AlbumArtist: "AA" })])?.snapshot.artist_or_series).toBe("AA");
     expect(parseJellyfinSessions([audio({ AlbumArtist: "AA" })])?.snapshot.artist_or_series).toBe("AA");
     expect(parseJellyfinSessions([audio({})])?.snapshot.artist_or_series).toBeNull();
@@ -288,10 +317,18 @@ describe("parseJellyfinSessions", () => {
       PlayState: { IsPaused: true, PositionTicks: ticks(5) + 9_999_999 },
       NowPlayingItem: { Name: "N", RunTimeTicks: -50 },
     });
-    expect(parseJellyfinSessions([s])?.snapshot).toMatchObject({ state: "paused", position_sec: 5, duration_sec: 0 });
+    expect(parseJellyfinSessions([s])?.snapshot).toMatchObject({
+      state: "paused",
+      position_sec: 5,
+      duration_sec: 0,
+    });
     // missing PlayState / ticks
     const bare = jfSession({ PlayState: undefined, NowPlayingItem: { Name: "N" } });
-    expect(parseJellyfinSessions([bare])?.snapshot).toMatchObject({ state: "playing", position_sec: 0, duration_sec: 0 });
+    expect(parseJellyfinSessions([bare])?.snapshot).toMatchObject({
+      state: "playing",
+      position_sec: 0,
+      duration_sec: 0,
+    });
   });
 
   it("only considers sessions with a NowPlayingItem and an id", () => {
@@ -310,7 +347,11 @@ describe("parseJellyfinSessions", () => {
   });
 
   it("without a device filter the first playing session wins", () => {
-    const sessions = [jfSession({ Id: "idle", NowPlayingItem: undefined }), jfSession({ Id: "a" }), jfSession({ Id: "b" })];
+    const sessions = [
+      jfSession({ Id: "idle", NowPlayingItem: undefined }),
+      jfSession({ Id: "a" }),
+      jfSession({ Id: "b" }),
+    ];
     expect(parseJellyfinSessions(sessions)?.sessionId).toBe("a");
     expect(parseJellyfinSessions(sessions, "")?.sessionId).toBe("a");
     expect(parseJellyfinSessions(sessions, "   ")?.sessionId).toBe("a");
@@ -347,9 +388,10 @@ interface FetchCall {
   init: RequestInit;
 }
 
-function fakeFetch(
-  responder: (call: FetchCall) => Response | Promise<Response>,
-): { fetch: (input: string, init?: RequestInit) => Promise<Response>; calls: FetchCall[] } {
+function fakeFetch(responder: (call: FetchCall) => Response | Promise<Response>): {
+  fetch: (input: string, init?: RequestInit) => Promise<Response>;
+  calls: FetchCall[];
+} {
   const calls: FetchCall[] = [];
   return {
     calls,
@@ -378,7 +420,9 @@ describe("JellyfinMediaAdapter", () => {
     expect(f.calls).toHaveLength(1);
     expect(f.calls[0]!.url).toBe("http://jf.local:8096/Sessions");
     expect(f.calls[0]!.init.method).toBe("GET");
-    expect((f.calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe('MediaBrowser Token="SECRET-KEY"');
+    expect((f.calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe(
+      'MediaBrowser Token="SECRET-KEY"',
+    );
     expect(f.calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
     expect(adapter.name).toBe("jellyfin");
     expect(adapter.activeSessionId).toBe("sess-1");
@@ -389,7 +433,11 @@ describe("JellyfinMediaAdapter", () => {
     const adapter = new JellyfinMediaAdapter({ server_url: "http://jf:8096", fetch: f.fetch });
     expect(await adapter.poll()).not.toBeNull();
     expect(f.calls[0]!.init.headers).not.toHaveProperty("Authorization");
-    const blank = new JellyfinMediaAdapter({ server_url: "http://jf:8096", api_key: "  ", fetch: f.fetch });
+    const blank = new JellyfinMediaAdapter({
+      server_url: "http://jf:8096",
+      api_key: "  ",
+      fetch: f.fetch,
+    });
     await blank.poll();
     expect(f.calls[1]!.init.headers).not.toHaveProperty("Authorization");
   });
@@ -407,7 +455,11 @@ describe("JellyfinMediaAdapter", () => {
 
   it("applies the device filter", async () => {
     const f = fakeFetch(() => json([jfSession({ DeviceName: "Phone", Client: "Android" })]));
-    const adapter = new JellyfinMediaAdapter({ server_url: "http://jf", device_name: "QouchPotato", fetch: f.fetch });
+    const adapter = new JellyfinMediaAdapter({
+      server_url: "http://jf",
+      device_name: "QouchPotato",
+      fetch: f.fetch,
+    });
     expect(await adapter.poll()).toBeNull();
   });
 
@@ -454,8 +506,14 @@ describe("JellyfinMediaAdapter", () => {
     ["next", "NextTrack"],
     ["prev", "PreviousTrack"],
   ] as const)("sendTransport(%s) POSTs /Playing/%s for the active session", async (command, endpoint) => {
-    const f = fakeFetch((c) => (c.init.method === "POST" ? new Response(null, { status: 204 }) : json([jfSession({ Id: "a/b c" })])));
-    const adapter = new JellyfinMediaAdapter({ server_url: "https://jf.example/", api_key: "k", fetch: f.fetch });
+    const f = fakeFetch((c) =>
+      c.init.method === "POST" ? new Response(null, { status: 204 }) : json([jfSession({ Id: "a/b c" })]),
+    );
+    const adapter = new JellyfinMediaAdapter({
+      server_url: "https://jf.example/",
+      api_key: "k",
+      fetch: f.fetch,
+    });
     await adapter.poll();
     expect(await adapter.sendTransport(command)).toBe(true);
     const post = f.calls.at(-1)!;
@@ -551,7 +609,13 @@ function setup(
   return { state, bridge, updates, errors, stateChanges };
 }
 
-const IDLE = { state: "idle", title: null, artist_or_series: null, position_sec: 0, duration_sec: 0 };
+const IDLE = {
+  state: "idle",
+  title: null,
+  artist_or_series: null,
+  position_sec: 0,
+  duration_sec: 0,
+};
 
 describe("MediaBridgeService: state sync", () => {
   it("stays idle (no state change, no event) while every adapter reports null / idle", async () => {
@@ -641,7 +705,10 @@ describe("MediaBridgeService: adapter priority", () => {
     const smtc = new FakeAdapter("smtc", playing({ title: "From SMTC" }));
     const jf = new FakeAdapter("jellyfin", playing({ title: "From Jellyfin", artist_or_series: "Series" }));
     // order must not matter
-    for (const adapters of [[smtc, jf], [jf, smtc]]) {
+    for (const adapters of [
+      [smtc, jf],
+      [jf, smtc],
+    ]) {
       const ctx = setup(adapters);
       await ctx.bridge.pollNow();
       expect(ctx.state.getState().media.title).toBe("From Jellyfin");
@@ -721,7 +788,7 @@ describe("MediaBridgeService: robustness", () => {
   it("wraps non-Error rejections", async () => {
     const a = new FakeAdapter("x");
     a.poll = async () => {
-      throw "boom"; // eslint-disable-line @typescript-eslint/only-throw-error
+      throw "boom";
     };
     const ctx = setup([a]);
     await ctx.bridge.pollNow();
@@ -809,7 +876,13 @@ describe("MediaBridgeService: lifecycle", () => {
   it("a disabled bridge never polls, resets the media state and refuses transport commands", async () => {
     const a = new FakeAdapter("smtc", playing());
     const ctx = setup([a], { enabled: false });
-    ctx.state.setMedia({ state: "playing", title: "stale", artist_or_series: null, position_sec: 1, duration_sec: 2 });
+    ctx.state.setMedia({
+      state: "playing",
+      title: "stale",
+      artist_or_series: null,
+      position_sec: 1,
+      duration_sec: 2,
+    });
     expect(ctx.bridge.enabled).toBe(false);
     await ctx.bridge.start();
     await ctx.bridge.pollNow();

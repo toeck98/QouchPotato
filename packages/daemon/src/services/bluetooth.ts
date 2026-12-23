@@ -17,12 +17,7 @@ import type { BluetoothDevice, BluetoothDeviceCategory, BluetoothState } from ".
 // Errors & helpers
 // ---------------------------------------------------------------------------
 
-export type BluetoothErrorCode =
-  | "disabled"
-  | "unavailable"
-  | "not_found"
-  | "invalid_argument"
-  | "operation_failed";
+export type BluetoothErrorCode = "disabled" | "unavailable" | "not_found" | "invalid_argument" | "operation_failed";
 
 export class BluetoothError extends Error {
   constructor(
@@ -166,7 +161,9 @@ export class SimulatedBluetoothAdapter implements BluetoothAdapter {
     for (const d of options.initialDevices ?? DEFAULT_SIMULATED_DEVICES) {
       this.devices.set(d.id, { ...d });
     }
-    this.discoverable = (options.discoverableDevices ?? DEFAULT_DISCOVERABLE_DEVICES).map((d) => ({ ...d }));
+    this.discoverable = (options.discoverableDevices ?? DEFAULT_DISCOVERABLE_DEVICES).map((d) => ({
+      ...d,
+    }));
   }
 
   async getStatus(): Promise<BluetoothAdapterStatus> {
@@ -333,7 +330,8 @@ $result = foreach ($d in $devs) {
         category: classifyBluetoothDevice(r.Name, r.Class ?? ""),
         paired: Boolean(r.Paired ?? true),
         connected: Boolean(r.Connected),
-        battery_percent: typeof r.Battery === "number" && r.Battery >= 0 && r.Battery <= 100 ? Math.round(r.Battery) : null,
+        battery_percent:
+          typeof r.Battery === "number" && r.Battery >= 0 && r.Battery <= 100 ? Math.round(r.Battery) : null,
         rssi: typeof r.Rssi === "number" ? r.Rssi : null,
       });
     }
@@ -479,7 +477,12 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
 
   async start(): Promise<void> {
     if (!this.cfg.enabled) {
-      this.state.updateBluetooth({ available: false, powered: false, scanning: false, devices: [] });
+      this.state.updateBluetooth({
+        available: false,
+        powered: false,
+        scanning: false,
+        devices: [],
+      });
       return;
     }
     if (this.disposed || this.polling) return;
@@ -516,7 +519,12 @@ export class BluetoothService extends EventEmitter<BluetoothEvents> {
   /** Polls adapter status + device list and updates StateStore. Never throws. */
   async refresh(): Promise<BluetoothState> {
     if (!this.cfg.enabled) {
-      this.state.updateBluetooth({ available: false, powered: false, scanning: false, devices: [] });
+      this.state.updateBluetooth({
+        available: false,
+        powered: false,
+        scanning: false,
+        devices: [],
+      });
       return this.state.getState().bluetooth;
     }
     try {

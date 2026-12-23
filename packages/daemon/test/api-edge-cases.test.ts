@@ -21,20 +21,31 @@ function makeDeps() {
     apps: { launch: vi.fn(async (app: string) => ({ app, started: true, focused: true, pid: 1 })) },
     input: { routeKey: vi.fn(), sendText: vi.fn() } as Record<string, any>,
     vpn: {
-      connect: vi.fn(async (country: string) => ({ ...state.getState().vpn, connected: true, country })),
+      connect: vi.fn(async (country: string) => ({
+        ...state.getState().vpn,
+        connected: true,
+        country,
+      })),
       disconnect: vi.fn(async () => ({ ...state.getState().vpn, connected: false })),
     },
     ambilight: {
       enabled: true as boolean | undefined,
       applyState: vi.fn(async (patch: Record<string, unknown>) => {
-        state.updateAmbilight({ ...(patch.brightness !== undefined ? { brightness: patch.brightness as number } : {}), enabled: true });
+        state.updateAmbilight({
+          ...(patch.brightness !== undefined ? { brightness: patch.brightness as number } : {}),
+          enabled: true,
+        });
         return null;
       }),
       handleTvStandby: vi.fn(async () => true),
       handleTvWake: vi.fn(async () => true),
     },
     cec: { powerOnTv: vi.fn(() => true), standbyTv: vi.fn(() => true) },
-    power: { suspend: vi.fn(async () => {}), reboot: vi.fn(async () => {}), poweroff: vi.fn(async () => {}) },
+    power: {
+      suspend: vi.fn(async () => {}),
+      reboot: vi.fn(async () => {}),
+      poweroff: vi.fn(async () => {}),
+    },
   };
 }
 
@@ -57,7 +68,12 @@ describe("Api mapError", () => {
   });
 
   it("keeps ApiError details and stringifies non-Error values", () => {
-    expect(mapError(new ApiError(400, "v", "m", [1]))).toEqual({ status: 400, code: "v", message: "m", details: [1] });
+    expect(mapError(new ApiError(400, "v", "m", [1]))).toEqual({
+      status: 400,
+      code: "v",
+      message: "m",
+      details: [1],
+    });
     expect(mapError(42).message).toBe("42");
   });
 });
@@ -149,7 +165,9 @@ describe("Api REST edge cases", () => {
     expect(text.statusCode).toBe(400);
     expect(text.json()).toMatchObject({ ok: false, error: "validation_error" });
 
-    const xml = await post("/api/v1/input/text", "<text>hello</text>", { "content-type": "application/xml" });
+    const xml = await post("/api/v1/input/text", "<text>hello</text>", {
+      "content-type": "application/xml",
+    });
     expect(xml.statusCode).toBe(415);
     expect(xml.json()).toMatchObject({ ok: false, error: "request_error" });
 
@@ -163,7 +181,11 @@ describe("Api REST edge cases", () => {
   it("answers wrong HTTP methods with a JSON 404 that still carries CORS headers", async () => {
     const res = await api.app.inject({ method: "GET", url: "/api/v1/apps/launch" });
     expect(res.statusCode).toBe(404);
-    expect(res.json()).toMatchObject({ ok: false, error: "not_found", message: "Route GET /api/v1/apps/launch not found" });
+    expect(res.json()).toMatchObject({
+      ok: false,
+      error: "not_found",
+      message: "Route GET /api/v1/apps/launch not found",
+    });
     expect(res.headers["access-control-allow-origin"]).toBe("*");
   });
 
@@ -187,7 +209,11 @@ describe("Api REST edge cases", () => {
   it("returns 500 when no key handler is configured, and surfaces injector failures", async () => {
     deps.input = { sendText: vi.fn() };
     const api2 = new DaemonApiServer(serverCfg, deps as unknown as DaemonApiDeps);
-    const res = await api2.app.inject({ method: "POST", url: "/api/v1/input/key", payload: { key: "UP" } });
+    const res = await api2.app.inject({
+      method: "POST",
+      url: "/api/v1/input/key",
+      payload: { key: "UP" },
+    });
     expect(res.statusCode).toBe(500);
     expect(res.json().message).toBe("no input handler configured");
     await api2.close();
@@ -199,7 +225,11 @@ describe("Api REST edge cases", () => {
       sendText: vi.fn(),
     };
     const api3 = new DaemonApiServer(serverCfg, deps as unknown as DaemonApiDeps);
-    const blocked = await api3.app.inject({ method: "POST", url: "/api/v1/input/key", payload: { key: "UP" } });
+    const blocked = await api3.app.inject({
+      method: "POST",
+      url: "/api/v1/input/key",
+      payload: { key: "UP" },
+    });
     expect(blocked.statusCode).toBe(500);
     expect(blocked.json().message).toContain("UIPI");
     await api3.close();
@@ -303,7 +333,9 @@ describe("Api WebSocket edge cases", () => {
 
   it("rejects binary frames", async () => {
     const c = await open();
-    c.ws.send(Buffer.from(JSON.stringify({ type: "INPUT_KEY", payload: { key: "UP" } })), { binary: true });
+    c.ws.send(Buffer.from(JSON.stringify({ type: "INPUT_KEY", payload: { key: "UP" } })), {
+      binary: true,
+    });
     await waitFor(() => c.errors().length === 1);
     expect(c.errors()[0]).toBe("binary messages are not supported");
     expect(deps.input.routeKey).not.toHaveBeenCalled();
@@ -360,7 +392,10 @@ describe("Api WebSocket edge cases", () => {
     await waitFor(() => c.messages.length === 3);
     await new Promise((r) => setTimeout(r, 20));
     expect(c.messages).toHaveLength(3);
-    expect(c.messages[1].payload).toMatchObject({ active_app: "youtube", vpn: { connected: true, country: "Germany" } });
+    expect(c.messages[1].payload).toMatchObject({
+      active_app: "youtube",
+      vpn: { connected: true, country: "Germany" },
+    });
     expect(c.messages[2].payload).toEqual(JSON.parse(JSON.stringify(deps.state.getState())));
   });
 

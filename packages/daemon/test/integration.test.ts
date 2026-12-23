@@ -165,9 +165,16 @@ describe("Integration: Hyperion TV-standby sync (CEC ↔ Hyperion ↔ StateStore
     await waitFor(() => h.state.getState().tv_cec_connected);
     expect(h.hyperion.commands()).toEqual([]);
 
-    const res = await h.post("/api/v1/ambilight/state", { mode: "bias_light", color_rgb: [10, 20, 30] });
+    const res = await h.post("/api/v1/ambilight/state", {
+      mode: "bias_light",
+      color_rgb: [10, 20, 30],
+    });
     expect(res.statusCode).toBe(200);
-    expect(res.json().ambilight).toMatchObject({ enabled: true, mode: "bias_light", color_rgb: [10, 20, 30] });
+    expect(res.json().ambilight).toMatchObject({
+      enabled: true,
+      mode: "bias_light",
+      color_rgb: [10, 20, 30],
+    });
 
     cec.stdout("TV (0): power status changed from 'on' to 'standby'");
     await waitFor(() => h.state.getState().ambilight.enabled === false);
@@ -265,7 +272,11 @@ describe("Integration: NordVPN (LAN bypass, CLI fallback & focus restore)", () =
 
     const res = await h.post("/api/v1/vpn/connect", { country: "  switzerland " });
     expect(res.statusCode).toBe(200);
-    expect(res.json().vpn).toMatchObject({ connected: true, country: "Switzerland", mode: "nordvpn_cli" });
+    expect(res.json().vpn).toMatchObject({
+      connected: true,
+      country: "Switzerland",
+      mode: "nordvpn_cli",
+    });
     expect(h.vpnRunner.lines).toEqual([`${h.config.vpn.cli.executable} -c -g Switzerland`]);
     expect(h.windows.getForegroundWindow()).toBe(windowOf(youtubePid()));
     expect(mqtt.last("qouchpotato/vpn/connected")).toBe("ON");
@@ -291,7 +302,10 @@ describe("Integration: NordVPN (LAN bypass, CLI fallback & focus restore)", () =
 
     expect(h.vpnFs.writes).toEqual([path]);
     const conf = h.vpnFs.files.get(path)!;
-    expect(checkAllowedIps(conf, h.config.vpn.lan_bypass_subnets)).toMatchObject({ ok: true, overlapping: [] });
+    expect(checkAllowedIps(conf, h.config.vpn.lan_bypass_subnets)).toMatchObject({
+      ok: true,
+      overlapping: [],
+    });
     expect(conf).toMatch(/AllowedIPs = .*::\/0/);
     expect(conf).toContain("Endpoint = de1.nordvpn.com:51820\r\n");
     expect(h.vpnRunner.lines).toEqual([`${h.config.vpn.wireguard.executable} /installtunnelservice ${path}`]);
@@ -326,7 +340,9 @@ describe("Integration: NordVPN (LAN bypass, CLI fallback & focus restore)", () =
 
     mqtt.emit("message", "qouchpotato/vpn/set", "OFF");
     await waitFor(() => !h.state.getState().vpn.connected);
-    expect(h.vpnRunner.lines.at(-1)).toBe(`${h.config.vpn.wireguard.executable} /uninstalltunnelservice nordlynx-austria`);
+    expect(h.vpnRunner.lines.at(-1)).toBe(
+      `${h.config.vpn.wireguard.executable} /uninstalltunnelservice nordlynx-austria`,
+    );
     expect(mqtt.last("qouchpotato/vpn/connected")).toBe("OFF");
   });
 
@@ -390,11 +406,13 @@ describe("Integration: Home Assistant MQTT commands drive the real services", ()
 
   it("the JSON light command sets effect + brightness on Hyperion and echoes the new light state", async () => {
     const mqtt = h.connectMqtt();
-    mqtt.emit("message", "qouchpotato/ambilight/set", JSON.stringify({ state: "ON", effect: "Rainbow Swirl", brightness: 40 }));
-    await waitFor(() => h.state.getState().ambilight.brightness === 40);
-    expect(h.hyperion.commands().map((c) => c.command)).toEqual(
-      expect.arrayContaining(["effect", "adjustment"]),
+    mqtt.emit(
+      "message",
+      "qouchpotato/ambilight/set",
+      JSON.stringify({ state: "ON", effect: "Rainbow Swirl", brightness: 40 }),
     );
+    await waitFor(() => h.state.getState().ambilight.brightness === 40);
+    expect(h.hyperion.commands().map((c) => c.command)).toEqual(expect.arrayContaining(["effect", "adjustment"]));
     expect(JSON.parse(mqtt.last("qouchpotato/ambilight/state")!)).toEqual({
       state: "ON",
       brightness: 40,

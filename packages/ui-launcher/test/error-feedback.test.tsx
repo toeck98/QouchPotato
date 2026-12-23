@@ -124,7 +124,10 @@ describe("Launcher useDaemon: WebSocket ERROR feedback", () => {
     const { result } = renderHook(() => useDaemon());
     await flushAsync();
     FakeWebSocket.last.serverOpen();
-    FakeWebSocket.last.serverSend({ type: "ERROR", payload: { error: "unreachable", message: "Hyperion not reachable" } });
+    FakeWebSocket.last.serverSend({
+      type: "ERROR",
+      payload: { error: "unreachable", message: "Hyperion not reachable" },
+    });
     expect(result.current.lastError).toBe("Hyperion not reachable");
   });
 
@@ -226,7 +229,10 @@ describe("Launcher useDaemon: clearing the error", () => {
 
 describe("Launcher useDaemon: REST/WebSocket state race", () => {
   /** Makes GET /state hang until released; later calls use the default fake. */
-  function holdNextStateFetch(): { release(state: SystemState): void; signal(): AbortSignal | null | undefined } {
+  function holdNextStateFetch(): {
+    release(state: SystemState): void;
+    signal(): AbortSignal | null | undefined;
+  } {
     let release!: (s: SystemState) => void;
     let signal: AbortSignal | null | undefined;
     fakes.fetchMock.mockImplementationOnce(async (_input, init) => {
@@ -241,7 +247,10 @@ describe("Launcher useDaemon: REST/WebSocket state race", () => {
     const held = holdNextStateFetch();
     const { result } = renderHook(() => useDaemon());
     FakeWebSocket.last.serverOpen();
-    FakeWebSocket.last.serverSend({ type: "STATE_UPDATED", payload: makeState({ active_app: "jellyfin" }) });
+    FakeWebSocket.last.serverSend({
+      type: "STATE_UPDATED",
+      payload: makeState({ active_app: "jellyfin" }),
+    });
     expect(held.signal()?.aborted).toBe(true); // the push aborted the in-flight request …
     await act(async () => {
       held.release(makeState({ active_app: "youtube" })); // … and even a response that still arrives is dropped
@@ -255,7 +264,10 @@ describe("Launcher useDaemon: REST/WebSocket state race", () => {
     await flushAsync();
     expect(result.current.state?.active_app).toBe("launcher");
     FakeWebSocket.last.serverOpen();
-    FakeWebSocket.last.serverSend({ type: "STATE_UPDATED", payload: makeState({ active_app: "steam" }) });
+    FakeWebSocket.last.serverSend({
+      type: "STATE_UPDATED",
+      payload: makeState({ active_app: "steam" }),
+    });
     expect(result.current.state?.active_app).toBe("steam");
   });
 
@@ -329,7 +341,10 @@ describe("Launcher App: error banner", () => {
 
   it("shows WebSocket ERROR pushes and keeps them out of the focus order", async () => {
     await renderLive();
-    FakeWebSocket.last.serverSend({ type: "ERROR", payload: { error: "unreachable", message: "Hyperion not reachable" } });
+    FakeWebSocket.last.serverSend({
+      type: "ERROR",
+      payload: { error: "unreachable", message: "Hyperion not reachable" },
+    });
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Hyperion not reachable");
     expect(alert.querySelector("button, a, [tabindex]")).toBeNull();

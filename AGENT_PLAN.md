@@ -7,6 +7,7 @@
 You are tasked with implementing **QouchPotato**, a modular **Windows 11 HomeTheater Appliance** on an x86 PC with an **integrated Intel GPU (iGPU)** connected to an **LG TV (SIMPLINK / HDMI-CEC)** and **Hyperion / HyperHDR Ambilight**.
 
 ### Core Rules for Any Executing AI Agent
+
 1. **Parse `AGENT_PLAN.yaml` first:** Treat `AGENT_PLAN.yaml` as the single source of truth for file paths, API endpoints, MQTT topics, keycodes, and configuration templates.
 2. **Execute phase by phase (`PHASE_1` through `PHASE_7`):** Do not skip ahead before the `verification_command` of the current phase passes with exit code `0`.
 3. **Cross-Platform Development / Testing Compatibility:** Even if you develop and run unit tests on a Linux development host, ensure all Windows-specific integrations (`win32-window.ts`, `win32-input.ts`, `cec-simplink.ts`, `vpn-nordvpn.ts`, `hyperion-ambilight.ts`) use clean adapter interfaces with mockable/simulated backends so automated tests run deterministically on both Linux CI and Windows 11 target hardware.

@@ -91,7 +91,11 @@ describe("BluetoothPage (10-Foot Launcher)", () => {
 describe("readGamepadDirection", () => {
   const pad = (pressedButtons: number[], axes: number[] = [0, 0]): Gamepad =>
     ({
-      buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: pressedButtons.includes(i), touched: false, value: 0 })),
+      buttons: Array.from({ length: 16 }, (_, i) => ({
+        pressed: pressedButtons.includes(i),
+        touched: false,
+        value: 0,
+      })),
       axes,
     }) as unknown as Gamepad;
 

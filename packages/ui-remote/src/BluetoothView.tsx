@@ -42,14 +42,7 @@ export interface BluetoothViewProps {
   onRemove: (id: string) => Promise<void>;
 }
 
-export function BluetoothView({
-  bluetooth,
-  onScan,
-  onPair,
-  onConnect,
-  onDisconnect,
-  onRemove,
-}: BluetoothViewProps) {
+export function BluetoothView({ bluetooth, onScan, onPair, onConnect, onDisconnect, onRemove }: BluetoothViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const devices = bluetooth?.devices ?? [];
@@ -209,7 +202,9 @@ export function BluetoothView({
           <div className="flex flex-col gap-2.5">{nearby.map(renderDevice)}</div>
         ) : (
           <p className="text-sm text-slate-400">
-            {scanning ? "Suche nach Geräten im Pairing-Modus…" : "Tippe oben auf „Nach Geräten suchen“, um neue Geräte zu finden."}
+            {scanning
+              ? "Suche nach Geräten im Pairing-Modus…"
+              : "Tippe oben auf „Nach Geräten suchen“, um neue Geräte zu finden."}
           </p>
         )}
       </section>

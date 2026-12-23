@@ -9,11 +9,14 @@
   },
   "scripts": {
     "build": "pnpm -r build",
+    "lint": "biome check .",
+    "format": "biome check --write .",
     "start": "pnpm --filter @qouchpotato/daemon start",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "typescript": "^7.1.2"
   }
 }

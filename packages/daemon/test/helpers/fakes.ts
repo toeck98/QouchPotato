@@ -44,7 +44,10 @@ export async function waitFor(fn: () => boolean, timeoutMs = 2000): Promise<void
 }
 
 export function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -181,8 +184,20 @@ export class FakeIpInsights {
     this.requests++;
     if (this.down) throw new TypeError("fetch failed");
     return this.protected_
-      ? jsonResponse({ status: true, ip: "185.1.2.3", country: this.country, city: "Frankfurt", isp: "M247" })
-      : jsonResponse({ status: false, ip: "93.0.0.1", country: "Germany", city: "Berlin", isp: "Telekom" });
+      ? jsonResponse({
+          status: true,
+          ip: "185.1.2.3",
+          country: this.country,
+          city: "Frankfurt",
+          isp: "M247",
+        })
+      : jsonResponse({
+          status: false,
+          ip: "93.0.0.1",
+          country: "Germany",
+          city: "Berlin",
+          isp: "Telekom",
+        });
   };
 }
 
@@ -229,7 +244,10 @@ export class FakeHyperion {
       case "serverinfo":
         return ok({
           info: {
-            components: Object.entries(this.components).map(([name, enabled]) => ({ name, enabled })),
+            components: Object.entries(this.components).map(([name, enabled]) => ({
+              name,
+              enabled,
+            })),
             adjustment: [{ brightness: this.brightness }],
             priorities: this.priorities,
           },
@@ -241,10 +259,24 @@ export class FakeHyperion {
         this.brightness = body.adjustment.brightness;
         return ok();
       case "color":
-        this.priorities = [{ priority: body.priority, componentId: "COLOR", visible: true, value: { RGB: body.color } }];
+        this.priorities = [
+          {
+            priority: body.priority,
+            componentId: "COLOR",
+            visible: true,
+            value: { RGB: body.color },
+          },
+        ];
         return ok();
       case "effect":
-        this.priorities = [{ priority: body.priority, componentId: "EFFECT", visible: true, owner: body.effect.name }];
+        this.priorities = [
+          {
+            priority: body.priority,
+            componentId: "EFFECT",
+            visible: true,
+            owner: body.effect.name,
+          },
+        ];
         return ok();
       case "clear":
         this.priorities = [{ priority: 250, componentId: "GRABBER", visible: true, owner: "DX11" }];

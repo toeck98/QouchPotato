@@ -25,7 +25,9 @@ export function mockLayout(byLabel: Record<string, Rect>, fallback?: Rect): () =
       configurable: true,
       get(this: HTMLElement) {
         const label = this.getAttribute("aria-label");
-        const rect = (label !== null ? byLabel[label] : undefined) ?? (this.classList.contains("focusable") ? fallback : undefined);
+        const rect =
+          (label !== null ? byLabel[label] : undefined) ??
+          (this.classList.contains("focusable") ? fallback : undefined);
         return rect ? pick(rect) : 0;
       },
     });

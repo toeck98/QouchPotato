@@ -21,7 +21,10 @@ async function renderLive(state: SystemState = makeState()) {
 }
 
 const sent = () => FakeWebSocket.last.messages;
-const keys = () => sent().filter((m) => m.type === "INPUT_KEY").map((m) => m.payload.key);
+const keys = () =>
+  sent()
+    .filter((m) => m.type === "INPUT_KEY")
+    .map((m) => m.payload.key);
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const section = (title: string) => screen.getByRole("heading", { name: new RegExp(title) }).closest("section")!;
 
@@ -106,16 +109,36 @@ describe("Remote App: remote control", () => {
     it("replaces the D-pad and taps send OK", () => {
       expect(screen.queryByRole("button", { name: "Hoch" })).toBeNull();
       swipe([[100, 100]]);
-      swipe([[100, 100], [110, 90]]); // jitter below the 44 px step is still a tap
+      swipe([
+        [100, 100],
+        [110, 90],
+      ]); // jitter below the 44 px step is still a tap
       expect(keys()).toEqual(["ENTER", "ENTER"]);
     });
 
     it("swipes become arrow keys (dominant axis), long drags repeat per 44 px step", () => {
-      swipe([[100, 100], [150, 110]]);
-      swipe([[100, 100], [90, 30]]);
-      swipe([[100, 100], [100, 145]]);
-      swipe([[100, 100], [40, 100]]);
-      swipe([[0, 0], [45, 0], [90, 0], [135, 0]]);
+      swipe([
+        [100, 100],
+        [150, 110],
+      ]);
+      swipe([
+        [100, 100],
+        [90, 30],
+      ]);
+      swipe([
+        [100, 100],
+        [100, 145],
+      ]);
+      swipe([
+        [100, 100],
+        [40, 100],
+      ]);
+      swipe([
+        [0, 0],
+        [45, 0],
+        [90, 0],
+        [135, 0],
+      ]);
       expect(keys()).toEqual(["RIGHT", "UP", "DOWN", "LEFT", "RIGHT", "RIGHT", "RIGHT"]);
     });
 
@@ -136,7 +159,10 @@ describe("Remote App: remote control", () => {
 
 describe("Remote App: keyboard", () => {
   const input = () => screen.getByPlaceholderText("Text für Suchfeld …");
-  const textMsgs = () => sent().filter((m) => m.type === "INPUT_TEXT").map((m) => m.payload);
+  const textMsgs = () =>
+    sent()
+      .filter((m) => m.type === "INPUT_TEXT")
+      .map((m) => m.payload);
 
   it("'Tippen' types the text and keeps it, 'Suchen / Enter' submits and clears it", async () => {
     await renderLive();
@@ -169,7 +195,16 @@ describe("Remote App: keyboard", () => {
 describe("Remote App: NordVPN", () => {
   it("shows the connection details and marks the active country", async () => {
     await renderLive(
-      makeState({ vpn: { ...makeState().vpn, connected: true, country: "Germany", city: "Berlin", ip: "5.6.7.8", isp: "M247" } }),
+      makeState({
+        vpn: {
+          ...makeState().vpn,
+          connected: true,
+          country: "Germany",
+          city: "Berlin",
+          ip: "5.6.7.8",
+          isp: "M247",
+        },
+      }),
     );
     const vpn = section("NordVPN");
     expect(within(vpn).getByText("Verbunden")).toBeInTheDocument();
@@ -193,7 +228,10 @@ describe("Remote App: NordVPN", () => {
 
 describe("Remote App: Ambilight", () => {
   const ambi = () => section("Ambilight");
-  const ambiMsgs = () => sent().filter((m) => m.type === "AMBILIGHT_ACTION").map((m) => m.payload);
+  const ambiMsgs = () =>
+    sent()
+      .filter((m) => m.type === "AMBILIGHT_ACTION")
+      .map((m) => m.payload);
 
   it("toggles based on the current state and warns when Hyperion is unreachable", async () => {
     await renderLive(makeState({ ambilight: { ...makeState().ambilight, enabled: true, reachable: false } }));
@@ -235,7 +273,11 @@ describe("Remote App: Ambilight", () => {
   });
 
   it("modes, effects and colour presets map to valid daemon patches", async () => {
-    await renderLive(makeState({ ambilight: { ...makeState().ambilight, mode: "effect", active_effect: "Knight Rider" } }));
+    await renderLive(
+      makeState({
+        ambilight: { ...makeState().ambilight, mode: "effect", active_effect: "Knight Rider" },
+      }),
+    );
     const a = within(ambi());
     fireEvent.click(a.getByRole("button", { name: "Ambilight" }));
     fireEvent.click(a.getByRole("button", { name: "Cinema Bias Light" }));
@@ -279,7 +321,11 @@ describe("Remote App: power", () => {
   });
 
   it("reboot and poweroff require confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValueOnce(true);
+    const confirm = vi
+      .spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true);
     await renderLive();
     fireEvent.click(button(/PC Reboot/));
     fireEvent.click(button(/PC Reboot/));
