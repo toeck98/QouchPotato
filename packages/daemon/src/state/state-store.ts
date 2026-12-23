@@ -39,6 +39,7 @@ export function createInitialState(): SystemState {
       brightness: 100,
       mode: "off",
       active_effect: null,
+      effects: [],
       color_rgb: null,
     },
     bluetooth: {

@@ -567,6 +567,7 @@ describe("Hyperion edge cases", () => {
       brightness: 100,
       mode: "bias_light",
       active_effect: null,
+      effects: [],
       color_rgb: [255, 0, 13],
     });
     expect(parseServerInfo({ components: [{ name: "ALL", enabled: false }] }).mode).toBe("off");
@@ -628,7 +629,7 @@ describe("Cec edge cases", () => {
     expect(parseCecLine("key pressed: unknown (ee)")).toBeNull();
   });
 
-  it("a synchronous spawn failure schedules reconnects and ends in 'error' after the limit", async () => {
+  it("a synchronous spawn failure keeps scheduling reconnects (never ends in 'error')", async () => {
     vi.useFakeTimers();
     const ctx = cecSetup();
     ctx.runner.throwOnSpawn = true;
@@ -636,18 +637,20 @@ describe("Cec edge cases", () => {
     expect(ctx.service.status).toBe("reconnecting");
     await vi.advanceTimersByTimeAsync(100);
     await vi.advanceTimersByTimeAsync(200);
-    expect(ctx.service.status).toBe("error");
+    expect(ctx.service.status).toBe("reconnecting");
     expect(ctx.errors).toHaveLength(3);
-    expect(ctx.statuses).toEqual(["starting", "reconnecting", "starting", "reconnecting", "starting", "error"]);
+    expect(ctx.statuses).toEqual(["starting", "reconnecting", "starting", "reconnecting", "starting", "reconnecting"]);
   });
 
-  it("start() after giving up resets the attempt counter", async () => {
+  it("start() after stop() resets the attempt counter", async () => {
     vi.useFakeTimers();
     const ctx = cecSetup();
     ctx.runner.throwOnSpawn = true;
     ctx.service.start();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(ctx.service.status).toBe("error");
+    expect(ctx.service.status).toBe("reconnecting");
+    await ctx.service.stop();
+    expect(ctx.service.status).toBe("stopped");
     ctx.runner.throwOnSpawn = false;
     ctx.service.start();
     ctx.runner.last.stdout("waiting for input");

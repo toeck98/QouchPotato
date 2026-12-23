@@ -139,6 +139,7 @@ describe("Hyperion serverinfo parsing", () => {
       brightness: 42,
       mode: "ambilight",
       active_effect: null,
+      effects: [],
       color_rgb: null,
     });
 

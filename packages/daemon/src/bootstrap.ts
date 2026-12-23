@@ -52,7 +52,7 @@ import {
 } from "./services/bluetooth.js";
 import { CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
-import { HyperionAmbilightService } from "./services/hyperion-ambilight.js";
+import { HyperionAmbilightService, type HyperionTransport } from "./services/hyperion-ambilight.js";
 import {
   JellyfinMediaAdapter,
   MediaBridgeService,
@@ -60,7 +60,7 @@ import {
   WindowsSmtcAdapter,
   type MediaTelemetryAdapter,
 } from "./services/media-bridge.js";
-import { NordVpnService } from "./services/vpn-nordvpn.js";
+import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
 import { resolveEffectiveApiToken, type ApiTokenFs, type ApiTokenSource } from "./security/api-token.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
@@ -113,6 +113,12 @@ export interface CreateDaemonOptions {
   power?: SystemPowerController;
   appRunner?: ProcessRunner;
   cecRunner?: CecProcessRunner;
+  /** Subprocess runner for the VPN service (WireGuard / `sc query`). Simulate mode: a simulated runner. */
+  vpnRunner?: CommandRunner;
+  /** Fetch used for the NordVPN IP insights. Simulate mode: always unreachable. */
+  vpnFetch?: FetchLike;
+  /** Hyperion transport override (default: WebSocket, or HTTP when `hyperionFetch` is given). */
+  hyperionTransport?: HyperionTransport;
   hyperionFetch?: NonNullable<ConstructorParameters<typeof HyperionAmbilightService>[1]["fetch"]>;
   bluetoothAdapter?: BluetoothAdapter;
   /**
@@ -150,6 +156,23 @@ export interface QouchPotatoDaemon {
   /** Stops and disposes everything in reverse order. Idempotent. */
   stop(): Promise<void>;
 }
+
+/**
+ * Command runner for simulate mode: no real processes. `sc query` reports "service does not exist" (no tunnel
+ * running), every other command succeeds silently – so VPN startup reconciliation is deterministic.
+ */
+export class SimulatedVpnCommandRunner implements CommandRunner {
+  readonly calls: { command: string; args: string[] }[] = [];
+
+  async run(command: string, args: readonly string[]): Promise<CommandResult> {
+    this.calls.push({ command, args: [...args] });
+    if (command === "sc") return { exitCode: 1060, stdout: "", stderr: "The specified service does not exist" };
+    return { exitCode: 0, stdout: "", stderr: "" };
+  }
+}
+
+/** IP-insights fetch for simulate mode: always "unreachable" (never touches the network). */
+const simulatedVpnFetch: FetchLike = () => Promise.reject(new Error("IP insights unavailable (simulate mode)"));
 
 type SimulatedPowerAction = Exclude<SystemPowerAction, "tv_on" | "tv_standby">;
 
@@ -313,10 +336,13 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const vpn = new NordVpnService(config, {
     state,
     onRestoreFocus: () => appManager.restoreFocus(),
+    ...(options.vpnRunner ? { runner: options.vpnRunner } : !native ? { runner: new SimulatedVpnCommandRunner() } : {}),
+    ...(options.vpnFetch ? { fetch: options.vpnFetch } : !native ? { fetch: simulatedVpnFetch } : {}),
   });
 
   const hyperion = new HyperionAmbilightService(config, {
     state,
+    ...(options.hyperionTransport ? { hyperionTransport: options.hyperionTransport } : {}),
     ...(options.hyperionFetch ? { fetch: options.hyperionFetch } : {}),
   });
   hyperion.attachCec(cec);
@@ -464,6 +490,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     started ??= (async () => {
       try {
         cec.start();
+        // Align state.vpn with reality (tunnel still running after a daemon restart); never fails the start.
+        await vpn.reconcile().catch((e) => log.warn(`[vpn] startup reconciliation failed: ${errMsg(e)}`));
         await hyperion.start().catch((e) => log.warn(`[hyperion] start failed: ${errMsg(e)}`));
         await bluetooth.start().catch((e) => log.warn(`[bluetooth] start failed: ${errMsg(e)}`));
         await media.start().catch((e) => log.warn(`[media] start failed: ${errMsg(e)}`));

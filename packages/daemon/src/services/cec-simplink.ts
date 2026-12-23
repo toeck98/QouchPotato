@@ -295,15 +295,23 @@ export interface CecSimplinkDeps {
   state: StateStore;
   injector: InputInjector;
   runner?: CecProcessRunner;
-  /** Base reconnect delay (doubles per attempt, max 60 s). Default 2000 ms. */
+  /** Base reconnect delay (doubles per attempt: 1 s → 2 s → … → 60 s). Default 1000 ms. */
   reconnectDelayMs?: number;
-  /** Default 5. */
+  /** Upper bound of the exponential backoff phase. Default 60 s. */
+  maxReconnectDelayMs?: number;
+  /**
+   * Number of backoff attempts (1 s, 2 s, 4 s, 8 s, 16 s, 32 s, 60 s = 7) before switching to the long-term
+   * interval. The service never gives up: it keeps retrying until connected or `stop()`. Default 7.
+   */
   maxReconnectAttempts?: number;
+  /** Retry interval after the backoff phase. Default 300 000 ms (5 min). */
+  longReconnectIntervalMs?: number;
   /** Time to wait for a graceful `q` before the process is killed. Default 2000 ms. */
   stopTimeoutMs?: number;
 }
 
 const MAX_RECONNECT_DELAY_MS = 60_000;
+const LONG_RECONNECT_INTERVAL_MS = 300_000;
 
 export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   private readonly cec: QouchPotatoConfig["cec"];
@@ -312,7 +320,9 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   private readonly injector: InputInjector;
   private readonly runner: CecProcessRunner;
   private readonly reconnectDelayMs: number;
+  private readonly maxReconnectDelayMs: number;
   private readonly maxReconnectAttempts: number;
+  private readonly longReconnectIntervalMs: number;
   private readonly stopTimeoutMs: number;
 
   private proc: CecProcess | null = null;
@@ -331,8 +341,10 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     this.state = deps.state;
     this.injector = deps.injector;
     this.runner = deps.runner ?? new ChildProcessCecRunner();
-    this.reconnectDelayMs = deps.reconnectDelayMs ?? 2000;
-    this.maxReconnectAttempts = deps.maxReconnectAttempts ?? 5;
+    this.reconnectDelayMs = deps.reconnectDelayMs ?? 1000;
+    this.maxReconnectDelayMs = deps.maxReconnectDelayMs ?? MAX_RECONNECT_DELAY_MS;
+    this.maxReconnectAttempts = deps.maxReconnectAttempts ?? 7;
+    this.longReconnectIntervalMs = deps.longReconnectIntervalMs ?? LONG_RECONNECT_INTERVAL_MS;
     this.stopTimeoutMs = deps.stopTimeoutMs ?? 2000;
     this._status = config.cec.enabled ? "stopped" : "disabled";
   }
@@ -467,17 +479,19 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   }
 
   private scheduleReconnect(): void {
-    if (this.attempts >= this.maxReconnectAttempts) {
-      this.setStatus("error");
-      return;
-    }
-    const delay = Math.min(this.reconnectDelayMs * 2 ** this.attempts, MAX_RECONNECT_DELAY_MS);
+    if (this.stopping || this.reconnectTimer) return;
+    // Exponential backoff first, then a permanent slow retry – never give up while the service runs.
+    const delay =
+      this.attempts >= this.maxReconnectAttempts
+        ? this.longReconnectIntervalMs
+        : Math.min(this.reconnectDelayMs * 2 ** this.attempts, this.maxReconnectDelayMs);
     this.attempts++;
     this.setStatus("reconnecting");
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.launch();
     }, delay);
+    this.reconnectTimer.unref?.();
   }
 
   private cancelReconnect(): void {
