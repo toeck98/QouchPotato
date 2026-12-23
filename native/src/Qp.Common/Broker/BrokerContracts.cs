@@ -1,0 +1,305 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Qp.Common.Rpc;
+using Qp.Common.Security;
+
+namespace Qp.Common.Broker;
+
+/// <summary>
+/// The complete set of operations the privileged broker accepts. There is deliberately no free-form command,
+/// executable or shell string anywhere in the broker protocol.
+/// </summary>
+public enum BrokerCommandKind
+{
+    VpnConnect,
+    VpnDisconnect,
+    VpnStatus,
+    FirewallStatus,
+    ServiceStatus,
+    UpdateApply,
+}
+
+/// <summary>Wire names (<c>"vpn_connect"</c>, …) for <see cref="BrokerCommandKind"/>; exact, case-sensitive.</summary>
+public static class BrokerCommands
+{
+    public const string VpnConnect = "vpn_connect";
+    public const string VpnDisconnect = "vpn_disconnect";
+    public const string VpnStatus = "vpn_status";
+    public const string FirewallStatus = "firewall_status";
+    public const string ServiceStatus = "service_status";
+    public const string UpdateApply = "update_apply";
+
+    public static IReadOnlyList<string> All { get; } =
+        [VpnConnect, VpnDisconnect, VpnStatus, FirewallStatus, ServiceStatus, UpdateApply];
+
+    public static bool TryParse(string? wire, out BrokerCommandKind kind)
+    {
+        switch (wire)
+        {
+            case VpnConnect:
+                kind = BrokerCommandKind.VpnConnect;
+                return true;
+            case VpnDisconnect:
+                kind = BrokerCommandKind.VpnDisconnect;
+                return true;
+            case VpnStatus:
+                kind = BrokerCommandKind.VpnStatus;
+                return true;
+            case FirewallStatus:
+                kind = BrokerCommandKind.FirewallStatus;
+                return true;
+            case ServiceStatus:
+                kind = BrokerCommandKind.ServiceStatus;
+                return true;
+            case UpdateApply:
+                kind = BrokerCommandKind.UpdateApply;
+                return true;
+            default:
+                kind = default;
+                return false;
+        }
+    }
+
+    public static string ToWire(BrokerCommandKind kind) => kind switch
+    {
+        BrokerCommandKind.VpnConnect => VpnConnect,
+        BrokerCommandKind.VpnDisconnect => VpnDisconnect,
+        BrokerCommandKind.VpnStatus => VpnStatus,
+        BrokerCommandKind.FirewallStatus => FirewallStatus,
+        BrokerCommandKind.ServiceStatus => ServiceStatus,
+        BrokerCommandKind.UpdateApply => UpdateApply,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+}
+
+/// <summary>
+/// Broker request line. Unknown JSON properties are rejected during deserialisation, and
+/// <see cref="BrokerRequestValidator"/> rejects fields that do not belong to the given command.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class BrokerRequest
+{
+    public long? Id { get; set; }
+
+    public string? Command { get; set; }
+
+    /// <summary><c>vpn_connect</c> only: tunnel/profile name (see <see cref="BrokerRequestValidator.IsValidProfileName"/>).</summary>
+    public string? Profile { get; set; }
+
+    /// <summary><c>update_apply</c> only: absolute path of a staged <c>.zip</c> under the update staging root.</summary>
+    public string? PackagePath { get; set; }
+
+    /// <summary><c>update_apply</c> only: expected SHA-256 of <see cref="PackagePath"/> (64 hex characters).</summary>
+    public string? Sha256 { get; set; }
+}
+
+public sealed class BrokerResponse
+{
+    public long? Id { get; set; }
+
+    public bool Ok { get; set; }
+
+    public JsonElement? Result { get; set; }
+
+    public RpcError? Error { get; set; }
+}
+
+/// <summary>Result of <c>service_status</c>.</summary>
+public sealed class BrokerServiceStatus
+{
+    public string Service { get; set; } = "";
+
+    public string Version { get; set; } = "";
+
+    public string Mode { get; set; } = "";
+
+    public long UptimeSeconds { get; set; }
+
+    public IReadOnlyList<string> Commands { get; set; } = [];
+}
+
+/// <summary>A request that passed <see cref="BrokerRequestValidator"/>; handlers only ever see this type.</summary>
+public sealed record ValidatedBrokerCommand(
+    long Id,
+    BrokerCommandKind Kind,
+    string? Profile = null,
+    string? PackagePath = null,
+    string? Sha256 = null);
+
+public sealed class BrokerValidationOptions
+{
+    /// <summary>Directory that staged update packages must live in (absolute).</summary>
+    public required string UpdateStagingRoot { get; init; }
+
+    /// <summary>Default: <c>%ProgramData%\QouchPotato\updates</c>.</summary>
+    public static BrokerValidationOptions CreateDefault() => new()
+    {
+        UpdateStagingRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "QouchPotato",
+            "updates"),
+    };
+}
+
+public readonly record struct BrokerValidationResult(ValidatedBrokerCommand? Command, RpcError? Error)
+{
+    public bool IsValid => Command is not null;
+
+    public static BrokerValidationResult Fail(string code, string message) =>
+        new(null, new RpcError { Code = code, Message = message });
+}
+
+/// <summary>Strict, allowlist-based validation of <see cref="BrokerRequest"/>s.</summary>
+public static partial class BrokerRequestValidator
+{
+    /// <summary>Maximum size of one request line (16 KiB).</summary>
+    public const int MaxRequestBytes = 16 * 1024;
+
+    public const int MaxPathLength = 1024;
+
+    /// <summary>
+    /// Letters, digits, <c>_</c> and <c>-</c>; starts with a letter or digit; 1–64 chars. <c>\z</c> (not <c>$</c>)
+    /// so a trailing newline can never sneak through.
+    /// </summary>
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ProfileNameRegex();
+
+    public static bool IsValidProfileName(string? name) => name is not null && ProfileNameRegex().IsMatch(name);
+
+    public static BrokerValidationResult Validate(BrokerRequest? request, BrokerValidationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (request is null)
+        {
+            return BrokerValidationResult.Fail(RpcErrorCodes.InvalidRequest, "Request must be a JSON object.");
+        }
+
+        if (request.Id is not { } id || id < 0)
+        {
+            return BrokerValidationResult.Fail(RpcErrorCodes.InvalidRequest, "Request needs a non-negative numeric \"id\".");
+        }
+
+        if (!BrokerCommands.TryParse(request.Command, out var kind))
+        {
+            return BrokerValidationResult.Fail(RpcErrorCodes.MethodNotFound, "Unknown or missing broker command.");
+        }
+
+        switch (kind)
+        {
+            case BrokerCommandKind.VpnConnect:
+                if (request.PackagePath is not null || request.Sha256 is not null)
+                {
+                    return UnexpectedFields(kind);
+                }
+
+                if (!IsValidProfileName(request.Profile))
+                {
+                    return BrokerValidationResult.Fail(
+                        RpcErrorCodes.InvalidParams,
+                        "Invalid VPN profile name (allowed: A-Z a-z 0-9 _ -, max 64 chars).");
+                }
+
+                return new BrokerValidationResult(new ValidatedBrokerCommand(id, kind, Profile: request.Profile), null);
+
+            case BrokerCommandKind.UpdateApply:
+                if (request.Profile is not null)
+                {
+                    return UnexpectedFields(kind);
+                }
+
+                if (!IsValidUpdatePackagePath(request.PackagePath, options.UpdateStagingRoot, out var pathError))
+                {
+                    return BrokerValidationResult.Fail(RpcErrorCodes.InvalidParams, $"Invalid update package path: {pathError}");
+                }
+
+                if (!Sha256SumsParser.IsSha256Hex(request.Sha256))
+                {
+                    return BrokerValidationResult.Fail(RpcErrorCodes.InvalidParams, "sha256 must be 64 hexadecimal characters.");
+                }
+
+                return new BrokerValidationResult(
+                    new ValidatedBrokerCommand(id, kind, PackagePath: request.PackagePath, Sha256: request.Sha256!.ToLowerInvariant()),
+                    null);
+
+            default:
+                if (request.Profile is not null || request.PackagePath is not null || request.Sha256 is not null)
+                {
+                    return UnexpectedFields(kind);
+                }
+
+                return new BrokerValidationResult(new ValidatedBrokerCommand(id, kind), null);
+        }
+    }
+
+    /// <summary>
+    /// Absolute, local (no UNC / device paths), already normalised (no <c>.</c>/<c>..</c> segments), no alternate
+    /// data streams, <c>.zip</c> extension and located strictly inside <paramref name="stagingRoot"/>.
+    /// </summary>
+    public static bool IsValidUpdatePackagePath(string? path, string stagingRoot, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrEmpty(path) || path.Length > MaxPathLength)
+        {
+            error = "path is empty or too long.";
+            return false;
+        }
+
+        foreach (var c in path)
+        {
+            if (char.IsControl(c) || c is '"' or '*' or '?' or '<' or '>' or '|')
+            {
+                error = "path contains forbidden characters.";
+                return false;
+            }
+        }
+
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
+        {
+            error = "UNC and device paths are not allowed.";
+            return false;
+        }
+
+        var colon = path.IndexOf(':', StringComparison.Ordinal);
+        var allowedColon = OperatingSystem.IsWindows() && path.Length > 2 && char.IsAsciiLetter(path[0]) && colon == 1
+            && (path[2] == '\\' || path[2] == '/');
+        if (colon >= 0 && (!allowedColon || path.IndexOf(':', 2) >= 0))
+        {
+            error = "drive-relative paths and alternate data streams are not allowed.";
+            return false;
+        }
+
+        if (!Path.IsPathFullyQualified(path))
+        {
+            error = "path must be absolute.";
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetFullPath(path), path, comparison))
+        {
+            error = "path must be normalised (no '.' or '..' segments).";
+            return false;
+        }
+
+        if (!string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "only .zip packages are accepted.";
+            return false;
+        }
+
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(stagingRoot)) + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(root, comparison))
+        {
+            error = "path is outside the update staging directory.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static BrokerValidationResult UnexpectedFields(BrokerCommandKind kind) =>
+        BrokerValidationResult.Fail(
+            RpcErrorCodes.InvalidParams,
+            $"Unexpected fields for command '{BrokerCommands.ToWire(kind)}'.");
+}
