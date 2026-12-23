@@ -29,6 +29,11 @@ QouchPotato ist eine **LAN-Appliance** für ein Heimnetz – kein Internet-Diens
   (`0600`; Windows `%LOCALAPPDATA%\QouchPotato\secrets\api-token`, sonst
   `$XDG_CONFIG_HOME/qouchpotato/secrets/api-token`). Abschalten nur explizit per
   `server.allow_insecure_no_auth: true`. `/health` und die statischen UIs bleiben bewusst offen.
+- **Secret-Store.** Secrets liegen in `<Daten>/secrets/` (Windows: DPAPI-verschlüsselt, sonst `0600`-Dateien in
+  einem `0700`-Verzeichnis); Vorrang: Umgebungsvariable > Secret-Store > YAML (Warnung im Log). Die Token-Datei
+  `api-token` wird nach `api.master_token` migriert und bleibt für Home Assistant/Skripte erhalten.
+  `GET /api/v1/diagnostics` nennt nur die _Namen_ konfigurierter Secrets; Logs schwärzen Tokens, Keys,
+  Passwörter, `Authorization`/`Cookie`-Header und `?token=`-Parameter (`[REDACTED]`).
 - **CORS same-origin.** Ohne Einträge in `server.cors_origins` werden keine CORS-Header gesendet; nur die
   tatsächlich benötigten Origins eintragen.
 - **DNS-Rebinding-Schutz.** Unbekannte `Host`-Header werden mit `400` abgewiesen; zusätzliche Hostnamen unter

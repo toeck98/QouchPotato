@@ -17,6 +17,40 @@ import {
   type QouchPotatoConfigInput,
 } from "./config/index.js";
 import {
+  applySecretsToConfig,
+  LEGACY_YAML_SECRET_FIELDS,
+  LEGACY_YAML_SECRET_KEYS,
+  readLegacyYamlSecret,
+} from "./core/config-secrets.js";
+import { collectDiagnostics, type DiagnosticsReport, type ServiceSummary } from "./core/diagnostics.js";
+import {
+  ensureDataDirs,
+  resolveConfigPath,
+  resolveInstallContext,
+  type InstallContext,
+  type InstallMode,
+} from "./core/install-context.js";
+import {
+  createLogger,
+  hasRecentErrors,
+  hasRedaction,
+  LOG_FILE_ENV,
+  parseBooleanEnv,
+  type StructuredLogger,
+} from "./core/logger.js";
+import {
+  createDefaultSecretStore,
+  FileSecretStore,
+  migrateLegacyApiToken,
+  moveSecrets,
+  resolveSecret,
+  type DpapiAdapter,
+  type SecretBackend,
+  type SecretKey,
+  type SecretStore,
+} from "./core/secret-store.js";
+import { SETTINGS_FILE_NAME, SettingsStore } from "./core/settings-store.js";
+import {
   ACTION_LAUNCH_JELLYFIN,
   ACTION_LAUNCH_YOUTUBE,
   ACTION_SWITCH_TO_LAUNCHER,
@@ -61,14 +95,27 @@ import {
   type MediaTelemetryAdapter,
 } from "./services/media-bridge.js";
 import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
-import { resolveEffectiveApiToken, type ApiTokenFs, type ApiTokenSource } from "./security/api-token.js";
+import {
+  API_TOKEN_ENV,
+  API_TOKEN_FILE_NAME,
+  loadOrCreateApiToken,
+  resolveEffectiveApiToken,
+  type ApiTokenFs,
+  type ApiTokenSource,
+  type EffectiveApiToken,
+} from "./security/api-token.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
 
 /**
  * Daemon runtime: creates the platform adapters and wires every service together.
- * `createDaemon()` has no side effects until `start()` is called – except loading (on first run: creating) the
- * API token file, because the API server and the kiosk launcher URL need the token up front.
+ *
+ * - `bootstrapDaemon()` (async, used by the CLI): install context → data dirs → logger → secret store (incl. the
+ *   PR 03 token migration and env > SecretStore > YAML resolution) → `createDaemon()`.
+ * - `createDaemon()` (sync, injectable, used by most tests): has no side effects until `start()` is called –
+ *   except loading (on first run: creating) the API token file, because the API server and the kiosk launcher
+ *   URL need the token up front. Without `resolvedApiToken` it keeps the PR 03 precedence
+ *   (`QOUCHPOTATO_API_TOKEN` > `server.auth_token` > `<dataDir>/secrets/api-token`).
  */
 
 export interface DaemonLogger {
@@ -78,8 +125,42 @@ export interface DaemonLogger {
 }
 
 export interface CreateDaemonOptions {
-  /** Config override file (default: env `QOUCHPOTATO_CONFIG`, else only `config/default.yaml`). */
+  /**
+   * Config override file (CLI `--config`). Default: env `QOUCHPOTATO_CONFIG`, else `<dataDir>/config/config.yaml`
+   * if it exists, else only `config/default.yaml`.
+   */
   configPath?: string;
+  /** Data directory (CLI `--data-dir`); default: env `QOUCHPOTATO_DATA_DIR` / `install.json` / mode default. */
+  dataDir?: string;
+  /** Install mode (CLI `--install-mode`); default: env / `install.json` / `user` on Windows, `dev` elsewhere. */
+  installMode?: InstallMode;
+  /** Pre-resolved install context (wins over `dataDir` / `installMode`). */
+  installContext?: InstallContext;
+  /**
+   * Secret store. Default: memory for an explicit simulate run (`simulate: true` / `QOUCHPOTATO_SIMULATE`),
+   * otherwise DPAPI on Windows (with koffi) or plaintext files in `<dataDir>/secrets`.
+   */
+  secretStore?: SecretStore;
+  /** Force the default secret store's backend. */
+  secretBackend?: SecretBackend;
+  /** DPAPI adapter for the default secret store (tests; `null` = DPAPI unavailable). */
+  dpapiAdapter?: DpapiAdapter | null;
+  /** Runtime settings (default: `<dataDir>/state/settings.json`). */
+  settingsStore?: SettingsStore;
+  /** Debounce of internal settings writes (default 500 ms). */
+  settingsDebounceMs?: number;
+  /** Log file directory (default `<dataDir>/logs`); only used for the logger created by the daemon. */
+  logDir?: string;
+  /** Daily log files on/off (default: env `QOUCHPOTATO_LOG_FILE`, else off in simulate mode without `logDir`). */
+  fileLogging?: boolean;
+  /** Log level (env `QOUCHPOTATO_LOG_LEVEL` wins; default `info`). */
+  logLevel?: string;
+  /** Close `logger` on `stop()` (default: only a logger created by the daemon itself). */
+  closeLoggerOnStop?: boolean;
+  /** Pre-resolved API token (from `bootstrapDaemon()`); skips the synchronous PR 03 resolution. */
+  resolvedApiToken?: EffectiveApiToken;
+  /** Resolved secret values (env > SecretStore > YAML), applied to the legacy config fields. */
+  secretValues?: Partial<Record<SecretKey, string | null>>;
   /** Already loaded config; skips `loadConfig` (mainly for tests). Missing defaulted fields are filled in. */
   config?: QouchPotatoConfig | QouchPotatoConfigInput;
   /** Force simulated platform adapters (default: env `QOUCHPOTATO_SIMULATE=1` or any non-Windows OS). */
@@ -148,6 +229,14 @@ export interface QouchPotatoDaemon {
   readonly api: DaemonApiServer;
   /** Where the effective API token came from (the token itself is deliberately not exposed). */
   readonly apiToken: { readonly source: ApiTokenSource; readonly path?: string; readonly created?: boolean };
+  readonly installContext: InstallContext;
+  /** Effective config file (override or `config/default.yaml`; `(inline config)` for injected configs). */
+  readonly configPath: string;
+  readonly secrets: SecretStore;
+  readonly settings: SettingsStore;
+  readonly logger: DaemonLogger;
+  /** Snapshot for `GET /api/v1/diagnostics` (secret names only). */
+  diagnostics(): Promise<DiagnosticsReport>;
   /**
    * Starts CEC, Hyperion, MQTT, the API server and the native hotkeys, then (if enabled) launches the
    * 10-foot launcher in the background. Resolves with the API's listen info.
@@ -249,18 +338,66 @@ export function withTokenQuery(url: string, token: string): string {
   return u.toString();
 }
 
+const resolveSimulate = (options: Pick<CreateDaemonOptions, "simulate">): boolean =>
+  options.simulate ?? (isSimulateEnv() || process.platform !== "win32");
+
+function contextFor(options: CreateDaemonOptions, env: NodeJS.ProcessEnv): InstallContext {
+  return (
+    options.installContext ??
+    resolveInstallContext({
+      env,
+      ...(options.dataDir ? { dataDir: options.dataDir } : {}),
+      ...(options.installMode ? { mode: options.installMode } : {}),
+    })
+  );
+}
+
+function defaultLogger(
+  options: CreateDaemonOptions,
+  ctx: InstallContext,
+  simulate: boolean,
+  env: NodeJS.ProcessEnv,
+): StructuredLogger {
+  return createLogger({
+    env,
+    logDir: options.logDir ?? ctx.dirs.logs,
+    // Dev runs / tests in simulate mode do not litter log files unless asked to.
+    fileLogging:
+      options.fileLogging ?? parseBooleanEnv(env[LOG_FILE_ENV]) ?? (!simulate || options.logDir !== undefined),
+    ...(options.logLevel ? { level: options.logLevel } : {}),
+  });
+}
+
+function defaultSecretStore(options: CreateDaemonOptions, ctx: InstallContext, log: DaemonLogger): SecretStore {
+  const explicitSimulate = options.simulate === true || (options.simulate === undefined && isSimulateEnv());
+  return createDefaultSecretStore({
+    secretsDir: ctx.dirs.secrets,
+    mode: ctx.mode,
+    platform: ctx.platform,
+    ...(options.secretBackend ? { backend: options.secretBackend } : explicitSimulate ? { backend: "memory" } : {}),
+    ...(options.dpapiAdapter !== undefined ? { dpapiAdapter: options.dpapiAdapter } : {}),
+    onWarning: (m) => log.warn(`[secrets] ${m}`),
+  });
+}
+
 export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaemon {
-  const log: DaemonLogger = options.logger ?? {
-    info: (m) => console.log(m),
-    warn: (m) => console.warn(m),
-    error: (m) => console.error(m),
-  };
-  const configPath = options.configPath ?? process.env["QOUCHPOTATO_CONFIG"];
-  const loadedConfig: QouchPotatoConfig = options.config
+  const startedAt = Date.now();
+  const env = options.env ?? process.env;
+  const simulate = resolveSimulate(options);
+  const native = !simulate && process.platform === "win32";
+  const installContext = contextFor(options, env);
+  const ownsLogger = options.logger === undefined;
+  const log: DaemonLogger = options.logger ?? defaultLogger(options, installContext, simulate, env);
+  const closeLogger = options.closeLoggerOnStop ?? ownsLogger;
+
+  const configInfo = resolveConfigPath({ cliPath: options.configPath, env, dataDir: installContext.dirs });
+  const configPath = options.config ? (options.configPath ?? "(inline config)") : configInfo.path;
+  const baseConfig: QouchPotatoConfig = options.config
     ? applyConfigDefaults(options.config)
-    : loadConfig(configPath ? { path: configPath } : {});
+    : loadConfig(configInfo.override ? { path: configInfo.override } : {});
+  const loadedConfig = options.secretValues ? applySecretsToConfig(baseConfig, options.secretValues) : baseConfig;
   // QOUCHPOTATO_JELLYFIN_API_KEY overrides media.jellyfin.api_key (copy: the caller's config stays untouched).
-  const jellyfinKeyEnv = (options.env ?? process.env)["QOUCHPOTATO_JELLYFIN_API_KEY"]?.trim();
+  const jellyfinKeyEnv = env["QOUCHPOTATO_JELLYFIN_API_KEY"]?.trim();
   const config: QouchPotatoConfig = jellyfinKeyEnv
     ? {
         ...loadedConfig,
@@ -270,8 +407,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         },
       }
     : loadedConfig;
-  const simulate = options.simulate ?? (isSimulateEnv() || process.platform !== "win32");
-  const native = !simulate && process.platform === "win32";
+
+  const secrets = options.secretStore ?? defaultSecretStore(options, installContext, log);
+  const settings =
+    options.settingsStore ??
+    new SettingsStore({
+      file: path.join(installContext.dirs.state, SETTINGS_FILE_NAME),
+      ...(options.settingsDebounceMs !== undefined ? { debounceMs: options.settingsDebounceMs } : {}),
+      onError: (e) => log.warn(`[settings] saving failed: ${errMsg(e)}`),
+    });
 
   const state = new StateStore({
     vpn: { mode: config.vpn.mode },
@@ -294,14 +438,27 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       : new SimulatedProcessRunner(windows instanceof SimulatedWindowController ? windows : undefined));
 
   // ---- API token: QOUCHPOTATO_API_TOKEN > server.auth_token > token file (generated on first start) ----
-  const tokenInfo = resolveEffectiveApiToken({
-    configToken: config.server.auth_token,
-    allowInsecureNoAuth: config.server.allow_insecure_no_auth,
-    env: options.env ?? process.env,
-    ...(options.apiTokenFile ? { tokenPath: options.apiTokenFile } : {}),
-    ...(options.apiTokenFs ? { fs: options.apiTokenFs } : {}),
-  });
+  // (bootstrapDaemon() resolves it asynchronously incl. the SecretStore and passes `resolvedApiToken`.)
+  const tokenInfo: EffectiveApiToken =
+    options.resolvedApiToken ??
+    resolveEffectiveApiToken({
+      configToken: config.server.auth_token,
+      allowInsecureNoAuth: config.server.allow_insecure_no_auth,
+      env,
+      tokenPath: options.apiTokenFile ?? path.join(installContext.dirs.secrets, API_TOKEN_FILE_NAME),
+      ...(options.apiTokenFs ? { fs: options.apiTokenFs } : {}),
+    });
   const apiToken = tokenInfo.token;
+  // Defence in depth: these values are scrubbed from every log line, even from free-text messages.
+  if (hasRedaction(log)) {
+    log.addRedactedValues([
+      apiToken,
+      config.media.jellyfin.api_key,
+      config.hyperion.token,
+      config.mqtt.password,
+      ...Object.values(options.secretValues ?? {}),
+    ]);
+  }
 
   // ---- services ---------------------------------------------------------------
   const focusGuard = new FocusGuard(windows);
@@ -401,9 +558,39 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       cec,
       bluetooth,
       power,
+      settings,
+      diagnostics: () => diagnostics(),
       staticUi: options.staticUi ?? defaultStaticUi(),
     },
   );
+
+  // ---- diagnostics (operational summary only: no tokens, IPs or URLs) ------------
+  const serviceSummary = (): ServiceSummary => {
+    const s = state.getState();
+    return {
+      api: { auth_enabled: api.authEnabled, ws_clients: api.clientCount },
+      apps: { active: s.active_app },
+      cec: { status: cec.status, tv_connected: s.tv_cec_connected },
+      hyperion: { enabled: hyperion.enabled, reachable: s.ambilight.reachable },
+      bluetooth: { enabled: bluetooth.enabled, available: s.bluetooth.available, powered: s.bluetooth.powered },
+      media: { enabled: media.enabled, source: media.activeSource, state: s.media.state },
+      mqtt: { enabled: mqtt.enabled, status: mqtt.status },
+      vpn: { mode: config.vpn.mode, connected: s.vpn.connected },
+      hotkeys: { native: hotkeyAdapter !== null },
+    };
+  };
+  const ring = hasRecentErrors(log) ? log : null;
+  const diagnostics = (): Promise<DiagnosticsReport> =>
+    collectDiagnostics({
+      installMode: installContext.mode,
+      dataDir: installContext.dataDir,
+      configPath,
+      simulate,
+      secrets,
+      startedAt,
+      services: serviceSummary,
+      ...(ring ? { recentErrors: () => ring.recentErrors() } : {}),
+    });
 
   // ---- global actions (Bluetooth remote / HID hotkeys / mobile remote / CEC) -----
   const launch = (app: AppId): void => {
@@ -481,14 +668,33 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         hotkeyListener.removeAllListeners();
       });
       await step("apps", () => appManager.dispose());
+      // Pending (debounced) settings changes must reach the disk before the process exits.
+      await step("settings", () => settings.close());
+      if (closeLogger) await step("logger", () => (log as Partial<StructuredLogger>).close?.());
     })();
     return stopping;
+  };
+
+  /** Data dirs, install warnings and settings; problems are logged, never fatal for the start. */
+  const prepareData = async (): Promise<void> => {
+    for (const w of installContext.warnings) log.warn(`[install] ${w}`);
+    try {
+      for (const w of ensureDataDirs(installContext).warnings) log.warn(`[data] ${w}`);
+    } catch (e) {
+      log.warn(`[data] cannot create the data directories under ${installContext.dataDir}: ${errMsg(e)}`);
+    }
+    try {
+      for (const w of await settings.load()) log.warn(`[settings] ${w}`);
+    } catch (e) {
+      log.warn(`[settings] loading failed, using defaults: ${errMsg(e)}`);
+    }
   };
 
   const start = (): Promise<ListenInfo> => {
     if (stopping) return Promise.reject(new Error("Daemon is stopped"));
     started ??= (async () => {
       try {
+        await prepareData();
         cec.start();
         // Align state.vpn with reality (tunnel still running after a daemon restart); never fails the start.
         await vpn.reconcile().catch((e) => log.warn(`[vpn] startup reconciliation failed: ${errMsg(e)}`));
@@ -521,6 +727,11 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         break;
       case "config":
         log.info("[api] token authentication enabled for /api/v1/* and /ws (token from server.auth_token)");
+        break;
+      case "secret_store":
+        log.info(
+          `[api] token authentication enabled for /api/v1/* and /ws (token from the ${secrets.backend} secret store)`,
+        );
         break;
       case "file":
         log.info(
@@ -572,9 +783,156 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ...(tokenInfo.path !== undefined ? { path: tokenInfo.path } : {}),
       ...(tokenInfo.created !== undefined ? { created: tokenInfo.created } : {}),
     },
+    installContext,
+    configPath,
+    secrets,
+    settings,
+    logger: log,
+    diagnostics,
     start,
     stop,
   };
+}
+
+// ---------------------------------------------------------------------------
+// bootstrapDaemon: async production wiring
+// ---------------------------------------------------------------------------
+
+export type BootstrapDaemonOptions = CreateDaemonOptions;
+
+/**
+ * Production entry point (used by the CLI): resolves the install context, creates the data directories (fatal
+ * if impossible), the logger and the secret store, migrates the PR 03 token file into `api.master_token`,
+ * resolves secrets with env > SecretStore > legacy YAML precedence and then creates the daemon.
+ */
+export async function bootstrapDaemon(options: BootstrapDaemonOptions = {}): Promise<QouchPotatoDaemon> {
+  const env = options.env ?? process.env;
+  const simulate = resolveSimulate(options);
+  const ctx = contextFor(options, env);
+  const dataDirs = ensureDataDirs(ctx);
+  const ownsLogger = options.logger === undefined;
+  const log: DaemonLogger = options.logger ?? defaultLogger(options, ctx, simulate, env);
+  try {
+    for (const w of dataDirs.warnings) log.warn(`[data] ${w}`);
+    log.info(`[install] mode ${ctx.mode} (${ctx.modeSource}), data dir ${ctx.dataDir} (${ctx.dataDirSource})`);
+
+    const configInfo = resolveConfigPath({ cliPath: options.configPath, env, dataDir: ctx.dirs });
+    const config = options.config
+      ? applyConfigDefaults(options.config)
+      : loadConfig(configInfo.override ? { path: configInfo.override } : {});
+
+    const secrets = options.secretStore ?? defaultSecretStore(options, ctx, log);
+    if (secrets.backend === "dpapi") {
+      // Plaintext files from a run without koffi are encrypted now and removed.
+      try {
+        const moved = await moveSecrets(new FileSecretStore(ctx.dirs.secrets, { platform: ctx.platform }), secrets);
+        if (moved.length > 0) log.info(`[secrets] encrypted ${moved.join(", ")} with DPAPI (plaintext files removed)`);
+      } catch (e) {
+        log.warn(`[secrets] moving plaintext secrets into DPAPI failed: ${errMsg(e)}`);
+      }
+    }
+
+    const resolvedApiToken = await resolveMasterToken({
+      env,
+      config,
+      secrets,
+      legacyFile: options.apiTokenFile ?? path.join(ctx.dirs.secrets, API_TOKEN_FILE_NAME),
+      log,
+      ...(options.apiTokenFs ? { fs: options.apiTokenFs } : {}),
+    });
+
+    const secretValues: Partial<Record<SecretKey, string>> = {};
+    for (const key of LEGACY_YAML_SECRET_KEYS) {
+      if (key === "api.master_token") continue;
+      const r = await resolveSecret(key, {
+        env,
+        store: secrets,
+        legacyValue: readLegacyYamlSecret(config, key),
+        legacyField: LEGACY_YAML_SECRET_FIELDS[key],
+        warn: (m) => log.warn(m),
+      });
+      if (r.value) secretValues[key] = r.value;
+    }
+
+    return createDaemon({
+      ...options,
+      installContext: ctx,
+      config,
+      configPath: options.config ? (options.configPath ?? "(inline config)") : configInfo.path,
+      logger: log,
+      closeLoggerOnStop: options.closeLoggerOnStop ?? ownsLogger,
+      secretStore: secrets,
+      resolvedApiToken,
+      secretValues,
+    });
+  } catch (e) {
+    if (ownsLogger) await (log as StructuredLogger).close();
+    throw e;
+  }
+}
+
+interface ResolveMasterTokenOptions {
+  env: NodeJS.ProcessEnv;
+  config: QouchPotatoConfig;
+  secrets: SecretStore;
+  /** PR 03 token file (`<dataDir>/secrets/api-token`). */
+  legacyFile: string;
+  log: DaemonLogger;
+  fs?: ApiTokenFs;
+}
+
+/**
+ * Master token: `QOUCHPOTATO_API_TOKEN` > SecretStore `api.master_token` > legacy YAML `server.auth_token`
+ * (warning) > generated token file (mirrored into the store). The PR 03 token file is migrated only when it was
+ * the effective source under PR 03 rules (no YAML token, auth not disabled), so existing setups keep their token.
+ */
+async function resolveMasterToken(o: ResolveMasterTokenOptions): Promise<EffectiveApiToken> {
+  const configToken = o.config.server.auth_token.trim();
+  const allowInsecure = o.config.server.allow_insecure_no_auth;
+  const store = o.secrets;
+  if (!configToken && !allowInsecure) {
+    try {
+      const m = await migrateLegacyApiToken(store, o.legacyFile);
+      if (m.status === "migrated") {
+        o.log.info(`[secrets] migrated the API token from ${m.path} to api.master_token (legacy file kept)`);
+      }
+    } catch (e) {
+      o.log.warn(`[secrets] migrating the API token file ${o.legacyFile} failed: ${errMsg(e)}`);
+    }
+  }
+
+  const fromEnv = o.env[API_TOKEN_ENV]?.trim();
+  if (fromEnv) return { token: fromEnv, source: "env", warnings: [] };
+
+  let stored: string | null = null;
+  try {
+    stored = (await store.get("api.master_token"))?.trim() || null;
+  } catch (e) {
+    o.log.warn(`[secrets] reading api.master_token from the ${store.backend} store failed: ${errMsg(e)}`);
+  }
+  if (stored) {
+    if (configToken && configToken !== stored) {
+      o.log.warn("[secrets] server.auth_token in the config is ignored: api.master_token in the secret store wins");
+    }
+    return { token: stored, source: "secret_store", warnings: [] };
+  }
+  if (configToken) {
+    o.log.warn(
+      `[secrets] api.master_token is read from the plaintext YAML config (server.auth_token); ` +
+        `move it to the secret store or set ${API_TOKEN_ENV}`,
+    );
+    return { token: configToken, source: "config", warnings: [] };
+  }
+  if (allowInsecure) return { token: "", source: "disabled", warnings: [] };
+
+  // First start: generate the PR 03 token file (documented location for HA/scripts) and mirror it into the store.
+  const file = loadOrCreateApiToken(o.legacyFile, o.fs ? { fs: o.fs } : {});
+  try {
+    await store.set("api.master_token", file.token);
+  } catch (e) {
+    o.log.warn(`[secrets] storing api.master_token in the ${store.backend} store failed: ${errMsg(e)}`);
+  }
+  return { token: file.token, source: "file", path: file.path, created: file.created, warnings: file.warnings };
 }
 
 /** Host name of a URL, or `undefined` for unparsable URLs. */

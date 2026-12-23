@@ -25,6 +25,11 @@ export const API_TOKEN_BYTES = 32;
 /** Tokens read from the file must look like something we (or an admin) wrote: no whitespace/control chars. */
 const STORED_TOKEN_RE = /^[\x21-\x7e]{16,512}$/;
 
+/** True if `token` (already trimmed) is acceptable as a persisted master token (printable ASCII, 16–512 chars). */
+export function isUsableStoredApiToken(token: string): boolean {
+  return STORED_TOKEN_RE.test(token);
+}
+
 export interface ApiTokenPathOptions {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
@@ -130,7 +135,11 @@ export function loadOrCreateApiToken(filePath: string, options: ApiTokenFileOpti
   return { token, path: filePath, created: true, warnings };
 }
 
-export type ApiTokenSource = "env" | "config" | "file" | "disabled";
+/**
+ * `secret_store`: `api.master_token` from the SecretStore (only produced by the async `bootstrapDaemon()`
+ * wiring; the synchronous {@link resolveEffectiveApiToken} never returns it).
+ */
+export type ApiTokenSource = "env" | "config" | "secret_store" | "file" | "disabled";
 
 export interface EffectiveApiToken {
   /** "" only for `source: "disabled"`. */

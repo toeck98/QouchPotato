@@ -11,6 +11,8 @@ import Fastify, { type FastifyInstance, type FastifyReply, type RouteShorthandOp
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { APP_IDS, type ServerConfigInput } from "../config/index.js";
+import type { DiagnosticsReport } from "../core/diagnostics.js";
+import { SettingsValidationError } from "../core/settings-store.js";
 import { REMOTE_KEYS, type RemoteKey } from "../platform/win32-input.js";
 import { API_TOKEN_ENV } from "../security/api-token.js";
 import { HostAllowlist, type HostAllowlistOptions } from "../security/host-allowlist.js";
@@ -77,6 +79,16 @@ export interface ApiBluetooth {
   /** A UI registers/unregisters Bluetooth observation (fast polling while a Bluetooth page is open). */
   setBoostMode?(on: boolean): void;
 }
+
+/** Runtime settings (`SettingsStore`). The returned objects never contain secrets. */
+export interface ApiSettings {
+  get(): unknown;
+  /** Validates and applies a deep-partial patch; throws `SettingsValidationError` for invalid input. */
+  patch(patch: unknown, options?: { flush?: boolean }): Promise<unknown>;
+}
+
+/** Builds the `GET /api/v1/diagnostics` report (secret names only, redacted log entries). */
+export type ApiDiagnostics = () => Promise<DiagnosticsReport>;
 
 export interface SystemPowerController {
   suspend(): Promise<void>;
@@ -160,6 +172,10 @@ export interface DaemonApiDeps {
   bluetooth?: ApiBluetooth;
   /** Default: `WindowsSystemPowerController`. */
   power?: SystemPowerController;
+  /** `GET/PATCH /api/v1/settings` (absent: 503 `settings_unavailable`). */
+  settings?: ApiSettings;
+  /** `GET /api/v1/diagnostics` (absent: 503 `diagnostics_unavailable`). */
+  diagnostics?: ApiDiagnostics;
   /** Fastify logger (default off). */
   logger?: boolean;
   /** Optional static delivery of the built Launcher (`/`) and Mobile Remote (`/remote/`) UIs. */
@@ -181,6 +197,8 @@ export interface ApiRateLimits {
   input: number;
   /** `/api/v1/bluetooth/*` (shared budget) */
   bluetooth: number;
+  /** `PATCH /api/v1/settings` (every accepted patch is a disk write) */
+  settings: number;
 }
 
 export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
@@ -189,7 +207,11 @@ export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
   // REST is only the fallback for key presses (the UIs use the WebSocket), but a held D-pad key repeats fast.
   input: 600,
   bluetooth: 60,
+  settings: 120,
 });
+
+/** Body limit of `PATCH /api/v1/settings` (the whole settings document is a few KiB). */
+export const SETTINGS_BODY_LIMIT = 64 * 1024;
 
 /** WebSocket frame/message size limit (64 KiB); larger messages close the socket with 1009. */
 export const WS_MAX_PAYLOAD = 64 * 1024;
@@ -305,6 +327,9 @@ export interface MappedError {
 export function mapError(err: unknown): MappedError {
   if (err instanceof ApiError)
     return { status: err.status, code: err.code, message: err.message, details: err.details };
+  if (err instanceof SettingsValidationError) {
+    return { status: 400, code: "validation_error", message: err.message, details: err.issues };
+  }
   if (err instanceof NordVpnError) {
     const status = err.code === "unknown_country" ? 400 : err.code === "disposed" ? 503 : 502;
     return { status, code: err.code, message: err.message };
@@ -630,6 +655,11 @@ export class DaemonApiServer {
     return bt;
   }
 
+  private requireSettings(): ApiSettings {
+    if (!this.deps.settings) throw new ApiError(503, "settings_unavailable", "Settings are not available");
+    return this.deps.settings;
+  }
+
   private async powerAction(action: SystemPowerAction): Promise<Record<string, unknown>> {
     switch (action) {
       case "suspend":
@@ -698,7 +728,7 @@ export class DaemonApiServer {
       if (this.corsOrigins !== null) reply.header("Vary", "Origin");
       if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins)) {
         reply.header("Access-Control-Allow-Origin", this.corsOrigins === null ? "*" : origin);
-        reply.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        reply.header("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
         reply.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Token");
         reply.header("Access-Control-Max-Age", "600");
       }
@@ -801,9 +831,14 @@ export class DaemonApiServer {
     const limits = this.rateLimits;
     const limiter = (max: number) => app.rateLimit({ max, timeWindow: limits?.timeWindowMs ?? 60_000 });
     const limiters = limits
-      ? { power: limiter(limits.power), input: limiter(limits.input), bluetooth: limiter(limits.bluetooth) }
+      ? {
+          power: limiter(limits.power),
+          input: limiter(limits.input),
+          bluetooth: limiter(limits.bluetooth),
+          settings: limiter(limits.settings),
+        }
       : null;
-    const limited = (group: "power" | "input" | "bluetooth"): RouteShorthandOptions =>
+    const limited = (group: "power" | "input" | "bluetooth" | "settings"): RouteShorthandOptions =>
       limiters ? { onRequest: limiters[group] } : {};
     // Liveness probe (watchdogs, deploy scripts): always public, reveals nothing about the appliance state.
     app.get(HEALTH_PATH, async () => ({
@@ -849,6 +884,21 @@ export class DaemonApiServer {
     app.post("/api/v1/system/power", limited("power"), async (req) => {
       const { action } = parse(powerBodySchema, req.body);
       return { ok: true, action, ...(await this.powerAction(action)) };
+    });
+
+    app.get("/api/v1/settings", async () => ({ ok: true, settings: this.requireSettings().get() }));
+
+    // HTTP patches are flushed right away: the daemon may be stopped (or the box switched off) soon after.
+    app.patch("/api/v1/settings", { ...limited("settings"), bodyLimit: SETTINGS_BODY_LIMIT }, async (req) => {
+      const settings = await this.requireSettings().patch(req.body, { flush: true });
+      return { ok: true, settings };
+    });
+
+    app.get("/api/v1/diagnostics", async () => {
+      if (!this.deps.diagnostics) {
+        throw new ApiError(503, "diagnostics_unavailable", "Diagnostics are not available");
+      }
+      return { ok: true, diagnostics: await this.deps.diagnostics() };
     });
 
     app.get("/api/v1/bluetooth/devices", limited("bluetooth"), async () => {
