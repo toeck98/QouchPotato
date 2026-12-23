@@ -33,6 +33,7 @@ export function createInitialState(): SystemState {
       city: null,
       ip: null,
       isp: null,
+      countries: [],
     },
     ambilight: {
       reachable: false,

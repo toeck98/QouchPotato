@@ -2,6 +2,9 @@ import { act } from "@testing-library/react";
 import { vi } from "vitest";
 import type { SystemState } from "../../src/types";
 
+/** Protocol v2 control frames the shared client sends on its own (handshake/resync), not UI commands. */
+const PROTOCOL_FRAMES = new Set(["HELLO", "SUBSCRIBE", "PING"]);
+
 /** Controllable stand-in for the browser WebSocket (the "server side" is driven by the test). */
 export class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -11,7 +14,8 @@ export class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
 
   readyState = FakeWebSocket.CONNECTING;
-  readonly sent: string[] = [];
+  /** Every frame the client sent, including the protocol v2 handshake (HELLO / SUBSCRIBE). */
+  readonly rawSent: string[] = [];
   onopen: ((ev: unknown) => void) | null = null;
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   onclose: ((ev: unknown) => void) | null = null;
@@ -29,7 +33,12 @@ export class FakeWebSocket {
 
   send(data: string): void {
     if (this.readyState !== FakeWebSocket.OPEN) throw new Error("InvalidStateError: socket is not open");
-    this.sent.push(data);
+    this.rawSent.push(data);
+  }
+
+  /** Frames sent by the UI (commands) – the protocol handshake is filtered out. */
+  get sent(): string[] {
+    return this.rawSent.filter((s) => !PROTOCOL_FRAMES.has((JSON.parse(s) as { type?: string }).type ?? ""));
   }
 
   close(): void {

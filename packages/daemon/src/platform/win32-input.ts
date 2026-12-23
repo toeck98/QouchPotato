@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
+import { REMOTE_KEYS, type RemoteKey } from "@qouchpotato/protocol";
 
 /**
  * Win32 input routing for QouchPotato.
@@ -18,31 +19,10 @@ import { createRequire } from "node:module";
  */
 
 // ---------------------------------------------------------------------------
-// Logical keys (POST /api/v1/input/key)
+// Logical keys (POST /api/v1/input/key) – defined by the wire protocol
 // ---------------------------------------------------------------------------
 
-export const REMOTE_KEYS = [
-  "UP",
-  "DOWN",
-  "LEFT",
-  "RIGHT",
-  "ENTER",
-  "BACK",
-  "HOME",
-  "PLAY_PAUSE",
-  "STOP",
-  "NEXT",
-  "PREV",
-  "VOL_UP",
-  "VOL_DOWN",
-  "MUTE",
-  "RED",
-  "GREEN",
-  "YELLOW",
-  "BLUE",
-] as const;
-
-export type RemoteKey = (typeof REMOTE_KEYS)[number];
+export { REMOTE_KEYS, type RemoteKey };
 
 export function isRemoteKey(value: unknown): value is RemoteKey {
   return typeof value === "string" && (REMOTE_KEYS as readonly string[]).includes(value);

@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@noriginmedia/norigin-spatial-navigation": "^3.4.0",
+    "@qouchpotato/ui-core": "workspace:*",
     "lucide-react": "^1.94.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

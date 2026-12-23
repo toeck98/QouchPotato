@@ -87,11 +87,19 @@ jobs:
           TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
         run: |
           STAGE_DIR="release-stage/qouchpotato-${TAG_NAME}"
-          mkdir -p "${STAGE_DIR}/packages/daemon" "${STAGE_DIR}/packages/ui-launcher" "${STAGE_DIR}/packages/ui-remote"
+          mkdir -p "${STAGE_DIR}/packages/daemon" "${STAGE_DIR}/packages/ui-launcher" "${STAGE_DIR}/packages/ui-remote" \
+            "${STAGE_DIR}/packages/protocol" "${STAGE_DIR}/packages/ui-core"
 
           cp package.json pnpm-workspace.yaml pnpm-lock.yaml README.md LICENSE THIRD_PARTY_NOTICES.md "${STAGE_DIR}/"
           if [ -f CHANGELOG.md ]; then cp CHANGELOG.md "${STAGE_DIR}/"; fi
           cp -r config deploy "${STAGE_DIR}/"
+
+          # Every workspace importer of pnpm-lock.yaml must exist, or `pnpm install --frozen-lockfile` fails.
+          # protocol is a runtime dependency of the daemon; ui-core is bundled into the UIs (dist for completeness).
+          cp packages/protocol/package.json "${STAGE_DIR}/packages/protocol/"
+          cp -r packages/protocol/dist packages/protocol/schema "${STAGE_DIR}/packages/protocol/"
+          cp packages/ui-core/package.json "${STAGE_DIR}/packages/ui-core/"
+          cp -r packages/ui-core/dist "${STAGE_DIR}/packages/ui-core/"
 
           cp packages/daemon/package.json "${STAGE_DIR}/packages/daemon/"
           cp -r packages/daemon/dist "${STAGE_DIR}/packages/daemon/"

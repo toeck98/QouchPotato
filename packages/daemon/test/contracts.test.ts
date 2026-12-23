@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import * as protocol from "@qouchpotato/protocol";
 import {
   AMBILIGHT_EFFECT_LIST,
   APP_IDS,
@@ -15,29 +16,25 @@ import {
   REMOTE_KEYS,
   SYSTEM_POWER_ACTIONS,
   UI_COMMANDS,
+  VPN_MODES,
   createDaemon,
+  defaultSettings,
   isGlobalAction,
   isVirtualKeyName,
   normalizeCecKeyName,
+  type DiagnosticsReport,
 } from "../src/index.js";
 import { defaultConfig } from "./helpers/fakes.js";
 
 const root = (p: string) => fileURLToPath(new URL(`../../../${p}`, import.meta.url));
 const read = (p: string) => readFileSync(root(p), "utf8");
 
-/** Extracts the string literals of `export type <name> = "a" | "b" ...;` from a TS source. */
-function unionLiterals(source: string, name: string): string[] {
-  const m = new RegExp(`export type ${name}\\s*=([^;]+);`).exec(source);
-  if (!m) throw new Error(`type ${name} not found`);
-  return [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
-}
-
-/** Extracts the string literals of `const <name> = [...]`. */
-function arrayLiterals(source: string, name: string): string[] {
-  const m = new RegExp(`const ${name}\\s*=\\s*\\[([^\\]]*)\\]`).exec(source);
-  if (!m) throw new Error(`array ${name} not found`);
-  return [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
-}
+// Compile-time contract: the daemon's diagnostics report is a valid protocol DTO.
+const _diagnosticsIsProtocolDto: protocol.Equals<
+  DiagnosticsReport extends protocol.DiagnosticsReport ? true : false,
+  true
+> = true;
+void _diagnosticsIsProtocolDto;
 
 const config = defaultConfig();
 const knownCecTokens = new Set([...Object.values(CEC_KEY_CODE_TOKENS), "AN_RETURN"]);
@@ -193,13 +190,21 @@ describe("Contracts: config ↔ apps / deploy", () => {
       expect(info.port).toBeGreaterThan(0);
       expect((await fetch(`${info.url}/health`)).status).toBe(200);
       expect((await fetch(`${info.url}/api/v1/state`)).status).toBe(401); // auth is on by default
-      const authed = await fetch(`${info.url}/api/v1/state`, { headers: { authorization: "Bearer contract-token" } });
-      const state = (await authed.json()) as {
-        active_app: string;
-        media: { state: string };
-      };
+      const auth = { headers: { authorization: "Bearer contract-token" } };
+      const authed = await fetch(`${info.url}/api/v1/state`, auth);
+      // The wire document is exactly the protocol's DaemonState: parsing strips unknown keys, so equality also
+      // proves the daemon emits no field the protocol does not know about.
+      const raw = await authed.json();
+      const state = protocol.daemonStateSchema.parse(raw);
+      expect(state).toEqual(raw);
       expect(state.active_app).toBe("launcher"); // autoLaunch: false → no kiosk window was started
       expect(state.media.state).toBe("idle"); // simulated media adapter boots idle
+      const caps = await (await fetch(`${info.url}/api/v1/capabilities`, auth)).json();
+      expect(protocol.capabilitiesResponseSchema.parse(caps)).toEqual(caps);
+      const diag = await (await fetch(`${info.url}/api/v1/diagnostics`, auth)).json();
+      expect(protocol.diagnosticsResponseSchema.safeParse(diag).success).toBe(true);
+      const settings = await (await fetch(`${info.url}/api/v1/settings`, auth)).json();
+      expect(protocol.settingsResponseSchema.parse(settings)).toEqual({ ok: true, settings: defaultSettings() });
     } finally {
       await daemon.stop();
     }
@@ -208,49 +213,53 @@ describe("Contracts: config ↔ apps / deploy", () => {
   });
 });
 
-describe("Contracts: daemon ↔ UI packages", () => {
-  const launcherTypes = read("packages/ui-launcher/src/types.ts");
-  const remoteTypes = read("packages/ui-remote/src/types.ts");
+describe("Contracts: daemon ↔ @qouchpotato/protocol ↔ UI packages", () => {
+  const uis = ["ui-launcher", "ui-remote"] as const;
 
-  it("both UIs share an identical copy of the API types", () => {
-    expect(remoteTypes).toBe(launcherTypes);
+  it("the daemon's enums are the protocol's (single source of truth, no copies)", () => {
+    expect(REMOTE_KEYS).toBe(protocol.REMOTE_KEYS);
+    expect(SYSTEM_POWER_ACTIONS).toBe(protocol.SYSTEM_POWER_ACTIONS);
+    expect(APP_IDS).toBe(protocol.APP_IDS);
+    expect(VPN_MODES).toBe(protocol.VPN_MODES);
+    expect(UI_COMMANDS).toBe(protocol.UI_COMMANDS);
+    for (const command of UI_COMMANDS) {
+      expect(protocol.serverMessageSchema.safeParse({ type: "UI_COMMAND", payload: { command } }).success).toBe(true);
+    }
   });
 
-  it("UI union types mirror the daemon's REMOTE_KEYS, power actions and app ids", () => {
-    expect(unionLiterals(launcherTypes, "RemoteKey")).toEqual([...REMOTE_KEYS]);
-    expect(unionLiterals(launcherTypes, "PowerAction")).toEqual([...SYSTEM_POWER_ACTIONS]);
-    expect(unionLiterals(launcherTypes, "AppId")).toEqual([...APP_IDS]);
-    expect(unionLiterals(launcherTypes, "VpnMode")).toEqual(["wireguard_service", "nordvpn_cli"]);
+  it("both UIs take every API type from the protocol (via ui-core) instead of keeping their own copies", () => {
+    const launcherTypes = read("packages/ui-launcher/src/types.ts");
+    expect(read("packages/ui-remote/src/types.ts")).toBe(launcherTypes);
+    expect(launcherTypes).toContain('from "@qouchpotato/ui-core"');
+    // only type re-exports: no local interfaces, unions or constant lists that could drift
+    expect(launcherTypes).not.toMatch(/\binterface\b|export type \w+\s*=|export const/);
+    for (const ui of uis) {
+      const pkg = JSON.parse(read(`packages/${ui}/package.json`)) as { dependencies: Record<string, string> };
+      expect(pkg.dependencies["@qouchpotato/ui-core"]).toBe("workspace:*");
+      const hook = read(`packages/${ui}/src/useDaemon.ts`);
+      expect(hook).toContain('from "@qouchpotato/ui-core"');
+      expect(hook).not.toContain("new WebSocket"); // the connection lives in ui-core only
+    }
   });
 
-  it("the UI's UiCommand union mirrors the daemon's UI_COMMANDS and ServerMessage knows UI_COMMAND", () => {
-    expect(unionLiterals(launcherTypes, "UiCommand")).toEqual([...UI_COMMANDS]);
-    expect(launcherTypes).toMatch(/type: "UI_COMMAND"; payload: \{ command: UiCommand \}/);
-  });
-
-  it("the WebSocket ERROR payload ({ error, message }) is typed in the UIs and sent by the daemon", () => {
-    expect(launcherTypes).toMatch(/type: "ERROR"; payload: \{ message: string; error\?: string \}/);
+  it("the WebSocket ERROR payload ({ error, message }) is a protocol message, sent by the daemon, handled by ui-core", () => {
+    expect(
+      protocol.serverMessageSchema.safeParse({ type: "ERROR", payload: { error: "invalid_json", message: "x" } })
+        .success,
+    ).toBe(true);
     const server = read("packages/daemon/src/api/server.ts");
     expect(server).toMatch(/type: "ERROR", payload: \{ error: mapped\.code, message: mapped\.message \}/);
-    // both UIs surface it through the same hook API
-    for (const ui of ["ui-launcher", "ui-remote"]) {
-      const hook = read(`packages/${ui}/src/useDaemon.ts`);
-      expect(hook).toContain('msg.type === "ERROR"');
-      expect(hook).toContain("lastError");
-      expect(hook).toContain("clearError");
-    }
+    expect(read("packages/ui-core/src/client.ts")).toContain('case "ERROR"');
+    const hook = read("packages/ui-core/src/react.ts");
+    expect(hook).toContain("lastError");
+    expect(hook).toContain("clearError");
   });
 
   it("launcher and remote share one token storage key and send the token the way the daemon expects", () => {
-    const key = (src: string) => /TOKEN_STORAGE_KEY = "([^"]+)"/.exec(src)?.[1];
-    const launcher = read("packages/ui-launcher/src/useDaemon.ts");
-    const remote = read("packages/ui-remote/src/useDaemon.ts");
-    expect(key(launcher)).toBeDefined();
-    expect(key(remote)).toBe(key(launcher)); // same origin → the PWA picks up a token stored by the launcher
-    for (const src of [launcher, remote]) {
-      expect(src).toContain("Authorization: `Bearer ${token}`");
-      expect(src).toContain('searchParams.set("token", token)');
-    }
+    expect(read("packages/ui-core/src/token.ts")).toContain('TOKEN_STORAGE_KEY = "qouchpotato.apiToken"');
+    expect(read("packages/ui-core/src/http.ts")).toContain("Authorization: `Bearer ${token}`");
+    expect(read("packages/ui-core/src/token.ts")).toContain('searchParams.set("token", token)');
+    for (const ui of uis) expect(read(`packages/${ui}/src/useDaemon.ts`)).toMatch(/TOKEN_STORAGE_KEY,?\s/);
   });
 
   it("config/default.yaml ships secure defaults: auth on (generated token), same-origin CORS, Host allow-list", () => {
@@ -262,28 +271,44 @@ describe("Contracts: daemon ↔ UI packages", () => {
     expect(config.apps.launcher.auto_launch).toBe(true);
   });
 
-  it("the UI country list matches config.vpn.countries (otherwise buttons return 400 unknown_country)", () => {
-    const m = /VPN_COUNTRIES\s*=\s*\[([^\]]*)\]/.exec(launcherTypes);
-    const uiCountries = [...m![1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-    expect(uiCountries).toEqual(config.vpn.countries);
+  it("VPN countries come from the daemon state (= config.vpn.countries); the UI fallback matches the default config", () => {
+    const daemon = createDaemon({
+      config: defaultConfig(),
+      simulate: true,
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    expect(daemon.state.getState().vpn.countries).toEqual(config.vpn.countries);
+    // Fallback for daemons ≤ 0.2 that do not report the list (otherwise buttons return 400 unknown_country).
+    expect([...protocol.DEFAULT_VPN_COUNTRIES]).toEqual(config.vpn.countries);
+    for (const ui of uis) {
+      const app = read(`packages/${ui}/src/App.tsx`);
+      expect(app).toContain("vpnCountriesOf(state)");
+      expect(app).not.toContain("VPN_COUNTRIES");
+    }
   });
 
-  it("effects offered by the remote PWA are part of the Home Assistant effect list", () => {
-    const effects = arrayLiterals(read("packages/ui-remote/src/App.tsx"), "FALLBACK_EFFECTS");
-    expect(effects.length).toBeGreaterThan(0);
-    for (const e of effects) expect(AMBILIGHT_EFFECT_LIST as readonly string[]).toContain(e);
-  });
-
-  it("ambilight.effects exists in the daemon state, both UI type copies, and the remote PWA uses it", () => {
+  it("ambilight.effects exists in the daemon state, the remote uses it, and the fallback is a known HA effect", () => {
     const daemon = createDaemon({
       config: defaultConfig(),
       simulate: true,
       logger: { info() {}, warn() {}, error() {} },
     });
     expect(daemon.state.getState().ambilight.effects).toEqual([]);
-    expect(launcherTypes).toMatch(/effects: string\[\];/);
-    expect(remoteTypes).toBe(launcherTypes);
-    expect(read("packages/ui-remote/src/App.tsx")).toMatch(/amb\?\.effects/);
+    expect(protocol.daemonStateSchema.shape.ambilight.shape.effects.safeParse(["Rainbow Swirl"]).success).toBe(true);
+    expect(read("packages/ui-remote/src/App.tsx")).toContain("ambilightEffectsOf(state)");
+    expect(protocol.DEFAULT_AMBILIGHT_EFFECTS.length).toBeGreaterThan(0);
+    for (const e of protocol.DEFAULT_AMBILIGHT_EFFECTS) expect(AMBILIGHT_EFFECT_LIST as readonly string[]).toContain(e);
+  });
+
+  it("the initial daemon state is a valid protocol DaemonState without extra fields", () => {
+    const daemon = createDaemon({
+      config: defaultConfig(),
+      simulate: true,
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    const json = JSON.parse(JSON.stringify(daemon.state.getState()));
+    expect(protocol.daemonStateSchema.parse(json)).toEqual(json);
+    expect(protocol.systemStateSchema.safeParse(json).success).toBe(true);
   });
 
   it("the PWA base path is consistent across vite config, manifest and service worker", () => {

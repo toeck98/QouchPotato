@@ -1,0 +1,347 @@
+{
+  "$id": "https://qouchpotato.local/schema/v2/settings.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "immich": {
+      "additionalProperties": false,
+      "properties": {
+        "album_ids": {
+          "default": [],
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "idle_start_minutes": {
+          "default": 10,
+          "maximum": 240,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_duration_minutes": {
+          "default": 60,
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "memories_enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "server_url": {
+          "default": "",
+          "maxLength": 2048,
+          "type": "string"
+        },
+        "slide_duration_s": {
+          "default": 10,
+          "maximum": 300,
+          "minimum": 3,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enabled",
+        "server_url",
+        "album_ids",
+        "memories_enabled",
+        "slide_duration_s",
+        "idle_start_minutes",
+        "max_duration_minutes"
+      ],
+      "type": "object"
+    },
+    "jellyfin": {
+      "additionalProperties": false,
+      "properties": {
+        "active_profile_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "player_mode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "jmp",
+            "mpv"
+          ],
+          "type": "string"
+        },
+        "server_url": {
+          "default": "",
+          "maxLength": 2048,
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "server_url",
+        "player_mode",
+        "active_profile_id"
+      ],
+      "type": "object"
+    },
+    "music": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "on_game": {
+          "default": "pause",
+          "enum": [
+            "pause",
+            "keep"
+          ],
+          "type": "string"
+        },
+        "resume_on_return": {
+          "default": "ask",
+          "enum": [
+            "ask",
+            "auto",
+            "never"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "resume_on_return",
+        "on_game"
+      ],
+      "type": "object"
+    },
+    "pairing": {
+      "additionalProperties": false,
+      "properties": {
+        "max_attempts": {
+          "default": 5,
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pin_ttl_s": {
+          "default": 120,
+          "maximum": 900,
+          "minimum": 30,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pin_ttl_s",
+        "max_attempts"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "type": "number"
+    },
+    "trailers": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "cinema_idle_s": {
+          "default": 8,
+          "maximum": 600,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "debounce_ms": {
+          "default": 800,
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "max_cache_gb": {
+          "default": 5,
+          "maximum": 1000,
+          "minimum": 0.5,
+          "type": "number"
+        },
+        "max_height": {
+          "default": 1080,
+          "maximum": 2160,
+          "minimum": 144,
+          "type": "integer"
+        },
+        "pause_on_vpn": {
+          "default": true,
+          "type": "boolean"
+        },
+        "retention_days": {
+          "default": 30,
+          "maximum": 365,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "start_muted": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "cache_enabled",
+        "max_height",
+        "max_cache_gb",
+        "retention_days",
+        "start_muted",
+        "debounce_ms",
+        "cinema_idle_s",
+        "pause_on_vpn"
+      ],
+      "type": "object"
+    },
+    "ui": {
+      "additionalProperties": false,
+      "properties": {
+        "animations": {
+          "default": "full",
+          "enum": [
+            "full",
+            "reduced"
+          ],
+          "type": "string"
+        },
+        "language": {
+          "default": "de",
+          "enum": [
+            "de",
+            "en"
+          ],
+          "type": "string"
+        },
+        "pixel_shift_enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "safe_area_pct": {
+          "default": 0,
+          "maximum": 15,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "language",
+        "animations",
+        "safe_area_pct",
+        "pixel_shift_enabled"
+      ],
+      "type": "object"
+    },
+    "updates": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_check": {
+          "default": true,
+          "type": "boolean"
+        },
+        "auto_install": {
+          "default": false,
+          "type": "boolean"
+        },
+        "channel": {
+          "default": "stable",
+          "enum": [
+            "stable",
+            "beta"
+          ],
+          "type": "string"
+        },
+        "check_interval_hours": {
+          "default": 24,
+          "maximum": 168,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "deferred_version": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "idle_minutes": {
+          "default": 30,
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "last_check_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "channel",
+        "auto_check",
+        "auto_install",
+        "check_interval_hours",
+        "idle_minutes",
+        "deferred_version",
+        "last_check_at"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "updates",
+    "ui",
+    "jellyfin",
+    "immich",
+    "music",
+    "trailers",
+    "pairing"
+  ],
+  "title": "QouchPotato runtime settings",
+  "type": "object"
+}

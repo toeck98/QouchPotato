@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import type { IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,13 +7,44 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 import fastifyRateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
+import {
+  ambilightBodySchema,
+  type ByeReason,
+  type CapabilitiesResponse,
+  CLIENT_CONTROL_MESSAGE_TYPES,
+  COMMAND_MESSAGE_TYPES,
+  commandMessageSchema,
+  DEFAULT_WS_TOPICS,
+  defaultFeatureFlags,
+  diffState,
+  type FeatureFlags,
+  helloMessageSchema,
+  type InstallMode,
+  keyBodySchema,
+  launchBodySchema,
+  PROTOCOL_VERSION,
+  pingMessageSchema,
+  type RequestMessage,
+  requestMessageSchema,
+  type ServerMessage,
+  SYSTEM_POWER_ACTIONS,
+  type SystemPowerAction,
+  subscribeMessageSchema,
+  textBodySchema,
+  UI_COMMAND_EVENT,
+  UI_COMMANDS,
+  type UiCommand,
+  vpnConnectBodySchema,
+  WS_TOPICS,
+  type WsTopic,
+} from "@qouchpotato/protocol";
 import Fastify, { type FastifyInstance, type FastifyReply, type RouteShorthandOptions } from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import { APP_IDS, type ServerConfigInput } from "../config/index.js";
-import type { DiagnosticsReport } from "../core/diagnostics.js";
+import type { ServerConfigInput } from "../config/index.js";
+import { DAEMON_VERSION, type DiagnosticsReport } from "../core/diagnostics.js";
 import { SettingsValidationError } from "../core/settings-store.js";
-import { REMOTE_KEYS, type RemoteKey } from "../platform/win32-input.js";
+import type { RemoteKey } from "../platform/win32-input.js";
 import { API_TOKEN_ENV } from "../security/api-token.js";
 import { HostAllowlist, type HostAllowlistOptions } from "../security/host-allowlist.js";
 import type { AppLaunchResult } from "../services/app-manager.js";
@@ -21,7 +52,7 @@ import { BluetoothError } from "../services/bluetooth.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { NordVpnError } from "../services/vpn-nordvpn.js";
 import type { StateStore } from "../state/state-store.js";
-import type { AmbilightState, AppId, BluetoothState, VpnState } from "../state/types.js";
+import type { AmbilightState, AppId, BluetoothState, StateSnapshot, VpnState } from "../state/types.js";
 
 /**
  * Fastify REST API (`/api/v1/*`) and WebSocket (`/ws`) for Launcher, Mobile PWA and Home Assistant.
@@ -32,8 +63,7 @@ import type { AmbilightState, AppId, BluetoothState, VpnState } from "../state/t
 // Injectable service interfaces
 // ---------------------------------------------------------------------------
 
-export const SYSTEM_POWER_ACTIONS = ["suspend", "reboot", "poweroff", "tv_on", "tv_standby"] as const;
-export type SystemPowerAction = (typeof SYSTEM_POWER_ACTIONS)[number];
+export { SYSTEM_POWER_ACTIONS, type SystemPowerAction };
 
 export interface ApiAppManager {
   launch(app: AppId): Promise<AppLaunchResult>;
@@ -186,6 +216,8 @@ export interface DaemonApiDeps {
   wsHeartbeatMs?: number;
   /** Overrides for the `Host` allow-list (interfaces / hostname), mainly for tests. */
   hostAllowlist?: Omit<HostAllowlistOptions, "allowedHosts">;
+  /** Appliance identity for capabilities / `HELLO_ACK` (default: an ephemeral id, install mode `dev`). */
+  identity?: ApiIdentity;
 }
 
 /** Per-client-IP request budgets per `timeWindowMs` for the sensitive REST routes. */
@@ -235,29 +267,9 @@ export type DaemonApiServerOptions = DaemonApiDeps;
 // Validation schemas
 // ---------------------------------------------------------------------------
 
-const appSchema = z.enum(APP_IDS);
-const rgbSchema = z.tuple([
-  z.number().int().min(0).max(255),
-  z.number().int().min(0).max(255),
-  z.number().int().min(0).max(255),
-]);
+// Command bodies are part of the wire protocol (shared by REST, WebSocket commands and v2 REQUEST params).
+export { ambilightBodySchema, keyBodySchema, launchBodySchema, textBodySchema, vpnConnectBodySchema };
 
-export const launchBodySchema = z.object({ app: appSchema }).strict();
-export const keyBodySchema = z.object({ key: z.enum(REMOTE_KEYS) }).strict();
-export const textBodySchema = z.object({ text: z.string().max(4000), submit: z.boolean().optional() }).strict();
-export const vpnConnectBodySchema = z.object({ country: z.string().trim().min(1) }).strict();
-export const ambilightBodySchema = z
-  .object({
-    enabled: z.boolean().optional(),
-    brightness: z.number().min(0).max(100).optional(),
-    mode: z.enum(["ambilight", "bias_light", "effect", "off"]).optional(),
-    effect: z.string().trim().min(1).optional(),
-    color_rgb: rgbSchema.optional(),
-  })
-  .strict()
-  .refine((v) => Object.values(v).some((x) => x !== undefined), {
-    message: "at least one field is required",
-  });
 export const powerBodySchema = z.object({ action: z.enum(SYSTEM_POWER_ACTIONS) }).strict();
 export const bluetoothScanBodySchema = z
   .object({
@@ -268,26 +280,8 @@ export const bluetoothScanBodySchema = z
 export const bluetoothObserveBodySchema = z.object({ active: z.boolean() }).strict();
 export const bluetoothDeviceBodySchema = z.object({ id: z.string().trim().min(1).max(256) }).strict();
 
-const vpnActionSchema = z
-  .object({
-    action: z.enum(["connect", "disconnect"]),
-    country: z.string().trim().min(1).optional(),
-  })
-  .strict()
-  .refine((v) => v.action !== "connect" || v.country !== undefined, {
-    message: "country is required for action 'connect'",
-    path: ["country"],
-  });
-
-const WS_TYPES = ["INPUT_KEY", "INPUT_TEXT", "LAUNCH_APP", "VPN_ACTION", "AMBILIGHT_ACTION"] as const;
-
-const wsMessageSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("INPUT_KEY"), payload: keyBodySchema }),
-  z.object({ type: z.literal("INPUT_TEXT"), payload: textBodySchema }),
-  z.object({ type: z.literal("LAUNCH_APP"), payload: launchBodySchema }),
-  z.object({ type: z.literal("VPN_ACTION"), payload: vpnActionSchema }),
-  z.object({ type: z.literal("AMBILIGHT_ACTION"), payload: ambilightBodySchema }),
-]);
+/** v2 `REQUEST` params of `vpn.disconnect`, `state.get`, `capabilities.get` (nothing or an empty object). */
+const emptyParamsSchema = z.object({}).strict().optional();
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -428,9 +422,67 @@ function requestPath(url: string | undefined): string | undefined {
 // Server → client UI commands
 // ---------------------------------------------------------------------------
 
-/** Commands the daemon pushes to the UIs as `{ type: "UI_COMMAND", payload: { command } }`. */
-export const UI_COMMANDS = ["toggle_vpn_overlay"] as const;
-export type UiCommand = (typeof UI_COMMANDS)[number];
+/**
+ * Commands the daemon pushes to the UIs: v1 connections get `{ type: "UI_COMMAND", payload: { command } }`, v2
+ * connections subscribed to `events` get `{ type: "EVENT", name: "ui_command", payload: { command } }`.
+ */
+export { UI_COMMANDS, type UiCommand };
+
+// ---------------------------------------------------------------------------
+// WebSocket protocol state
+// ---------------------------------------------------------------------------
+
+/** Identity reported by `GET /api/v1/capabilities`, `HELLO_ACK` and diagnostics. */
+export interface ApiIdentity {
+  /** Persistent appliance id (`<dataDir>/state/instance-id`). */
+  instanceId: string;
+  /** Default: the daemon package version. */
+  version?: string;
+  installMode: InstallMode;
+  /** Default: `process.platform`. */
+  platform?: string;
+  /** Optional features switched on (all default to `false`). */
+  features?: Partial<FeatureFlags>;
+}
+
+/** What the daemon knows about one WebSocket connection. */
+export interface WsClientInfo {
+  /** 1 until the client negotiated v2 with `HELLO`. */
+  readonly protocol: 1 | 2;
+  readonly topics: ReadonlySet<WsTopic>;
+  readonly clientName?: string;
+  readonly clientKind?: string;
+}
+
+interface WsClientState {
+  protocol: 1 | 2;
+  topics: Set<WsTopic>;
+  /** `seq` of the last SNAPSHOT/PATCH this client received (`null`: not subscribed to `state`). */
+  stateSeq: number | null;
+  clientName?: string;
+  clientVersion?: string;
+  clientKind?: string;
+}
+
+export interface CloseWithByeOptions {
+  /** Human-readable detail for `BYE.message`. */
+  message?: string;
+  /** Only these clients (default: all). */
+  filter?: (client: WsClientInfo) => boolean;
+  /** How long to wait for the close handshakes before the remaining sockets are terminated (default 1000 ms). */
+  graceMs?: number;
+}
+
+/** WebSocket close code per BYE reason. */
+const BYE_CLOSE_CODES: Readonly<Record<ByeReason, number>> = Object.freeze({
+  shutdown: 1001,
+  update: 1001,
+  token_revoked: 1008,
+  protocol_mismatch: 1002,
+  idle_timeout: 1000,
+});
+
+const isKnownTopic = (t: string): t is WsTopic => (WS_TOPICS as readonly string[]).includes(t);
 
 // ---------------------------------------------------------------------------
 // Server
@@ -481,6 +533,10 @@ export class DaemonApiServer {
   private readonly maxWsPerIp: number;
   private readonly wsPerIp = new Map<string, number>();
   private readonly wsAlive = new WeakMap<WebSocket, boolean>();
+  private readonly wsClients = new WeakMap<WebSocket, WsClientState>();
+  /** State generation for v2 SNAPSHOT/PATCH; +1 per effective state change. */
+  private stateSeq = 0;
+  private readonly identity: Required<Omit<ApiIdentity, "features">> & { features: FeatureFlags };
   private readonly heartbeatMs: number;
   private heartbeat: NodeJS.Timeout | null = null;
   private readonly startedAt = Date.now();
@@ -497,6 +553,13 @@ export class DaemonApiServer {
     this.maxWsPerIp = config.server.max_ws_per_ip ?? DEFAULT_MAX_WS_PER_IP;
     this.rateLimits = deps.rateLimit === false ? null : { ...DEFAULT_RATE_LIMITS, ...deps.rateLimit };
     this.heartbeatMs = deps.wsHeartbeatMs ?? WS_HEARTBEAT_MS;
+    this.identity = {
+      instanceId: deps.identity?.instanceId ?? randomUUID(),
+      version: deps.identity?.version ?? DAEMON_VERSION,
+      installMode: deps.identity?.installMode ?? "dev",
+      platform: deps.identity?.platform ?? process.platform,
+      features: { ...defaultFeatureFlags(), ...deps.identity?.features } as FeatureFlags,
+    };
     this.deps = { ...deps, power: deps.power ?? new WindowsSystemPowerController() };
     this.app = Fastify({ logger: deps.logger ?? false });
     this.wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
@@ -528,7 +591,81 @@ export class DaemonApiServer {
     void this.app.register(async (instance) => this.registerRoutes(instance));
     this.registerStaticUi(ui);
     this.attachWebSocket();
-    this.unsubscribe = deps.state.subscribe((event) => this.broadcast({ type: "STATE_UPDATED", payload: event.state }));
+    this.unsubscribe = deps.state.subscribe((event) => this.broadcastState(event.previous, event.state));
+  }
+
+  /** `GET /api/v1/capabilities` / `HELLO_ACK.capabilities`. */
+  capabilities(): CapabilitiesResponse {
+    return {
+      protocol_version: PROTOCOL_VERSION,
+      instance_id: this.identity.instanceId,
+      version: this.identity.version,
+      install_mode: this.identity.installMode,
+      platform: this.identity.platform,
+      auth_required: this.authEnabled,
+      features: { ...this.identity.features },
+    };
+  }
+
+  /** Persistent appliance id reported to clients. */
+  get instanceId(): string {
+    return this.identity.instanceId;
+  }
+
+  /** Protocol info of every open WebSocket client (diagnostics, tests). */
+  wsClientInfos(): WsClientInfo[] {
+    return [...this.wss.clients].flatMap((ws) => {
+      const info = ws.readyState === WebSocket.OPEN ? this.clientInfo(ws) : undefined;
+      return info ? [info] : [];
+    });
+  }
+
+  /**
+   * Sends `BYE { reason }` to every v2 client (v1 clients have no BYE message) and closes the matching sockets
+   * with a reason-specific close code; sockets that do not finish the close handshake within `graceMs` are
+   * terminated. Reused for shutdown, token revocation (PR 10) and self-update (PR 15). Returns the number of
+   * clients that were closed.
+   */
+  async closeWithBye(reason: ByeReason, options: CloseWithByeOptions = {}): Promise<number> {
+    const targets = [...this.wss.clients].filter((ws) => {
+      if (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING) return false;
+      const info = this.clientInfo(ws);
+      return !options.filter || (info !== undefined && options.filter(info));
+    });
+    return this.closeSockets(targets, reason, options);
+  }
+
+  private async closeSockets(
+    targets: WebSocket[],
+    reason: ByeReason,
+    options: Omit<CloseWithByeOptions, "filter"> & { alwaysBye?: boolean },
+  ): Promise<number> {
+    if (targets.length === 0) return 0;
+    const code = BYE_CLOSE_CODES[reason];
+    const closed = targets.map(
+      (ws) =>
+        new Promise<void>((resolve) => {
+          if (ws.readyState === WebSocket.CLOSED) return resolve();
+          ws.once("close", () => resolve());
+          if (options.alwaysBye || this.wsClients.get(ws)?.protocol === 2) {
+            this.sendTo(ws, { type: "BYE", reason, ...(options.message ? { message: options.message } : {}) });
+          }
+          try {
+            ws.close(code, reason);
+          } catch {
+            ws.terminate();
+          }
+        }),
+    );
+    let timer: NodeJS.Timeout | undefined;
+    const grace = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, options.graceMs ?? 1000);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.all(closed), grace]);
+    clearTimeout(timer);
+    for (const ws of targets) if (ws.readyState !== WebSocket.CLOSED) ws.terminate();
+    return targets.length;
   }
 
   get address(): ListenInfo | null {
@@ -552,7 +689,14 @@ export class DaemonApiServer {
   broadcastUiCommand(command: UiCommand): number {
     if (!(UI_COMMANDS as readonly string[]).includes(command))
       throw new TypeError(`Unknown UI command "${String(command)}"`);
-    return this.broadcast({ type: "UI_COMMAND", payload: { command } });
+    const v1 = this.broadcast({ type: "UI_COMMAND", payload: { command } }, (c) => c.protocol === 1);
+    return v1 + this.broadcastEvent(UI_COMMAND_EVENT, { command });
+  }
+
+  /** Sends `EVENT { name, payload, ts }` to every v2 client subscribed to `events`. Returns the client count. */
+  broadcastEvent(name: string, payload: unknown): number {
+    const event: ServerMessage = { type: "EVENT", name, payload, ts: new Date().toISOString() };
+    return this.broadcast(event, (c) => c.protocol === 2 && c.topics.has("events"));
   }
 
   /**
@@ -601,13 +745,14 @@ export class DaemonApiServer {
     return this.listening;
   }
 
-  /** Closes WebSocket clients and the HTTP server. Idempotent. */
+  /** Says `BYE { reason: "shutdown" }` to v2 clients, closes every WebSocket and the HTTP server. Idempotent. */
   async stop(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.unsubscribe();
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
+    await this.closeWithBye("shutdown", { graceMs: 250 });
     for (const client of this.wss.clients) client.terminate();
     this.wss.close();
     this.listening = null;
@@ -849,6 +994,9 @@ export class DaemonApiServer {
 
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
+    // Authenticated like every /api/v1/* route: the instance id must not leak to unpaired devices.
+    app.get("/api/v1/capabilities", async () => this.capabilities());
+
     app.post("/api/v1/apps/launch", async (req) => {
       const { app: target } = parse(launchBodySchema, req.body);
       return { ok: true, result: await this.launchApp(target) };
@@ -1008,8 +1156,56 @@ export class DaemonApiServer {
       ws.on("pong", () => this.wsAlive.set(ws, true));
       ws.on("error", () => ws.terminate());
       ws.on("message", (data, isBinary) => void this.onMessage(ws, data.toString(), isBinary));
+      // Every connection starts in protocol v1: legacy clients expect the full state right away. v2 clients
+      // switch with HELLO and then receive SNAPSHOT/PATCH instead of STATE_UPDATED.
+      this.wsClients.set(ws, { protocol: 1, topics: new Set(), stateSeq: null });
       this.sendTo(ws, { type: "STATE_UPDATED", payload: this.deps.state.getState() });
     });
+  }
+
+  private clientInfo(ws: WebSocket): WsClientInfo | undefined {
+    const c = this.wsClients.get(ws);
+    if (!c) return undefined;
+    return {
+      protocol: c.protocol,
+      topics: new Set(c.topics),
+      ...(c.clientName !== undefined ? { clientName: c.clientName } : {}),
+      ...(c.clientKind !== undefined ? { clientKind: c.clientKind } : {}),
+    };
+  }
+
+  /**
+   * One state change: v1 clients get the full state (`STATE_UPDATED`), v2 clients subscribed to `state` an
+   * RFC 6902 `PATCH` from the previous generation. Both payloads are serialised once for all clients.
+   */
+  private broadcastState(previous: StateSnapshot, state: StateSnapshot): void {
+    const baseSeq = this.stateSeq;
+    const seq = ++this.stateSeq;
+    let v1: string | undefined;
+    let patch: string | undefined;
+    for (const ws of this.wss.clients) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const c = this.wsClients.get(ws);
+      if (!c) continue;
+      if (c.protocol === 1) {
+        v1 ??= JSON.stringify({ type: "STATE_UPDATED", payload: state });
+        this.sendRaw(ws, v1);
+      } else if (c.stateSeq !== null) {
+        if (c.stateSeq === baseSeq) {
+          patch ??= JSON.stringify({
+            type: "PATCH",
+            seq,
+            base_seq: baseSeq,
+            ops: diffState(previous, state),
+          } satisfies ServerMessage);
+          this.sendRaw(ws, patch);
+        } else {
+          // Defensive: never send a PATCH on top of a generation the client does not have.
+          this.sendTo(ws, { type: "SNAPSHOT", seq, state });
+        }
+        c.stateSeq = seq;
+      }
+    }
   }
 
   private async onMessage(ws: WebSocket, raw: string, isBinary: boolean): Promise<void> {
@@ -1025,10 +1221,14 @@ export class DaemonApiServer {
       if (typeof type !== "string") {
         throw new ApiError(400, "invalid_message", "Message must be an object with a string 'type'");
       }
-      if (!(WS_TYPES as readonly string[]).includes(type)) {
+      if ((CLIENT_CONTROL_MESSAGE_TYPES as readonly string[]).includes(type)) {
+        await this.onControlMessage(ws, type, json);
+        return;
+      }
+      if (!(COMMAND_MESSAGE_TYPES as readonly string[]).includes(type)) {
         throw new ApiError(400, "unknown_type", `Unknown message type "${type}"`);
       }
-      const msg = parse(wsMessageSchema, json, "");
+      const msg = parse(commandMessageSchema, json, "");
       switch (msg.type) {
         case "INPUT_KEY":
           this.sendKey(msg.payload.key);
@@ -1053,26 +1253,143 @@ export class DaemonApiServer {
     }
   }
 
-  private sendTo(ws: WebSocket, message: unknown): void {
-    if (ws.readyState !== WebSocket.OPEN) return;
-    try {
-      ws.send(JSON.stringify(message));
-    } catch {
-      /* client gone */
+  // ---- WebSocket v2 control messages ----------------------------------------
+
+  /** HELLO / SUBSCRIBE / REQUEST / PING. Invalid envelopes throw ApiError → `ERROR` reply, socket stays open. */
+  private async onControlMessage(ws: WebSocket, type: string, json: unknown): Promise<void> {
+    const client = this.wsClients.get(ws);
+    if (!client) return;
+    switch (type) {
+      case "HELLO": {
+        const hello = parse(helloMessageSchema, json, "");
+        // Negotiate down to what both sides speak; versions below 1 cannot be served at all.
+        const negotiated = Math.min(hello.protocol_version, PROTOCOL_VERSION);
+        if (negotiated < 1) {
+          // The client asked for the HELLO/BYE handshake, so it gets a BYE even though v2 was not negotiated.
+          await this.closeSockets([ws], "protocol_mismatch", {
+            message: `protocol_version ${hello.protocol_version} is not supported (1-${PROTOCOL_VERSION})`,
+            graceMs: 250,
+            alwaysBye: true,
+          });
+          return;
+        }
+        client.protocol = negotiated === 1 ? 1 : 2;
+        if (hello.client_name !== undefined) client.clientName = hello.client_name;
+        if (hello.client_version !== undefined) client.clientVersion = hello.client_version;
+        if (hello.client_kind !== undefined) client.clientKind = hello.client_kind;
+        if (client.protocol === 1) {
+          client.topics.clear();
+          client.stateSeq = null;
+        }
+        this.sendTo(ws, {
+          type: "HELLO_ACK",
+          protocol_version: negotiated,
+          instance_id: this.identity.instanceId,
+          server_version: this.identity.version,
+          capabilities: this.capabilities(),
+        });
+        return;
+      }
+      case "SUBSCRIBE": {
+        this.requireV2(client);
+        const { topics } = parse(subscribeMessageSchema, json, "");
+        client.topics = new Set((topics ?? DEFAULT_WS_TOPICS).filter(isKnownTopic));
+        if (client.topics.has("state")) {
+          // Every SUBSCRIBE with `state` (re)starts the stream with a fresh SNAPSHOT: clients use it to resync.
+          client.stateSeq = this.stateSeq;
+          this.sendTo(ws, { type: "SNAPSHOT", seq: this.stateSeq, state: this.deps.state.getState() });
+        } else {
+          client.stateSeq = null;
+        }
+        return;
+      }
+      case "REQUEST": {
+        this.requireV2(client);
+        const req = parse(requestMessageSchema, json, "");
+        try {
+          const result = await this.handleRequest(req);
+          this.sendTo(ws, { type: "RESPONSE", id: req.id, ok: true, ...(result !== undefined ? { result } : {}) });
+        } catch (err) {
+          const mapped = mapError(err);
+          this.sendTo(ws, {
+            type: "RESPONSE",
+            id: req.id,
+            ok: false,
+            error: { code: mapped.code, message: mapped.message },
+          });
+        }
+        return;
+      }
+      case "PING": {
+        const { ts } = parse(pingMessageSchema, json, "");
+        this.sendTo(ws, { type: "PONG", ...(ts !== undefined ? { ts } : {}) });
+        return;
+      }
     }
   }
 
-  private broadcast(message: unknown): number {
+  private requireV2(client: WsClientState): void {
+    if (client.protocol !== 2) {
+      throw new ApiError(400, "hello_required", `Send HELLO with protocol_version ${PROTOCOL_VERSION} first`);
+    }
+  }
+
+  /** v2 RPC: same validation and behaviour as the corresponding REST routes. */
+  private async handleRequest(req: RequestMessage): Promise<unknown> {
+    const p = req.params;
+    switch (req.method) {
+      case "state.get":
+        parse(emptyParamsSchema, p, "params");
+        return this.deps.state.getState();
+      case "capabilities.get":
+        parse(emptyParamsSchema, p, "params");
+        return this.capabilities();
+      case "apps.launch":
+        return this.launchApp(parse(launchBodySchema, p, "params").app);
+      case "input.key":
+        this.sendKey(parse(keyBodySchema, p, "params").key);
+        return undefined;
+      case "input.text": {
+        const { text, submit } = parse(textBodySchema, p, "params");
+        this.sendText(text, submit ?? false);
+        return undefined;
+      }
+      case "vpn.connect":
+        return this.vpnAction("connect", parse(vpnConnectBodySchema, p, "params").country);
+      case "vpn.disconnect":
+        parse(emptyParamsSchema, p, "params");
+        return this.vpnAction("disconnect");
+      case "ambilight.set":
+        await this.ambilightAction(parse(ambilightBodySchema, p, "params") as AmbilightPatch);
+        return this.deps.state.getState().ambilight;
+      default:
+        throw new ApiError(400, "unknown_method", `Unknown method "${req.method}"`);
+    }
+  }
+
+  private sendTo(ws: WebSocket, message: ServerMessage | Record<string, unknown>): void {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    this.sendRaw(ws, JSON.stringify(message));
+  }
+
+  private sendRaw(ws: WebSocket, data: string): boolean {
+    try {
+      ws.send(data);
+      return true;
+    } catch {
+      return false; /* client gone */
+    }
+  }
+
+  /** Sends to every open client matching `filter` (default: all). */
+  private broadcast(message: ServerMessage, filter?: (client: WsClientState) => boolean): number {
     const data = JSON.stringify(message);
     let sent = 0;
-    for (const client of this.wss.clients) {
-      if (client.readyState !== WebSocket.OPEN) continue;
-      try {
-        client.send(data);
-        sent++;
-      } catch {
-        /* client gone */
-      }
+    for (const ws of this.wss.clients) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const c = this.wsClients.get(ws);
+      if (filter && (!c || !filter(c))) continue;
+      if (this.sendRaw(ws, data)) sent++;
     }
     return sent;
   }

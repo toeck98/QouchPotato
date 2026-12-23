@@ -1,7 +1,8 @@
+import { APP_IDS, VPN_MODES } from "@qouchpotato/protocol";
 import { z } from "zod";
 
-export const APP_IDS = ["launcher", "youtube", "jellyfin", "steam", "emulationstation"] as const;
-export const VPN_MODES = ["wireguard_service", "nordvpn_cli"] as const;
+// Single source of truth: the wire protocol (shared with the UIs).
+export { APP_IDS, VPN_MODES };
 export const GAMING_AMBILIGHT_MODES = ["ambilight", "keep", "off"] as const;
 
 const port = z.number().int().min(1).max(65535);
