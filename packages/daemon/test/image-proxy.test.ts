@@ -457,8 +457,10 @@ describe("disk LRU cache", () => {
     expect(proxy.cache?.totalBytes).toBeLessThanOrEqual(budget);
     upstream.mock.mockClear();
     await proxy.get("t", url(0));
+    await new Promise((r) => setTimeout(r, 25));
     await proxy.get("t", url(2));
     expect(upstream.mock).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 25));
     await proxy.get("t", url(1));
     expect(upstream.mock).toHaveBeenCalledTimes(1);
 
