@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/toeck98/QouchPotato/compare/v0.2.4...v0.2.5) (2026-12-23)
+
+
+### Features
+
+* **api:** device pairing, roles and signed media urls ([ea6ca28](https://github.com/toeck98/QouchPotato/commit/ea6ca28f9ed5a326e366b7d624a785329c49ad89))
+
 ## [0.2.4](https://github.com/toeck98/QouchPotato/compare/v0.2.3...v0.2.4) (2026-12-23)
 
 
