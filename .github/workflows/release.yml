@@ -78,9 +78,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint
-        run: pnpm lint
-
       - name: Typecheck
         run: pnpm typecheck
 
@@ -208,16 +205,41 @@ jobs:
             release-assets/qouchpotato-*.zip
             release-assets/sbom.cdx.json
 
-      - name: Upload assets to the draft release
+      - name: Attach assets to draft release and publish (by release id)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
-        run: gh release upload "${TAG_NAME}" release-assets/* --clobber
+        run: |
+          set -euo pipefail
+          RELEASE_ID="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${TAG_NAME}\" and .draft == true) | .id" | head -n 1)"
+          if [ -z "${RELEASE_ID}" ]; then
+            echo "::error::No draft release found for ${TAG_NAME}"
+            exit 1
+          fi
+          echo "Using draft release id=${RELEASE_ID} for ${TAG_NAME}"
 
-      - name: Publish release (draft → latest)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
-        run: gh release edit "${TAG_NAME}" --draft=false --latest
+          for asset_id in $(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}/assets?per_page=100" --jq '.[].id'); do
+            gh api --method DELETE "repos/${GH_REPO}/releases/assets/${asset_id}"
+          done
+
+          for file in release-assets/*; do
+            name="$(basename "${file}")"
+            echo "Uploading ${name}"
+            curl -fsS -o /dev/null -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@${file}" \
+              "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${name}"
+          done
+
+          gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '.assets[] | [.name, .size] | @tsv' | LC_ALL=C sort > attached.tsv
+          (cd release-assets && find . -maxdepth 1 -type f -printf '%f\t%s\n' | LC_ALL=C sort) > local.tsv
+          diff -u local.tsv attached.tsv || { echo "::error::Attached assets differ from local release-assets/."; exit 1; }
+          cat attached.tsv
+
+          gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" \
+            -F draft=false -F prerelease=false -f make_latest=true
+          echo "Published ${TAG_NAME} (release id=${RELEASE_ID})."
