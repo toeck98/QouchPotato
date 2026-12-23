@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.0](https://github.com/toeck98/QouchPotato/compare/v0.1.5...v0.2.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** secure defaults with auth enabled
+
+### Features
+
+* **media:** add MediaBridgeService (SMTC & Jellyfin) and resolve backlog items ([d44466b](https://github.com/toeck98/QouchPotato/commit/d44466b8c71b1d1c236329b12b2a99be3c7b430b))
+* **media:** MediaBridgeService (SMTC & Jellyfin) und Backlog-Fixes ([7e2da98](https://github.com/toeck98/QouchPotato/commit/7e2da98424d8ec2dfe2710cb53e85fd155cf7e5b))
+
+
+### Bug Fixes
+
+* **api:** secure defaults with auth enabled ([6023ebe](https://github.com/toeck98/QouchPotato/commit/6023ebe8752e0dd5d291c3f977f4f9d1bb5c4101))
+
+
+### CI/CD
+
+* harden workflows for a public repository ([c1215e1](https://github.com/toeck98/QouchPotato/commit/c1215e1a9864abbd20381c65ef34068aa06dd108))
+
 ## [0.1.5](https://github.com/toeck98/QouchPotato/compare/v0.1.4...v0.1.5) (2026-12-22)
 
 
