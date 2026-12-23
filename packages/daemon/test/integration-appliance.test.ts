@@ -66,7 +66,14 @@ async function boot(opts: { token?: string; cec?: boolean } = {}): Promise<Env> 
   const base = loadConfig();
   const config = {
     ...base,
-    server: { ...base.server, host: "127.0.0.1", port: 0, auth_token: opts.token ?? "" },
+    server: {
+      ...base.server,
+      host: "127.0.0.1",
+      port: 0,
+      auth_token: opts.token ?? "",
+      // Flows without a token opt into the insecure mode explicitly (the secure default is tested separately).
+      allow_insecure_no_auth: !opts.token,
+    },
     cec: { ...base.cec, enabled: opts.cec ?? false },
     hyperion: { ...base.hyperion, enabled: false },
     mqtt: { ...base.mqtt, enabled: false },

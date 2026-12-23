@@ -235,6 +235,7 @@ describe("Launcher App: QR code for the mobile remote", () => {
   it("encodes the plain remote URL without a token", async () => {
     const qr = vi.spyOn(QRCode, "toDataURL");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Handy koppeln" }));
     await waitFor(() => expect(qr).toHaveBeenCalled());
     expect(qr.mock.calls[0]![0]).toBe("http://htpc.local:8080/remote");
     expect(screen.queryByText(/Zugangs-Token/)).toBeNull();
@@ -244,6 +245,7 @@ describe("Launcher App: QR code for the mobile remote", () => {
     const qr = vi.spyOn(QRCode, "toDataURL");
     window.history.replaceState(null, "", "/?token=tv-secret");
     const { container } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Handy koppeln" }));
     await waitFor(() => expect(qr).toHaveBeenCalled());
     expect(qr.mock.calls.map((c) => c[0])).toEqual(["http://htpc.local:8080/remote?token=tv-secret"]);
     expect(screen.getByText("http://htpc.local:8080/remote")).toBeInTheDocument();

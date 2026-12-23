@@ -170,15 +170,18 @@ describe("DaemonApiServer Bluetooth REST endpoints", () => {
     const bt = new BluetoothService(config, { state, adapter: new SimulatedBluetoothAdapter() });
     await bt.start();
 
-    const api = new DaemonApiServer(config, {
-      state,
-      apps: { launch: vi.fn() },
-      input: { sendKey: vi.fn(), sendText: vi.fn() },
-      vpn: { connect: vi.fn(), disconnect: vi.fn() },
-      ambilight: { applyState: vi.fn(), handleTvStandby: vi.fn(), handleTvWake: vi.fn() },
-      cec: { powerOnTv: vi.fn(), standbyTv: vi.fn() },
-      bluetooth: bt,
-    });
+    const api = new DaemonApiServer(
+      { server: { ...config.server, allow_insecure_no_auth: true } },
+      {
+        state,
+        apps: { launch: vi.fn() },
+        input: { sendKey: vi.fn(), sendText: vi.fn() },
+        vpn: { connect: vi.fn(), disconnect: vi.fn() },
+        ambilight: { applyState: vi.fn(), handleTvStandby: vi.fn(), handleTvWake: vi.fn() },
+        cec: { powerOnTv: vi.fn(), standbyTv: vi.fn() },
+        bluetooth: bt,
+      },
+    );
 
     try {
       const list = await api.app.inject({ method: "GET", url: "/api/v1/bluetooth/devices" });

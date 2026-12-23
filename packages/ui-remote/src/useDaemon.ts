@@ -53,6 +53,9 @@ export const ERROR_CLEAR_MS = 5000;
 /** Shown when the daemon cannot be reached at all. */
 export const DAEMON_UNREACHABLE = "Daemon nicht erreichbar";
 
+/** Shown when the daemon rejects the (missing or wrong) API token – authentication is always on. */
+export const DAEMON_UNAUTHORIZED = "Nicht gekoppelt – am TV „Handy koppeln“ wählen und den QR-Code scannen";
+
 interface PostFeedback {
   reportError(message: string): void;
   /** A command went through: stale errors are no longer relevant. */
@@ -161,7 +164,10 @@ export function useDaemon(): DaemonApi {
           ...(token ? { headers: authHeaders(token) } : {}),
           signal: controller.signal,
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (res.status === 401 && !disposed) reportError(DAEMON_UNAUTHORIZED);
+          return;
+        }
         const next = (await res.json()) as SystemState;
         if (!disposed && !controller.signal.aborted && reqSeq === stateSeq) setState(next);
       } catch {

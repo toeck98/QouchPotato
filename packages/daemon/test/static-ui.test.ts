@@ -4,7 +4,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DaemonApiServer, StateStore, type DaemonApiDeps, type StaticUiOptions } from "../src/index.js";
 
-const serverCfg = { server: { host: "127.0.0.1", port: 0 } };
+// Behaviour tests without auth: the insecure mode has to be opted into explicitly (see api-security.test.ts).
+const serverCfg = { server: { host: "127.0.0.1", port: 0, allow_insecure_no_auth: true } };
 
 function makeDeps(staticUi?: StaticUiOptions): DaemonApiDeps {
   const state = new StateStore();

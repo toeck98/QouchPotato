@@ -12,7 +12,9 @@ import {
 } from "../src/index.js";
 import { waitFor } from "./helpers/fakes.js";
 
-const serverCfg = { server: { host: "127.0.0.1", port: 0 } };
+// Behaviour tests without auth: the insecure mode has to be opted into explicitly (see api-security.test.ts).
+const HA_ORIGIN = "http://ha.local:8123";
+const serverCfg = { server: { host: "127.0.0.1", port: 0, allow_insecure_no_auth: true, cors_origins: [HA_ORIGIN] } };
 
 function makeDeps() {
   const state = new StateStore();
@@ -179,30 +181,34 @@ describe("Api REST edge cases", () => {
   });
 
   it("answers wrong HTTP methods with a JSON 404 that still carries CORS headers", async () => {
-    const res = await api.app.inject({ method: "GET", url: "/api/v1/apps/launch" });
+    const res = await api.app.inject({ method: "GET", url: "/api/v1/apps/launch", headers: { origin: HA_ORIGIN } });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({
       ok: false,
       error: "not_found",
       message: "Route GET /api/v1/apps/launch not found",
     });
-    expect(res.headers["access-control-allow-origin"]).toBe("*");
+    expect(res.headers["access-control-allow-origin"]).toBe(HA_ORIGIN);
   });
 
   it("adds CORS headers to validation and internal errors too", async () => {
     deps.apps.launch.mockRejectedValueOnce("string failure");
-    const bad = await post("/api/v1/apps/launch", { app: "nope" });
-    const failed = await post("/api/v1/apps/launch", { app: "youtube" });
-    expect(bad.headers["access-control-allow-origin"]).toBe("*");
+    const bad = await post("/api/v1/apps/launch", { app: "nope" }, { origin: HA_ORIGIN });
+    const failed = await post("/api/v1/apps/launch", { app: "youtube" }, { origin: HA_ORIGIN });
+    expect(bad.headers["access-control-allow-origin"]).toBe(HA_ORIGIN);
     expect(failed.statusCode).toBe(500);
     expect(failed.json()).toMatchObject({ error: "internal_error", message: "string failure" });
-    expect(failed.headers["access-control-allow-origin"]).toBe("*");
+    expect(failed.headers["access-control-allow-origin"]).toBe(HA_ORIGIN);
   });
 
-  it("defaults the preflight allow-headers when the browser does not ask for any", async () => {
-    const res = await api.app.inject({ method: "OPTIONS", url: "/api/v1/system/power" });
+  it("answers preflights of listed origins with a fixed allow-headers list (no reflection)", async () => {
+    const res = await api.app.inject({
+      method: "OPTIONS",
+      url: "/api/v1/system/power",
+      headers: { origin: HA_ORIGIN, "access-control-request-headers": "x-evil, content-type" },
+    });
     expect(res.statusCode).toBe(204);
-    expect(res.headers["access-control-allow-headers"]).toBe("Content-Type, Authorization");
+    expect(res.headers["access-control-allow-headers"]).toBe("Content-Type, Authorization, X-API-Token");
     expect(res.headers["access-control-allow-methods"]).toBe("GET, POST, OPTIONS");
   });
 

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   DaemonApiServer,
   WindowsSystemPowerController,
-  resolveApiToken,
+  type DaemonApiDeps,
   type ListenInfo,
   type StaticUiOptions,
   type SystemPowerAction,
@@ -61,12 +61,14 @@ import {
   type MediaTelemetryAdapter,
 } from "./services/media-bridge.js";
 import { NordVpnService } from "./services/vpn-nordvpn.js";
+import { resolveEffectiveApiToken, type ApiTokenFs, type ApiTokenSource } from "./security/api-token.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
 
 /**
  * Daemon runtime: creates the platform adapters and wires every service together.
- * `createDaemon()` has no side effects until `start()` is called.
+ * `createDaemon()` has no side effects until `start()` is called – except loading (on first run: creating) the
+ * API token file, because the API server and the kiosk launcher URL need the token up front.
  */
 
 export interface DaemonLogger {
@@ -87,8 +89,17 @@ export interface CreateDaemonOptions {
   logger?: DaemonLogger;
   /** `false` suppresses `apps.launcher.auto_launch` (default: follow the config). */
   autoLaunch?: boolean;
-  /** Environment for `QOUCHPOTATO_API_TOKEN` (default: `process.env`). */
+  /** Environment for `QOUCHPOTATO_API_TOKEN`, `XDG_CONFIG_HOME` / `LOCALAPPDATA` (default: `process.env`). */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Location of the generated API token file (default: `defaultApiTokenPath()`, i.e.
+   * `%LOCALAPPDATA%\QouchPotato\secrets\api-token` or `$XDG_CONFIG_HOME/qouchpotato/secrets/api-token`).
+   */
+  apiTokenFile?: string;
+  /** File system for the token file (tests). */
+  apiTokenFs?: ApiTokenFs;
+  /** API server overrides (rate limits, WebSocket heartbeat, Host allow-list sources), mainly for tests. */
+  apiOptions?: Pick<DaemonApiDeps, "rateLimit" | "wsHeartbeatMs" | "hostAllowlist">;
   /**
    * Backend for the native global hotkeys (Bluetooth remote → RegisterHotKey). Default: koffi on native
    * Windows, none otherwise. `null` disables the hotkey adapter explicitly.
@@ -129,6 +140,8 @@ export interface QouchPotatoDaemon {
   readonly media: MediaBridgeService;
   readonly mqtt: HomeAssistantMqttService;
   readonly api: DaemonApiServer;
+  /** Where the effective API token came from (the token itself is deliberately not exposed). */
+  readonly apiToken: { readonly source: ApiTokenSource; readonly path?: string; readonly created?: boolean };
   /**
    * Starts CEC, Hyperion, MQTT, the API server and the native hotkeys, then (if enabled) launches the
    * 10-foot launcher in the background. Resolves with the API's listen info.
@@ -257,8 +270,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ? undefined
       : new SimulatedProcessRunner(windows instanceof SimulatedWindowController ? windows : undefined));
 
-  // ---- API token (config or QOUCHPOTATO_API_TOKEN) --------------------------------
-  const apiToken = resolveApiToken(config.server.auth_token, options.env ?? process.env);
+  // ---- API token: QOUCHPOTATO_API_TOKEN > server.auth_token > token file (generated on first start) ----
+  const tokenInfo = resolveEffectiveApiToken({
+    configToken: config.server.auth_token,
+    allowInsecureNoAuth: config.server.allow_insecure_no_auth,
+    env: options.env ?? process.env,
+    ...(options.apiTokenFile ? { tokenPath: options.apiTokenFile } : {}),
+    ...(options.apiTokenFs ? { fs: options.apiTokenFs } : {}),
+  });
+  const apiToken = tokenInfo.token;
 
   // ---- services ---------------------------------------------------------------
   const focusGuard = new FocusGuard(windows);
@@ -335,9 +355,18 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...(options.mqttClientFactory ? { clientFactory: options.mqttClientFactory } : {}),
   });
 
+  // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
+  const launcherHost = hostOf(config.apps.launcher.url);
   const api = new DaemonApiServer(
-    { server: { ...config.server, auth_token: apiToken } },
     {
+      server: {
+        ...config.server,
+        auth_token: apiToken,
+        allowed_hosts: [...config.server.allowed_hosts, ...(launcherHost ? [launcherHost] : [])],
+      },
+    },
+    {
+      ...options.apiOptions,
       state,
       apps: appManager,
       input: inputRouter,
@@ -440,7 +469,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         await media.start().catch((e) => log.warn(`[media] start failed: ${errMsg(e)}`));
         mqtt.start();
         const info = await api.start();
-        if (api.authEnabled) log.info("[api] token authentication enabled for /api/v1/* and /ws");
+        logApiToken();
         startHotkeys();
         if (config.apps.launcher.auto_launch && options.autoLaunch !== false) {
           // Background: waiting for the kiosk window can take seconds and must neither delay nor fail the start.
@@ -453,6 +482,32 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       }
     })();
     return started;
+  };
+
+  /** Logs where the token comes from – only ever the source / file path, never the token itself. */
+  const logApiToken = (): void => {
+    for (const w of tokenInfo.warnings) log.warn(`[api] ${w}`);
+    switch (tokenInfo.source) {
+      case "env":
+        log.info("[api] token authentication enabled for /api/v1/* and /ws (token from QOUCHPOTATO_API_TOKEN)");
+        break;
+      case "config":
+        log.info("[api] token authentication enabled for /api/v1/* and /ws (token from server.auth_token)");
+        break;
+      case "file":
+        log.info(
+          tokenInfo.created
+            ? `[api] generated a new API token, stored at ${tokenInfo.path}`
+            : `[api] using the API token stored at ${tokenInfo.path}`,
+        );
+        log.info("[api] token authentication enabled for /api/v1/* and /ws");
+        break;
+      case "disabled":
+        log.warn(
+          "[api] AUTHENTICATION DISABLED (server.allow_insecure_no_auth: true) – anyone on the network can control this machine",
+        );
+        break;
+    }
   };
 
   const startHotkeys = (): void => {
@@ -484,7 +539,21 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     media,
     mqtt,
     api,
+    apiToken: {
+      source: tokenInfo.source,
+      ...(tokenInfo.path !== undefined ? { path: tokenInfo.path } : {}),
+      ...(tokenInfo.created !== undefined ? { created: tokenInfo.created } : {}),
+    },
     start,
     stop,
   };
+}
+
+/** Host name of a URL, or `undefined` for unparsable URLs. */
+function hostOf(url: string): string | undefined {
+  try {
+    return new URL(url).hostname || undefined;
+  } catch {
+    return undefined;
+  }
 }

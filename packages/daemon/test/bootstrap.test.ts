@@ -20,7 +20,8 @@ function testConfig() {
   const config = loadConfig();
   return {
     ...config,
-    server: { host: "127.0.0.1", port: 0 },
+    // Wiring tests call the API without a token: explicit insecure opt-in (secure default: api-security.test.ts).
+    server: { host: "127.0.0.1", port: 0, allow_insecure_no_auth: true },
     cec: { ...config.cec, enabled: false },
     hyperion: { ...config.hyperion, enabled: false },
     mqtt: { ...config.mqtt, enabled: false },

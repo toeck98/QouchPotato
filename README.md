@@ -133,14 +133,14 @@ node packages/daemon/dist/main.js --config /pfad/zu/override.yaml
 | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `QOUCHPOTATO_CONFIG`           | Pfad zur Override-Datei (Alternative zu `--config <file>`)                                               |
 | `QOUCHPOTATO_SIMULATE`         | `1` erzwingt simulierte Plattform-Adapter (Alternative zu `--simulate`; auf Nicht-Windows ohnehin aktiv) |
-| `QOUCHPOTATO_API_TOKEN`        | überschreibt `server.auth_token` (Token für `/api/v1/*` und `/ws`)                                       |
+| `QOUCHPOTATO_API_TOKEN`        | API-Token für `/api/v1/*` und `/ws`; hat Vorrang vor `server.auth_token` und der Token-Datei             |
 | `QOUCHPOTATO_JELLYFIN_API_KEY` | überschreibt `media.jellyfin.api_key`                                                                    |
 
 Wichtige Abschnitte von `config/default.yaml`:
 
 | Abschnitt   | Inhalt                                                                                                                           |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `server`    | `host` (`0.0.0.0`), `port` (`8080`), `auth_token`, `cors_origins`                                                                |
+| `server`    | `host` (`0.0.0.0`), `port` (`8080`), `auth_token`, `allow_insecure_no_auth`, `cors_origins`, `allowed_hosts`, `max_ws_per_ip`    |
 | `apps`      | `launcher` (`url`, `auto_launch`), `youtube`, `jellyfin`, `steam`, `emulationstation` (Executable, Argumente/Flags)              |
 | `cec`       | `enabled`, `client_executable`, `com_port`, `osd_name`, `hdmi_port`, `base_device`, `power_on_tv_on_start`, `standby_tv_on_stop` |
 | `vpn`       | `mode` (`wireguard_service` / `nordvpn_cli`), `wireguard`, `cli`, `lan_bypass_subnets`, `countries`, `default_country`           |
@@ -154,7 +154,9 @@ Beispiel-Override:
 
 ```yaml
 server:
+  # optional – ohne Eintrag erzeugt der Daemon beim Erststart selbst einen Token
   auth_token: "bitte-aendern" # oder per QOUCHPOTATO_API_TOKEN setzen
+  allowed_hosts: ["htpc.fritz.box"] # zusätzliche Hostnamen, unter denen der HTPC aufgerufen wird
 mqtt:
   enabled: true
   broker_url: "mqtt://homeassistant.local:1883"
@@ -180,17 +182,36 @@ media:
 
 **Bluetooth / Gamepad** – Controller im Launcher unter _Bluetooth_ koppeln; Navigation per D-Pad/Stick, Bestätigen/Zurück per A/B. Globale Hotkeys: `Browser Home` und `F10` (Ambilight).
 
-**Smartphone PWA** – `http://<htpc-ip>:8080/remote/` öffnen (QR-Code im Launcher) und „Zum Startbildschirm hinzufügen“. Ist ein Token gesetzt, fragt die PWA danach.
+**Smartphone PWA** – im Launcher **„Handy koppeln“** wählen: der QR-Code (enthält URL und Zugangs-Token) erscheint für 60 Sekunden (Zurück/Escape schließt ihn sofort). Scannen öffnet `http://<htpc-ip>:8080/remote/` bereits authentifiziert; danach „Zum Startbildschirm hinzufügen“.
 
 **Home Assistant (MQTT)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem Präfix `homeassistant`.
 
 ## Sicherheit & Hinweise
 
 - **Nur im LAN betreiben**, niemals ins Internet exponieren. Der Daemon lauscht standardmäßig auf `0.0.0.0:8080`.
-- **Auth-Token setzen** (`server.auth_token` oder `QOUCHPOTATO_API_TOKEN`); leer bedeutet _keine_ Authentifizierung. `/health` und die UIs bleiben offen.
+- **Authentifizierung ist immer aktiv** (siehe Migrationshinweis unten). `/health` und die UIs bleiben ohne Token erreichbar.
+- **Härtung:** Same-Origin-CORS, `Host`-Allowlist gegen DNS-Rebinding, Rate-Limits auf Power/Input/Bluetooth (HTTP 429), WebSocket-Limits (64 KiB pro Nachricht, 30-s-Heartbeat, max. `max_ws_per_ip` Verbindungen pro IP), Security-Header und eine Content-Security-Policy für die UIs.
 - **Keine Secrets im Repo** – Token, API-Keys, Passwörter und VPN-Profile nur per Umgebungsvariable oder lokaler Override-Datei.
 - **Keine GPL-Binaries** (`ffmpeg`, `mpv`) im Release-Bundle; siehe [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - Sicherheitslücken bitte privat melden: [`SECURITY.md`](SECURITY.md).
+
+### ⚠️ Breaking Change: sichere Standardwerte (Migrationshinweis)
+
+- **Auth standardmäßig aktiv.** Ein leerer `server.auth_token` schaltet die Authentifizierung **nicht** mehr ab.
+  Vorrang: `QOUCHPOTATO_API_TOKEN` > `server.auth_token` > Token-Datei. Ist nichts gesetzt, erzeugt der Daemon beim
+  Erststart einen zufälligen 256-Bit-Token (Dateirechte `0600`, Verzeichnis `0700`) und loggt nur den Speicherort:
+  - Windows: `%LOCALAPPDATA%\QouchPotato\secrets\api-token`
+  - Linux/macOS: `$XDG_CONFIG_HOME/qouchpotato/secrets/api-token` (Fallback `~/.config/qouchpotato/secrets/api-token`)
+
+  Der Kiosk-Launcher bekommt den Token automatisch; Smartphones koppeln über „Handy koppeln“. Für Home Assistant
+  oder Skripte den Token aus der Datei lesen (oder selbst per `QOUCHPOTATO_API_TOKEN` setzen). Ohne Token nur
+  explizit per `server.allow_insecure_no_auth: true` – ausschließlich für Tests/isolierte Setups.
+- **CORS same-origin.** Bei leerem `server.cors_origins` sendet der Daemon keine CORS-Header mehr (kein
+  `Access-Control-Allow-Origin: *`). Browser-Dashboards auf anderen Origins (z. B. `http://ha.local:8123`)
+  müssen explizit eingetragen werden; auch `/ws` lehnt fremde Origins ab. Die eigenen UIs sind same-origin.
+- **`Host`-Allowlist.** Anfragen mit unbekanntem `Host`-Header werden mit `400 invalid_host` abgewiesen. Immer
+  erlaubt: `localhost`, `127.0.0.1`, `[::1]`, die IP-Adressen der Netzwerkkarten, der Rechnername und
+  `<rechnername>.local`. Weitere Namen (z. B. `htpc.fritz.box`) unter `server.allowed_hosts` eintragen.
 
 ## Troubleshooting
 
@@ -203,6 +224,8 @@ media:
 | Kein Atmos / Bitstream                                   | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen.                                                  |
 | PWA lässt sich nicht installieren                        | Installierbare PWAs und Service Worker brauchen **HTTPS** (außer `localhost`). Im LAN reicht `http://<ip>:8080/remote/` als Web-App; für Installation einen HTTPS-Reverse-Proxy im Heimnetz vorschalten. |
 | Home Assistant/Jellyfin bei aktivem VPN nicht erreichbar | `vpn.lan_bypass_subnets` prüfen – das Heimnetz muss enthalten sein.                                                                                                                                      |
+| `400 invalid_host`                                       | Der HTPC wurde über einen unbekannten Hostnamen aufgerufen (DNS-Rebinding-Schutz). Den Namen unter `server.allowed_hosts` eintragen.                                                                     |
+| `401` / PWA meldet „Nicht gekoppelt“                     | Im Launcher „Handy koppeln“ wählen und den QR-Code scannen; für Skripte/Home Assistant den Token aus der Token-Datei (siehe Migrationshinweis) verwenden.                                                |
 
 ## Roadmap & weiterführende Dokumente
 
@@ -237,7 +260,15 @@ MQTT auto-discovery.
 
 **Configuration:** defaults live in `config/default.yaml`; override via `--config <file>` / `QOUCHPOTATO_CONFIG`.
 Environment variables: `QOUCHPOTATO_CONFIG`, `QOUCHPOTATO_SIMULATE`, `QOUCHPOTATO_API_TOKEN`, `QOUCHPOTATO_JELLYFIN_API_KEY`.
-Run it on your LAN only and set an API token — see [SECURITY.md](SECURITY.md).
+Run it on your LAN only — see [SECURITY.md](SECURITY.md).
+
+**Breaking change (secure defaults):** authentication is always on. Precedence: `QOUCHPOTATO_API_TOKEN` >
+`server.auth_token` > a random 256-bit token generated on first start and stored with mode `0600` at
+`%LOCALAPPDATA%\QouchPotato\secrets\api-token` (Windows) or `$XDG_CONFIG_HOME/qouchpotato/secrets/api-token`
+(fallback `~/.config/…`). Only `server.allow_insecure_no_auth: true` disables auth. An empty `server.cors_origins`
+now means same-origin only (no `Access-Control-Allow-Origin: *`), and unknown `Host` headers are rejected with
+`400 invalid_host` — add extra host names to `server.allowed_hosts`. Phones pair via “Handy koppeln” in the launcher
+(the QR code is shown for 60 s).
 
 **License:** [MIT](LICENSE). The release bundle contains no GPL binaries (`ffmpeg`, `mpv`);
 see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md).
