@@ -56,7 +56,7 @@ export const DEFAULT_SETTINGS_DEBOUNCE_MS = 500;
 function withoutUnusedTrailerDefaults(data: Record<string, unknown>): Record<string, unknown> {
   const trailers = data["trailers"];
   if (typeof trailers !== "object" || trailers === null || "min_free_gb" in trailers) return data;
-  const old: Record<string, unknown> = { max_height: 1080, max_cache_gb: 5, retention_days: 30 };
+  const old: Record<string, unknown> = { max_height: 1080, max_cache_gb: 5, retention_days: 30, cinema_idle_s: 8 };
   const kept = Object.entries(trailers).filter(([key, value]) => !(key in old && old[key] === value));
   return { ...data, trailers: Object.fromEntries(kept) };
 }

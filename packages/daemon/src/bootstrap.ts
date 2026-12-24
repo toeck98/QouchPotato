@@ -704,6 +704,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       lastActivityWarning = m;
       log.warn(m);
     },
+    // The launcher sees its own input; whatever comes from elsewhere brings its menu back.
+    onActivity: (source) => {
+      if (source !== "ui" && state.getState().preview?.phase === "cinema") apiRef?.broadcastUiCommand("UI_REVEAL");
+    },
     ...options.activityOptions,
     idleSource: winHelper,
     hardSources: {

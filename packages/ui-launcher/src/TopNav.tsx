@@ -23,7 +23,10 @@ export const TopNav = memo(function TopNav({ active, onNavigate, onQuickSettings
   });
   return (
     <FocusContext.Provider value={focusKey}>
-      <header ref={ref} className="qp-hud qp-page-x relative z-10 flex items-center justify-between gap-[2rem]">
+      <header
+        ref={ref}
+        className="qp-hud qp-chrome qp-page-x relative z-10 flex items-center justify-between gap-[2rem]"
+      >
         <div className="flex items-center gap-[2.4rem]">
           <div className="text-[2.2rem] font-black tracking-tight text-slate-300">
             Qouch<span className="text-indigo-400">Potato</span>

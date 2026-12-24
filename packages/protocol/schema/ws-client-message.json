@@ -129,7 +129,8 @@
               "enum": [
                 "toggle_vpn_overlay",
                 "PREVIEW_RELEASE",
-                "open_jellyfin_profile_picker"
+                "open_jellyfin_profile_picker",
+                "UI_REVEAL"
               ],
               "type": "string"
             },

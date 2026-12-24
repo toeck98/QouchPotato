@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { navigateByDirection } from "@noriginmedia/norigin-spatial-navigation";
+import type { InputGate } from "@qouchpotato/ui-core";
 
 type Direction = "up" | "down" | "left" | "right";
 
@@ -29,9 +30,10 @@ function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlayPause" | "m"):
 /**
  * Enables 10-Foot Launcher navigation with any standard Bluetooth/USB gamepad
  * (Xbox, PlayStation DualSense/DualShock, 8BitDo, etc.) via the Web Gamepad API: A confirms, B goes back,
- * X plays the focused title (like PLAY_PAUSE on the remote), Y switches the sound of its trailer.
+ * X plays the focused title (like PLAY_PAUSE on the remote), Y switches the sound of its trailer. A press that only
+ * opened the `gate` is ignored until everything is released.
  */
-export function useGamepadNavigation(enabled = true): void {
+export function useGamepadNavigation(gate?: InputGate, enabled = true): void {
   useEffect(() => {
     if (!enabled || typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
       return;
@@ -44,6 +46,8 @@ export function useGamepadNavigation(enabled = true): void {
     let backHeld = false;
     let playHeld = false;
     let soundHeld = false;
+    let pressed = "";
+    let locked = false;
 
     const tick = (now: number): void => {
       const pads = navigator.getGamepads();
@@ -52,14 +56,25 @@ export function useGamepadNavigation(enabled = true): void {
       let backPressed = false;
       let playPressed = false;
       let soundPressed = false;
+      let nowPressed = "";
 
       for (const gp of pads) {
         if (!gp || !gp.connected) continue;
-        if (!dir) dir = readGamepadDirection(gp);
+        const own = readGamepadDirection(gp);
+        if (!dir) dir = own;
+        nowPressed += `${own ?? ""}${gp.buttons.map((b, i) => (b.pressed ? `,${i}` : "")).join("")}`;
         if (gp.buttons[0]?.pressed) confirmPressed = true;
         if (gp.buttons[1]?.pressed) backPressed = true;
         if (gp.buttons[2]?.pressed) playPressed = true;
         if (gp.buttons[3]?.pressed) soundPressed = true;
+      }
+
+      if (nowPressed !== pressed && nowPressed !== "" && gate?.press()) locked = true;
+      pressed = nowPressed;
+      if (locked) {
+        locked = nowPressed !== "";
+        dir = null;
+        confirmPressed = backPressed = playPressed = soundPressed = false;
       }
 
       if (dir !== lastDir) {
@@ -90,5 +105,5 @@ export function useGamepadNavigation(enabled = true): void {
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [enabled]);
+  }, [gate, enabled]);
 }

@@ -51,8 +51,15 @@ export type PowerAction = SystemPowerAction;
  *   and answers `UI_ACK { request_id }`. The daemon waits at most ~300 ms for the ack, then launches anyway.
  * - `open_jellyfin_profile_picker`: Jellyfin is about to start and several accounts are connected → the launcher
  *   asks „Wer schaut?“ and starts it through `POST /api/v1/jellyfin/app-launch`.
+ * - `UI_REVEAL`: somebody uses the appliance from elsewhere while the launcher shows nothing but a trailer → it
+ *   brings its menu back.
  */
-export const UI_COMMANDS = ["toggle_vpn_overlay", "PREVIEW_RELEASE", "open_jellyfin_profile_picker"] as const;
+export const UI_COMMANDS = [
+  "toggle_vpn_overlay",
+  "PREVIEW_RELEASE",
+  "open_jellyfin_profile_picker",
+  "UI_REVEAL",
+] as const;
 export type UiCommand = (typeof UI_COMMANDS)[number];
 
 /** UI commands that carry a `request_id` and expect a `UI_ACK` from the UI. */

@@ -253,7 +253,7 @@
           "type": "boolean"
         },
         "cinema_idle_s": {
-          "default": 8,
+          "default": 6,
           "maximum": 600,
           "minimum": 0,
           "type": "integer"
