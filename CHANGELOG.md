@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.2.12](https://github.com/toeck98/QouchPotato/compare/v0.2.11...v0.2.12) (2026-12-24)
+
+
+### Features
+
+* **ambient:** preview-aware handover ([#96](https://github.com/toeck98/QouchPotato/issues/96)) ([9f0228f](https://github.com/toeck98/QouchPotato/commit/9f0228f2f1678e918868a534bb94ac7554b5690c))
+* **ambient:** screensaver service ([#94](https://github.com/toeck98/QouchPotato/issues/94)) ([48fb9f8](https://github.com/toeck98/QouchPotato/commit/48fb9f88bd0008fc87f8b6d1f802cfa2a6ff8a93))
+* **api:** signed range streaming for trailers ([#88](https://github.com/toeck98/QouchPotato/issues/88)) ([0f613d3](https://github.com/toeck98/QouchPotato/commit/0f613d3194d4d6538efb8f9e0c5527ae366502b1))
+* **audio:** audio arbiter with endpoint pinning ([#99](https://github.com/toeck98/QouchPotato/issues/99)) ([ed6f6dc](https://github.com/toeck98/QouchPotato/commit/ed6f6dc7a7aa0a0ef81017954d7f26ba0ac8161f))
+* **audio:** preview audio arbitration ([#100](https://github.com/toeck98/QouchPotato/issues/100)) ([45636ad](https://github.com/toeck98/QouchPotato/commit/45636ad7c40d6e69a1153550f06419bea06ccf39))
+* **immich:** albums, memories, proxy ([#93](https://github.com/toeck98/QouchPotato/issues/93)) ([81a4051](https://github.com/toeck98/QouchPotato/commit/81a40510ddfa7d02bfcac5a2d4c973cb7ac318e0))
+* **launcher:** ambient screen ([#95](https://github.com/toeck98/QouchPotato/issues/95)) ([87ac5b6](https://github.com/toeck98/QouchPotato/commit/87ac5b6dbdef6672f6fc7e1283658da9807f6e77))
+* **launcher:** cinema mode and input gate ([#91](https://github.com/toeck98/QouchPotato/issues/91)) ([9b21f20](https://github.com/toeck98/QouchPotato/commit/9b21f20593fce7e0bf0340edc38b2e0c1145f344))
+* **launcher:** trailer layer, preview state, sound toggle ([#90](https://github.com/toeck98/QouchPotato/issues/90)) ([7c5f8e6](https://github.com/toeck98/QouchPotato/commit/7c5f8e6e4a9917c7d43ad1d01482c25242216bc8))
+* **music:** backend and state ([#98](https://github.com/toeck98/QouchPotato/issues/98)) ([1887a55](https://github.com/toeck98/QouchPotato/commit/1887a5582b06b1440aaec7640536a5503dfeec45))
+* **remote:** trailer status and overrides ([#92](https://github.com/toeck98/QouchPotato/issues/92)) ([6735278](https://github.com/toeck98/QouchPotato/commit/67352782e829589c311eaee5688e165374c11de2))
+
+
+### Documentation
+
+* **adr:** YouTube Music backend ([#97](https://github.com/toeck98/QouchPotato/issues/97)) ([deb9cad](https://github.com/toeck98/QouchPotato/commit/deb9cad2451b12bae3ed8cb121fdabbec00783f8))
+
+## [0.2.11](https://github.com/toeck98/QouchPotato/compare/v0.2.10...v0.2.11) (2026-12-24)
+
+
+### Features
+
+* **ambient:** preview-aware handover ([#96](https://github.com/toeck98/QouchPotato/issues/96)) ([9f0228f](https://github.com/toeck98/QouchPotato/commit/9f0228f2f1678e918868a534bb94ac7554b5690c))
+* **ambient:** screensaver service ([#94](https://github.com/toeck98/QouchPotato/issues/94)) ([48fb9f8](https://github.com/toeck98/QouchPotato/commit/48fb9f88bd0008fc87f8b6d1f802cfa2a6ff8a93))
+* **api:** signed range streaming for trailers ([#88](https://github.com/toeck98/QouchPotato/issues/88)) ([0f613d3](https://github.com/toeck98/QouchPotato/commit/0f613d3194d4d6538efb8f9e0c5527ae366502b1))
+* **audio:** audio arbiter with endpoint pinning ([#99](https://github.com/toeck98/QouchPotato/issues/99)) ([ed6f6dc](https://github.com/toeck98/QouchPotato/commit/ed6f6dc7a7aa0a0ef81017954d7f26ba0ac8161f))
+* **immich:** albums, memories, proxy ([#93](https://github.com/toeck98/QouchPotato/issues/93)) ([81a4051](https://github.com/toeck98/QouchPotato/commit/81a40510ddfa7d02bfcac5a2d4c973cb7ac318e0))
+* **launcher:** ambient screen ([#95](https://github.com/toeck98/QouchPotato/issues/95)) ([87ac5b6](https://github.com/toeck98/QouchPotato/commit/87ac5b6dbdef6672f6fc7e1283658da9807f6e77))
+* **launcher:** cinema mode and input gate ([#91](https://github.com/toeck98/QouchPotato/issues/91)) ([9b21f20](https://github.com/toeck98/QouchPotato/commit/9b21f20593fce7e0bf0340edc38b2e0c1145f344))
+* **launcher:** trailer layer, preview state, sound toggle ([#90](https://github.com/toeck98/QouchPotato/issues/90)) ([7c5f8e6](https://github.com/toeck98/QouchPotato/commit/7c5f8e6e4a9917c7d43ad1d01482c25242216bc8))
+* **metadata:** tmdb, kinocheck, igdb clients ([#80](https://github.com/toeck98/QouchPotato/issues/80)) ([261601e](https://github.com/toeck98/QouchPotato/commit/261601ef1035464dabe6fc14898994f5165c66f7))
+* **music:** backend and state ([#98](https://github.com/toeck98/QouchPotato/issues/98)) ([1887a55](https://github.com/toeck98/QouchPotato/commit/1887a5582b06b1440aaec7640536a5503dfeec45))
+* **net:** optional tls listener with hot reload ([#79](https://github.com/toeck98/QouchPotato/issues/79)) ([4b29d77](https://github.com/toeck98/QouchPotato/commit/4b29d770ecd3e9404e990bca5a6f995aa09adb73))
+* **remote:** library, accounts and steam switch in pwa ([#78](https://github.com/toeck98/QouchPotato/issues/78)) ([70502a4](https://github.com/toeck98/QouchPotato/commit/70502a465f15888facd9814b3c741863e9875142))
+* **remote:** trailer status and overrides ([#92](https://github.com/toeck98/QouchPotato/issues/92)) ([6735278](https://github.com/toeck98/QouchPotato/commit/67352782e829589c311eaee5688e165374c11de2))
+* **steam:** guided account switch ([#76](https://github.com/toeck98/QouchPotato/issues/76)) ([765632f](https://github.com/toeck98/QouchPotato/commit/765632fbaa2f2d35f6473cbccf2a968f59b506fd))
+* **steam:** web api, store metadata, steamgriddb ([#75](https://github.com/toeck98/QouchPotato/issues/75)) ([a9fa5f8](https://github.com/toeck98/QouchPotato/commit/a9fa5f8678e7d70be29997adf69b06298515a4a3))
+* **trailers:** store, fetchers and 4K pipeline ([#81](https://github.com/toeck98/QouchPotato/issues/81)) ([916007a](https://github.com/toeck98/QouchPotato/commit/916007a8e5d023a7e5533cc70e9cb66b457084ce))
+* **trailers:** sync, priorities P0-P4, multi-account gc ([#86](https://github.com/toeck98/QouchPotato/issues/86)) ([9d23d1d](https://github.com/toeck98/QouchPotato/commit/9d23d1d172666b3a4d8029e6cfd98f904ad4dd4e))
+
+
+### Documentation
+
+* **adr:** YouTube Music backend ([#97](https://github.com/toeck98/QouchPotato/issues/97)) ([deb9cad](https://github.com/toeck98/QouchPotato/commit/deb9cad2451b12bae3ed8cb121fdabbec00783f8))
+
 ## [0.2.10](https://github.com/toeck98/QouchPotato/compare/v0.2.9...v0.2.10) (2026-12-24)
 
 
