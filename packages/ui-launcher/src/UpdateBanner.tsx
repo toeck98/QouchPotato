@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { ChevronDown, ChevronUp, Download, TriangleAlert } from "lucide-react";
 import { hasAvailableUpdate, SafeMarkdown, type UseUpdates } from "@qouchpotato/ui-core";
@@ -21,9 +22,10 @@ export function ConfirmInstallDialog({ onConfirm, onCancel }: ConfirmInstallDial
     focusSelf();
     setFocus("UPDATE_CONFIRM_CANCEL");
   }, [focusSelf]);
-  return (
+  // Rendered at <body>: the banner is part of the pixel-shifted HUD, whose transform would trap `position: fixed`.
+  return createPortal(
     <FocusContext.Provider value={focusKey}>
-      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm">
+      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80">
         <div
           ref={ref}
           role="alertdialog"
@@ -57,7 +59,8 @@ export function ConfirmInstallDialog({ onConfirm, onCancel }: ConfirmInstallDial
           </div>
         </div>
       </div>
-    </FocusContext.Provider>
+    </FocusContext.Provider>,
+    document.body,
   );
 }
 

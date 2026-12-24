@@ -172,7 +172,7 @@ export function BluetoothPage({
 
   return (
     <FocusContext.Provider value={focusKey}>
-      <div ref={ref} className="fixed inset-0 z-40 flex flex-col gap-[2rem] bg-[#05060a] p-[2.5rem]">
+      <div ref={ref} className="fixed inset-0 z-40 flex flex-col gap-[2rem] bg-[#05060a] qp-page">
         {/* Header */}
         <header className="flex items-center justify-between gap-[1.5rem]">
           <div className="flex items-center gap-[1.4rem]">

@@ -68,7 +68,8 @@ export function errorMessageFromBody(status: number, body: unknown): string {
   return `HTTP ${status}`;
 }
 
-async function readJson(res: Response): Promise<unknown> {
+/** JSON body of a response, `undefined` if it is empty or not JSON. */
+export async function readJsonBody(res: Response): Promise<unknown> {
   try {
     const text = await res.text();
     return text ? (JSON.parse(text) as unknown) : undefined;
@@ -77,10 +78,23 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
+/** Typed error of a non-2xx daemon response. */
+export function httpErrorFrom(status: number, body: unknown): DaemonHttpError {
+  const code = (body as { error?: unknown } | null | undefined)?.error;
+  return new DaemonHttpError(status, nonBlank(code) ? code : undefined, errorMessageFromBody(status, body), body);
+}
+
+/** Text to show for a failed call: the daemon's own (German) message, else the generic „unreachable“ text. */
+export function daemonErrorMessage(e: unknown): string {
+  return e instanceof DaemonHttpError ? e.message : DAEMON_UNREACHABLE;
+}
+
 export type DaemonHttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
 export interface DaemonRequestOptions {
   body?: unknown;
+  /** Additional request headers, e.g. `If-None-Match`. */
+  headers?: Readonly<Record<string, string>>;
   signal?: AbortSignal;
   /** Abort after this many ms (`0` = no timeout; default: the client's `timeoutMs`). */
   timeoutMs?: number;
@@ -118,7 +132,7 @@ export class DaemonHttp {
 
   /**
    * Low-level call returning the raw `Response` (non-2xx responses resolve). GETs send exactly
-   * `{ headers?: Authorization, signal }`; DELETEs add `method` (no body, no content type – Fastify rejects empty
+   * `{ headers?: Authorization + options.headers, signal }`; DELETEs add `method` (no body, no content type – Fastify rejects empty
    * JSON bodies); requests with a body add `method` and the JSON content type.
    */
   async raw(method: DaemonHttpMethod, path: string, options: DaemonRequestOptions = {}): Promise<Response> {
@@ -136,14 +150,15 @@ export class DaemonHttp {
       }, timeoutMs);
     }
     this.inflight.add(entry);
+    const headers = { ...options.headers, ...authHeaders(this.token) };
     const init: RequestInit =
       method === "GET"
-        ? { ...(this.token ? { headers: authHeaders(this.token) } : {}), signal: entry.controller.signal }
+        ? { ...(Object.keys(headers).length > 0 ? { headers } : {}), signal: entry.controller.signal }
         : method === "DELETE"
-          ? { method, headers: authHeaders(this.token), signal: entry.controller.signal }
+          ? { method, headers, signal: entry.controller.signal }
           : {
               method,
-              headers: { "Content-Type": "application/json", ...authHeaders(this.token) },
+              headers: { "Content-Type": "application/json", ...headers },
               body: JSON.stringify(options.body ?? {}),
               signal: entry.controller.signal,
             };
@@ -164,16 +179,8 @@ export class DaemonHttp {
   /** JSON request; non-2xx → {@link DaemonHttpError}, network → {@link DaemonUnreachableError}. */
   async request<T = unknown>(method: DaemonHttpMethod, path: string, options: DaemonRequestOptions = {}): Promise<T> {
     const res = await this.raw(method, path, { ...options, timeoutMs: options.timeoutMs ?? this.timeoutMs });
-    const body = await readJson(res);
-    if (!res.ok) {
-      const code = (body as { error?: unknown } | undefined)?.error;
-      throw new DaemonHttpError(
-        res.status,
-        nonBlank(code) ? code : undefined,
-        errorMessageFromBody(res.status, body),
-        body,
-      );
-    }
+    const body = await readJsonBody(res);
+    if (!res.ok) throw httpErrorFrom(res.status, body);
     return body as T;
   }
 

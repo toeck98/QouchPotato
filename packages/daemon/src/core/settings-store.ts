@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   SETTINGS_SCHEMA_VERSION,
   type Settings,
+  type SettingsPatch,
   SETTINGS_SECTIONS,
   defaultSettings,
   settingsSchema,
@@ -147,6 +148,11 @@ export interface SettingsStoreOptions {
   fs?: SettingsFs;
   platform?: NodeJS.Platform;
   migrations?: Readonly<Record<number, SettingsMigration>>;
+  /**
+   * Appliance-specific defaults (e.g. the `ui` section of the YAML config), used for everything the settings file
+   * does not contain. Persisted values always win; the first write stores the complete settings.
+   */
+  defaults?: SettingsPatch;
   /** Failures of debounced background writes (explicit `flush()` calls reject instead). */
   onError?: (error: unknown) => void;
   now?: () => Date;
@@ -173,7 +179,8 @@ export class SettingsStore {
   private readonly migrations: Readonly<Record<number, SettingsMigration>>;
   private readonly onError: (error: unknown) => void;
   private readonly now: () => Date;
-  private current: DeepReadonly<Settings> = deepFreeze(defaultSettings());
+  private readonly defaults: DeepReadonly<Settings>;
+  private current: DeepReadonly<Settings>;
   private readonly listeners = new Set<SettingsListener>();
   private loading: Promise<string[]> | null = null;
   private dirty = false;
@@ -192,6 +199,8 @@ export class SettingsStore {
     this.migrations = options.migrations ?? SETTINGS_MIGRATIONS;
     this.onError = options.onError ?? (() => {});
     this.now = options.now ?? (() => new Date());
+    this.defaults = deepFreeze(settingsSchema.parse(deepMerge(defaultSettings(), options.defaults ?? {})));
+    this.current = this.defaults;
   }
 
   /** Current settings (deeply frozen). */
@@ -244,13 +253,14 @@ export class SettingsStore {
       warnings.push(`${this.file}: ${(e as Error).message}; using defaults`);
       return warnings;
     }
-    const parsed = settingsSchema.safeParse(migrated.data);
+    const data = deepMerge(this.defaults, migrated.data) as Record<string, unknown>;
+    const parsed = settingsSchema.safeParse(data);
     let next: Settings;
     if (parsed.success) {
       next = parsed.data;
     } else {
       await this.backup("invalid", warnings);
-      next = this.salvage(migrated.data, warnings);
+      next = this.salvage(data, warnings);
     }
     this.current = deepFreeze(next);
     if (migrated.migrated || !parsed.success) {
@@ -269,7 +279,7 @@ export class SettingsStore {
       if (r.success) {
         out[section] = r.data;
       } else {
-        out[section] = settingsSchema.shape[section].parse(undefined);
+        out[section] = this.defaults[section];
         const issues = toIssues(r.error, [section]).map((i) => `${i.path}: ${i.message}`);
         warnings.push(`settings section "${section}" reset to defaults (${issues.join("; ")})`);
       }

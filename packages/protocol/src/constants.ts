@@ -149,3 +149,47 @@ export const DEFAULT_VPN_COUNTRIES: readonly string[] = [
 
 /** Fallback Hyperion effects while the daemon has not reported `ambilight.effects` (yet). */
 export const DEFAULT_AMBILIGHT_EFFECTS: readonly string[] = ["Knight Rider", "Rainbow Swirl"];
+
+// ---------------------------------------------------------------------------
+// Media catalog (launcher shell v2); schemas and DTO types live in `catalog.ts`
+// ---------------------------------------------------------------------------
+
+export const CATALOG_PROVIDERS = ["jellyfin", "steam", "twitch", "ytmusic"] as const;
+export type CatalogProviderId = (typeof CATALOG_PROVIDERS)[number];
+
+/** Browsable launcher sections (`GET /api/v1/catalog/:section`, `settings.ui.default_section`). */
+export const CATALOG_SECTIONS = ["home", "movies", "series", "games", "live", "music", "photos"] as const;
+export type CatalogSection = (typeof CATALOG_SECTIONS)[number];
+
+export const CATALOG_ITEM_KINDS = ["movie", "episode", "series", "game", "stream", "playlist", "track"] as const;
+export type CatalogItemKind = (typeof CATALOG_ITEM_KINDS)[number];
+
+export const CATALOG_ROW_LAYOUTS = ["poster", "landscape", "hero", "square"] as const;
+export type CatalogRowLayout = (typeof CATALOG_ROW_LAYOUTS)[number];
+
+export const CATALOG_ACTIONS = ["play", "resume", "restart", "details"] as const;
+export type CatalogAction = (typeof CATALOG_ACTIONS)[number];
+
+/** Well-known `CatalogItem.badges`; the field accepts further strings, clients render unknown ones as plain text. */
+export const CATALOG_BADGES = [
+  "4K",
+  "HDR10",
+  "DV",
+  "ATMOS",
+  "TRUEHD",
+  "CONTROLLER_FULL",
+  "CONTROLLER_PARTIAL",
+  "INSTALLED",
+  "UPDATE_PENDING",
+  "LIVE",
+  "HEURISTIC",
+] as const;
+export type CatalogBadge = (typeof CATALOG_BADGES)[number];
+
+/**
+ * `EVENT.name`: cached catalog content is outdated, payload `{ provider?: CatalogProviderId, profile?: string }`
+ * (an omitted field means "all"). Clients re-fetch the sections they currently show.
+ */
+export const CATALOG_INVALIDATED_EVENT = "catalog_invalidated";
+/** `EVENT.name`: the list of viewer profiles (or the active one) changed. */
+export const PROFILES_UPDATED_EVENT = "profiles_updated";

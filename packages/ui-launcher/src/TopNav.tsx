@@ -1,0 +1,67 @@
+import { memo } from "react";
+import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
+import { SlidersHorizontal, UserRound } from "lucide-react";
+import { NAV_ITEMS, type NavTarget } from "./catalog-ui";
+import { Clock } from "./Clock";
+import { Focusable } from "./Focusable";
+
+export const navKeyOf = (target: NavTarget): string => `NAV_${target}`;
+
+export interface TopNavProps {
+  active: NavTarget;
+  onNavigate: (target: NavTarget) => void;
+  onQuickSettings: () => void;
+}
+
+/** Main navigation, quick settings, profile and clock. Static on screen, hence part of the pixel-shifted HUD. */
+export const TopNav = memo(function TopNav({ active, onNavigate, onQuickSettings }: TopNavProps) {
+  const { ref, focusKey } = useFocusable<object, HTMLElement>({
+    focusKey: "TOPNAV",
+    // Coming from below always lands on the current section, not on the entry visited last.
+    preferredChildFocusKey: navKeyOf(active),
+    saveLastFocusedChild: false,
+  });
+  return (
+    <FocusContext.Provider value={focusKey}>
+      <header ref={ref} className="qp-hud qp-page-x relative z-10 flex items-center justify-between gap-[2rem]">
+        <div className="flex items-center gap-[2.4rem]">
+          <div className="text-[2.2rem] font-black tracking-tight text-slate-300">
+            Qouch<span className="text-indigo-400">Potato</span>
+          </div>
+          <nav aria-label="Hauptnavigation" className="flex items-center gap-[0.4rem]">
+            {NAV_ITEMS.map(({ id, label }) => (
+              <Focusable
+                key={id}
+                focusKey={navKeyOf(id)}
+                onPress={() => onNavigate(id)}
+                current={id === active}
+                className={`rounded-full px-[1.2rem] py-[0.6rem] text-[1.4rem] font-semibold ${id === active ? "bg-white/15" : "text-slate-400"}`}
+              >
+                {label}
+              </Focusable>
+            ))}
+          </nav>
+        </div>
+        <div className="flex items-center gap-[1.4rem] text-slate-300">
+          <Focusable
+            focusKey="BTN_QUICK_SETTINGS"
+            onPress={onQuickSettings}
+            label="Schnelleinstellungen"
+            className="rounded-full bg-white/10 p-[0.8rem]"
+          >
+            <SlidersHorizontal className="h-[1.7rem] w-[1.7rem]" aria-hidden="true" />
+          </Focusable>
+          {/* Placeholder until viewer profiles exist; not focusable because there is nothing to choose yet. */}
+          <span
+            data-testid="profile-slot"
+            aria-hidden="true"
+            className="flex h-[3.2rem] w-[3.2rem] items-center justify-center rounded-full bg-white/10"
+          >
+            <UserRound className="h-[1.8rem] w-[1.8rem]" />
+          </span>
+          <Clock className="min-w-[6.5rem] text-right text-[2.2rem] font-bold tabular-nums" />
+        </div>
+      </header>
+    </FocusContext.Provider>
+  );
+});

@@ -204,7 +204,16 @@ describe("Contracts: config ↔ apps / deploy", () => {
       const diag = await (await fetch(`${info.url}/api/v1/diagnostics`, auth)).json();
       expect(protocol.diagnosticsResponseSchema.safeParse(diag).success).toBe(true);
       const settings = await (await fetch(`${info.url}/api/v1/settings`, auth)).json();
-      expect(protocol.settingsResponseSchema.parse(settings)).toEqual({ ok: true, settings: defaultSettings() });
+      // Built-in defaults plus the `ui` start values of config/default.yaml (only the overscan margin differs).
+      const defaults = defaultSettings();
+      expect(protocol.settingsResponseSchema.parse(settings)).toEqual({
+        ok: true,
+        settings: { ...defaults, ui: { ...defaults.ui, safe_area_pct: 3 } },
+      });
+      const rawCatalog = await (await fetch(`${info.url}/api/v1/catalog/home`, auth)).json();
+      const catalog = protocol.catalogResponseSchema.parse(rawCatalog);
+      expect(catalog).toEqual(rawCatalog);
+      expect(catalog.rows).toEqual([]); // no provider is connected yet
     } finally {
       await daemon.stop();
     }

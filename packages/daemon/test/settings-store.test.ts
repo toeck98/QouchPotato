@@ -53,7 +53,16 @@ describe("defaults & schema", () => {
       deferred_version: null,
       last_check_at: null,
     });
-    expect(v.ui).toEqual({ language: "de", animations: "full", safe_area_pct: 0, pixel_shift_enabled: true });
+    expect(v.ui).toEqual({
+      language: "de",
+      animations: "full",
+      safe_area_pct: 0,
+      pixel_shift_enabled: true,
+      pixel_shift_px: 4,
+      pixel_shift_interval_min: 3,
+      max_ui_luminance_pct: 80,
+      default_section: "home",
+    });
     expect(v.jellyfin).toEqual({ enabled: false, server_url: "", player_mode: "auto", active_profile_id: null });
     expect(v.immich).toMatchObject({ enabled: false, album_ids: [], memories_enabled: true });
     expect(v.music).toEqual({ enabled: false, resume_on_return: "ask", on_game: "pause" });
@@ -68,6 +77,38 @@ describe("defaults & schema", () => {
     const s = make();
     expect(await s.load()).toEqual([]);
     expect(s.get().ui).toMatchObject({ language: "en", animations: "full" });
+  });
+});
+
+describe("appliance defaults (config section ui)", () => {
+  const defaults = { ui: { safe_area_pct: 3, pixel_shift_px: 6 } };
+
+  it("apply without a settings file and are not written on their own", async () => {
+    const s = make({ defaults });
+    expect(s.get().ui).toEqual({ ...defaultSettings().ui, ...defaults.ui });
+    expect(await s.load()).toEqual([]);
+    expect(s.get().ui).toEqual({ ...defaultSettings().ui, ...defaults.ui });
+    expect(s.pendingWrite).toBe(false);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("only fill what the file does not contain: persisted values win, even if they equal the built-in default", async () => {
+    writeRaw({ schema_version: 1, ui: { safe_area_pct: 0, language: "en" } });
+    const s = make({ defaults });
+    expect(await s.load()).toEqual([]);
+    expect(s.get().ui).toMatchObject({ safe_area_pct: 0, language: "en", pixel_shift_px: 6 });
+    expect(s.pendingWrite).toBe(false);
+  });
+
+  it("a broken section falls back to the appliance defaults", async () => {
+    writeRaw({ schema_version: 1, ui: { language: "fr" } });
+    const s = make({ defaults });
+    expect((await s.load()).join("\n")).toMatch(/section "ui" reset to defaults/);
+    expect(s.get().ui).toEqual({ ...defaultSettings().ui, ...defaults.ui });
+  });
+
+  it("invalid defaults are a programming error", () => {
+    expect(() => make({ defaults: { ui: { pixel_shift_px: 99 } } })).toThrow();
   });
 });
 
@@ -137,7 +178,7 @@ describe("patch", () => {
     const s = make();
     await s.load();
     const r = await s.patch({ ui: { language: "en" }, immich: { album_ids: ["a", "b"] } });
-    expect(r.ui).toEqual({ language: "en", animations: "full", safe_area_pct: 0, pixel_shift_enabled: true });
+    expect(r.ui).toEqual({ ...defaultSettings().ui, language: "en" });
     expect(r.immich.album_ids).toEqual(["a", "b"]);
     // arrays are replaced, nullable fields accept null
     await s.patch({ immich: { album_ids: ["c"] }, updates: { deferred_version: "1.2.3" } });

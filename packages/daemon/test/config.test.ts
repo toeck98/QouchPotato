@@ -9,6 +9,7 @@ import {
   deepMerge,
   loadConfig,
   parseConfig,
+  uiSettingsDefaults,
 } from "../src/index.js";
 
 let dir: string;
@@ -258,6 +259,60 @@ describe("Config: media section", () => {
     // an already complete media section is preserved verbatim
     const custom = { ...full.media, poll_interval_ms: 777 };
     expect(applyConfigDefaults({ ...legacy, media: custom }).media).toEqual(custom);
+  });
+});
+
+describe("Config: ui section (launcher shell defaults)", () => {
+  const UI_DEFAULTS = {
+    safe_area_pct: 3,
+    animations: "full",
+    default_section: "home",
+    oled_protection: { pixel_shift_px: 4, pixel_shift_interval_min: 3, max_ui_luminance_pct: 80 },
+  };
+
+  it("default.yaml documents exactly the schema defaults; configs without the section stay valid", () => {
+    expect(loadConfig().ui).toEqual(UI_DEFAULTS);
+    const raw = structuredClone(loadConfig()) as unknown as Record<string, unknown>;
+    delete raw["ui"];
+    expect(parseConfig(raw).ui).toEqual(UI_DEFAULTS);
+    raw["ui"] = { oled_protection: { pixel_shift_px: 0 } };
+    expect(parseConfig(raw).ui).toEqual({
+      ...UI_DEFAULTS,
+      oled_protection: { ...UI_DEFAULTS.oled_protection, pixel_shift_px: 0 },
+    });
+  });
+
+  it("applyConfigDefaults fills a missing or partial ui section of hand-built configs", () => {
+    const { ui: _omitted, ...legacy } = loadConfig();
+    expect(applyConfigDefaults(legacy).ui).toEqual(UI_DEFAULTS);
+    expect(applyConfigDefaults({ ...legacy, ui: { animations: "reduced" } }).ui).toEqual({
+      ...UI_DEFAULTS,
+      animations: "reduced",
+    });
+  });
+
+  it("uiSettingsDefaults flattens the section into settings.ui fields", () => {
+    expect(uiSettingsDefaults(loadConfig().ui)).toEqual({
+      safe_area_pct: 3,
+      animations: "full",
+      default_section: "home",
+      pixel_shift_px: 4,
+      pixel_shift_interval_min: 3,
+      max_ui_luminance_pct: 80,
+    });
+  });
+
+  it.each([
+    ["safe_area_pct above 15", "ui:\n  safe_area_pct: 16\n", /ui\.safe_area_pct/],
+    ["an unknown section", "ui:\n  default_section: settings\n", /ui\.default_section/],
+    [
+      "a pixel shift above 16",
+      "ui:\n  oled_protection:\n    pixel_shift_px: 17\n",
+      /ui\.oled_protection\.pixel_shift_px/,
+    ],
+    ["unknown keys", "ui:\n  theme: light\n", /theme/],
+  ])("rejects %s", (label, yaml, pattern) => {
+    expect(() => loadConfig({ path: write(`ui-bad-${label.replace(/\W/g, "-")}.yaml`, yaml) })).toThrowError(pattern);
   });
 });
 

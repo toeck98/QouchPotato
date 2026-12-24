@@ -172,6 +172,19 @@ media:
     device_name: "QouchPotato" # optionaler Filter für /Sessions (DeviceName/Client)
 
 # ---------------------------------------------------------------------------
+# Launcher-Oberfläche: Startwerte für „Einstellungen → Anzeige & OLED-Schutz“.
+# Sobald dort etwas geändert wird, gelten die im Launcher gespeicherten Werte.
+# ---------------------------------------------------------------------------
+ui:
+  safe_area_pct: 3 # Abstand zum Bildschirmrand in Prozent (Overscan), 0–15
+  animations: full # full | reduced
+  default_section: home # home | movies | series | games | live | music | photos
+  oled_protection:
+    pixel_shift_px: 4 # maximale Verschiebung statischer Elemente, 0–16 (0 = aus)
+    pixel_shift_interval_min: 3 # Minuten zwischen zwei Positionen, 1–30
+    max_ui_luminance_pct: 80 # hellste UI-Farbe in Prozent, 50–100
+
+# ---------------------------------------------------------------------------
 # Self-Update (GitHub Releases). Zeitplan & Auto-Installation: Einstellungen → updates.*
 # policy: enabled (prüfen + installieren) | check_only (nur prüfen) | disabled (aus)
 # repo: nur "owner/name" – niemals eine URL.

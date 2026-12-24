@@ -5,6 +5,7 @@ export * from "./json-patch.js";
 export * from "./state.js";
 export * from "./capabilities.js";
 export * from "./settings.js";
+export * from "./catalog.js";
 export * from "./diagnostics.js";
 export * from "./commands.js";
 export * from "./ws.js";

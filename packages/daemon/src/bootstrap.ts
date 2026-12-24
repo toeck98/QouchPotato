@@ -17,6 +17,7 @@ import {
   loadConfig,
   type QouchPotatoConfig,
   type QouchPotatoConfigInput,
+  uiSettingsDefaults,
 } from "./config/index.js";
 import {
   applySecretsToConfig,
@@ -99,7 +100,8 @@ import {
   WindowsBluetoothAdapter,
   type BluetoothAdapter,
 } from "./services/bluetooth.js";
-import { CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
+import { CatalogService } from "./services/catalog/catalog-service.js";
+import { CEC_KEY_PREFIX, CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
 import { HyperionAmbilightService, type HyperionTransport } from "./services/hyperion-ambilight.js";
 import {
@@ -137,6 +139,9 @@ import type { AppId } from "./state/types.js";
  *   URL need the token up front. Without `resolvedApiToken` it keeps the PR 03 precedence
  *   (`QOUCHPOTATO_API_TOKEN` > `server.auth_token` > `<dataDir>/secrets/api-token`).
  */
+
+/** Yellow colour button as reported by cec-client (and used in `keymaps.global_intercept_keys`). */
+const CEC_YELLOW_KEY = `${CEC_KEY_PREFIX}F4_YELLOW`;
 
 export interface DaemonLogger {
   info(message: string): void;
@@ -322,6 +327,8 @@ export interface QouchPotatoDaemon {
   readonly mediaSigner: MediaUrlSigner;
   /** Image provider registry + disk cache (`<dataDir>/cache/images`). */
   readonly imageProxy: ImageProxy;
+  /** Media catalog behind `/api/v1/catalog/*`; media integrations register their providers here. */
+  readonly catalog: CatalogService;
   /** Idle time + inhibitors (single source of truth for auto-update / ambient gating). */
   readonly activity: ActivityTracker;
   /** Privileged broker client (`null`: none for this install mode / platform). */
@@ -517,6 +524,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     options.settingsStore ??
     new SettingsStore({
       file: path.join(installContext.dirs.state, SETTINGS_FILE_NAME),
+      defaults: { ui: uiSettingsDefaults(config.ui) },
       ...(options.settingsDebounceMs !== undefined ? { debounceMs: options.settingsDebounceMs } : {}),
       onError: (e) => log.warn(`[settings] saving failed: ${errMsg(e)}`),
     });
@@ -533,6 +541,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...options.imageProxyOptions,
     cacheDir: memoryOnly ? null : installContext.dirs.cacheImages,
   });
+  const catalog = new CatalogService({ log });
 
   const state = new StateStore({
     // `countries` drives the UIs' country pickers (no hardcoded copies that drift from the config).
@@ -782,6 +791,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       pairing,
       mediaSigner,
       imageProxy,
+      catalog,
       capabilityProbe: capabilities,
       updates,
       // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
@@ -893,7 +903,19 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     }
   };
   inputRouter.on("action", onAction);
-  cec.on("action", onAction);
+  /**
+   * While the launcher is on screen, the yellow key of the TV remote opens its quick settings: the UI reacts to the
+   * `remote_key` event below, so the key must not toggle the Ambilight as well. Other sources of that action
+   * (hotkey, phone, a remapped key) are not affected.
+   */
+  const launcherHandlesKey = (action: GlobalAction, token: string): boolean =>
+    action === ACTION_TOGGLE_AMBILIGHT &&
+    token === CEC_YELLOW_KEY &&
+    state.getState().active_app === "launcher" &&
+    api.wsClientInfos().some((c) => c.protocol === 2 && c.clientKind === "launcher" && c.topics.has("events"));
+  cec.on("action", (action, token) => {
+    if (!launcherHandlesKey(action, token)) onAction(action);
+  });
   // Physical activity: CEC remote keys and native global hotkeys (API / MQTT / UI are recorded at their entry).
   cec.on("action", () => activity.recordActivity("cec"));
   // Physical TV remote → automations (Home Assistant event entity). Phones have no use for it.
@@ -1124,6 +1146,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     pairing,
     mediaSigner,
     imageProxy,
+    catalog,
     activity,
     broker,
     capabilities,
