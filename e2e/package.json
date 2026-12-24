@@ -1,0 +1,19 @@
+{
+  "name": "@qouchpotato/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser tests against a simulated daemon",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "e2e": "playwright test --project=e2e",
+    "screenshots": "playwright test --project=screenshots"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@qouchpotato/daemon": "workspace:*",
+    "@qouchpotato/protocol": "workspace:*",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.1.2"
+  }
+}

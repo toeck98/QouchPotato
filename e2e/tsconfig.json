@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["ES2023"],
+    "types": ["node"],
+    // The sources, so that the types do not need a build.
+    "paths": { "@qouchpotato/daemon": ["../packages/daemon/src/index.ts"] }
+  },
+  "include": ["**/*.ts"]
+}
