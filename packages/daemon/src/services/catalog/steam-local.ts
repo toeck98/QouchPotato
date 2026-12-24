@@ -198,6 +198,10 @@ export class SteamLibrary {
     this.cached = null;
   }
 
+  isHidden(appid: number): boolean {
+    return this.options.config.hide_appids.includes(appid);
+  }
+
   /** File of an image reference handed out by a snapshot. */
   async imageFile(ref: string): Promise<string | null> {
     // After a restart (or a rescan) the reference may not be known yet.

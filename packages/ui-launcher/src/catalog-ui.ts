@@ -22,6 +22,7 @@ const BADGE_LABELS: Readonly<Record<string, string>> = {
   CONTROLLER_FULL: "Controller",
   CONTROLLER_PARTIAL: "Controller teilweise",
   INSTALLED: "Installiert",
+  NOT_INSTALLED: "Nicht installiert",
   UPDATE_PENDING: "Update ausstehend",
   HEURISTIC: "Vorschlag",
 };
@@ -68,7 +69,9 @@ export function metaParts(item: CatalogItem): string[] {
 /** What OK on „Abspielen“, `PLAY_PAUSE` and gamepad X do; `null` if the item can only be opened. */
 export function primaryAction(item: CatalogItem): { label: string; resume?: boolean } | null {
   if (item.actions.includes("resume")) return { label: "Fortsetzen", resume: true };
-  if (item.actions.includes("play")) return { label: "Abspielen" };
+  if (item.actions.includes("play")) {
+    return { label: item.badges.includes("NOT_INSTALLED") ? "Installieren" : "Abspielen" };
+  }
   return null;
 }
 

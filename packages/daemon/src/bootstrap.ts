@@ -294,6 +294,8 @@ export interface CreateDaemonOptions {
   activityOptions?: Omit<ActivityTrackerOptions, "idleSource" | "hardSources">;
   /** Image proxy overrides (upstream fetch, DNS lookup, limits), mainly for tests. */
   imageProxyOptions?: Partial<Omit<ImageProxyOptions, "cacheDir">>;
+  /** Steam Web API, store and SteamGridDB. Simulate mode contacts none of them unless a fetch is injected. */
+  steamFetch?: typeof fetch;
   /** Jellyfin REST / WebSocket transports (tests). Simulate mode contacts no server unless a fetch is injected. */
   jellyfinFetch?: typeof fetch;
   jellyfinWebSocket?: JellyfinSocketConstructor | null;
@@ -945,6 +947,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     helper: winHelper,
     registry:
       options.steamRegistry !== undefined ? options.steamRegistry : native ? createWindowsSteamRegistry() : null,
+    online: {
+      fetch: options.steamFetch ?? (simulate ? null : globalThis.fetch),
+      cacheDir: memoryOnly ? null : installContext.dirs.cacheSteam,
+      secret: async (key) => {
+        const { value } = await resolveSecret(key, { env, store: secrets, warn: (m) => log.warn(m) });
+        if (value && hasRedaction(log)) log.addRedactedValues([value]);
+        return value;
+      },
+    },
     log,
   });
 
