@@ -140,6 +140,53 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-hacs:
+    name: Build HACS package (Home Assistant integration)
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+
+      - name: Verify manifest version
+        env:
+          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          MANIFEST_VERSION="$(jq -er '.version' custom_components/qouchpotato/manifest.json)"
+          if [ "${MANIFEST_VERSION}" != "${RELEASE_VERSION}" ] || [ "v${MANIFEST_VERSION}" != "${TAG_NAME}" ]; then
+            echo "::error::manifest.json has version ${MANIFEST_VERSION}, expected ${RELEASE_VERSION} (${TAG_NAME})"
+            exit 1
+          fi
+
+      # HACS extracts the ZIP into custom_components/qouchpotato/, so the files must be at the ZIP root.
+      - name: Build qouchpotato-hacs.zip
+        run: |
+          set -euo pipefail
+          mkdir -p hacs-dist
+          ZIP_PATH="${PWD}/hacs-dist/qouchpotato-hacs.zip"
+          (cd custom_components/qouchpotato && zip -r -X "${ZIP_PATH}" . -x '*__pycache__*' '*.pyc')
+          unzip -Z1 "${ZIP_PATH}" > hacs-files.txt
+          cat hacs-files.txt
+          for file in manifest.json __init__.py config_flow.py translations/en.json; do
+            grep -Fxq "${file}" hacs-files.txt || { echo "::error::Missing at ZIP root: ${file}"; exit 1; }
+          done
+
+      - name: Upload HACS package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hacs-release
+          path: hacs-dist/qouchpotato-hacs.zip
+          if-no-files-found: error
+          retention-days: 7
+
   sbom:
     name: SBOM (CycloneDX)
     needs: release-please
@@ -173,7 +220,7 @@ jobs:
 
   publish:
     name: Attest, upload & publish release
-    needs: [release-please, build-windows, sbom]
+    needs: [release-please, build-windows, build-hacs, sbom]
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     permissions:
       contents: write
@@ -202,7 +249,8 @@ jobs:
           subject-path: |
             release-assets/QouchPotato-Setup-*-x64.exe
             release-assets/QouchPotato-*-win-x64.zip
-            release-assets/qouchpotato-*.zip
+            release-assets/qouchpotato-v*.zip
+            release-assets/qouchpotato-hacs.zip
             release-assets/sbom.cdx.json
 
       - name: Attach assets to draft release and publish (by release id)

@@ -1,0 +1,177 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "zeroconf_confirm": {
+        "title": "QouchPotato discovered",
+        "description": "Do you want to set up the QouchPotato appliance at {host}?"
+      },
+      "user": {
+        "title": "Connect to QouchPotato",
+        "description": "Enter the address of the QouchPotato appliance.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "tls": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or .local host name of the appliance.",
+          "port": "Port of the QouchPotato daemon, 8080 by default.",
+          "tls": "Turn this on only if the daemon is reachable through HTTPS.",
+          "verify_ssl": "Turn this off for a self-signed certificate."
+        }
+      },
+      "pair": {
+        "title": "Pair with QouchPotato",
+        "description": "Choose “Handy koppeln” in the QouchPotato launcher on the TV and enter the 6-digit code shown there.",
+        "data": {
+          "code": "Pairing code",
+          "use_token": "Use an API token instead"
+        },
+        "data_description": {
+          "code": "The 6-digit code on the TV. It is only valid for a short time.",
+          "use_token": "Advanced: enter an existing API token in the next step. The pairing code is ignored."
+        }
+      },
+      "token": {
+        "title": "Use an API token",
+        "description": "Enter an API token of the QouchPotato daemon.",
+        "data": {
+          "token": "API token"
+        },
+        "data_description": {
+          "token": "The token is stored in Home Assistant and only sent to this appliance."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Pair with QouchPotato again",
+        "description": "{name} no longer accepts the access of Home Assistant. Pair again to restore the connection. Devices and entities are kept."
+      },
+      "reconfigure": {
+        "title": "Change the connection",
+        "description": "Enter the new address of the same QouchPotato appliance.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "tls": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or .local host name of the appliance.",
+          "port": "Port of the QouchPotato daemon, 8080 by default.",
+          "tls": "Turn this on only if the daemon is reachable through HTTPS.",
+          "verify_ssl": "Turn this off for a self-signed certificate."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to QouchPotato. Check the address and that the appliance is switched on.",
+      "host_not_allowed": "The daemon does not accept this host name. Use the IP address or add the name to the allowed hosts of the daemon.",
+      "unsupported_version": "This QouchPotato version is too old for the integration. Update the appliance first.",
+      "invalid_auth": "The API token is not valid.",
+      "invalid_code": "The pairing code is wrong or has expired.",
+      "pairing_locked": "Too many pairing attempts. Wait a few minutes and request a new code on the TV.",
+      "too_many_devices": "Too many devices are paired. Remove one in the QouchPotato settings first."
+    },
+    "abort": {
+      "already_configured": "This appliance is already configured.",
+      "already_in_progress": "This appliance is already being set up.",
+      "invalid_discovery": "The discovered device did not report its identity.",
+      "reauth_successful": "The appliance was paired again.",
+      "reconfigure_successful": "The connection was changed.",
+      "wrong_instance": "A different QouchPotato appliance answered at this address."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "QouchPotato options",
+        "data": {
+          "turn_off_mode": "Turn off action",
+          "volume_mode": "Volume control",
+          "wol_mac": "MAC address for Wake-on-LAN"
+        },
+        "data_description": {
+          "turn_off_mode": "What happens when Home Assistant turns the appliance off.",
+          "volume_mode": "How Home Assistant changes the volume.",
+          "wol_mac": "Used to switch the appliance on. Leave empty to turn this off."
+        }
+      }
+    },
+    "error": {
+      "invalid_mac": "This is not a valid MAC address."
+    }
+  },
+  "selector": {
+    "turn_off_mode": {
+      "options": {
+        "tv_standby": "Switch the TV to standby",
+        "suspend": "Suspend the appliance",
+        "poweroff": "Shut the appliance down"
+      }
+    },
+    "volume_mode": {
+      "options": {
+        "keys": "Volume keys",
+        "none": "No volume control"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection": {
+        "name": "Connection"
+      },
+      "broker_problem": {
+        "name": "Broker service"
+      },
+      "helper_problem": {
+        "name": "Windows helper"
+      }
+    },
+    "update": {
+      "update": {
+        "name": "Software",
+        "state_attributes": {
+          "phase": {
+            "name": "Phase"
+          },
+          "install_mode": {
+            "name": "Installation type"
+          },
+          "install_pending": {
+            "name": "Installation pending"
+          },
+          "last_result": {
+            "name": "Last result"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Cannot connect to QouchPotato."
+    },
+    "invalid_auth": {
+      "message": "QouchPotato does not accept the API token anymore."
+    },
+    "wrong_instance": {
+      "message": "A different QouchPotato appliance answered at the configured address."
+    },
+    "update_refused": {
+      "message": "QouchPotato refused to install the update: {reason}"
+    }
+  },
+  "issues": {
+    "protocol_gap": {
+      "title": "{name} and its integration do not fit together",
+      "description": "The appliance speaks protocol version {daemon_protocol}, the integration version {integration_protocol}. Update both the appliance and the QouchPotato integration in HACS."
+    },
+    "mqtt_duplicate": {
+      "title": "{name} is set up twice",
+      "description": "The same appliance is also available through MQTT discovery. Turn off MQTT in the QouchPotato settings or remove this integration, otherwise all its entities exist twice."
+    }
+  }
+}

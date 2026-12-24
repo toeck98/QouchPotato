@@ -222,6 +222,17 @@ media:
 
 **Home Assistant (MQTT)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem Präfix `homeassistant`.
 
+**Home Assistant (HACS-Integration)** – zeigt neue QouchPotato-Versionen als Update-Entität an, installiert sie auf Knopfdruck
+und meldet Verbindung, Broker-Dienst und Windows-Helper als Diagnose-Sensoren. Benötigt Home Assistant 2026.3 oder neuer.
+
+1. _Installieren:_ In HACS `https://github.com/toeck98/QouchPotato` als benutzerdefiniertes Repository (Typ „Integration“)
+   hinzufügen, **QouchPotato** herunterladen und Home Assistant neu starten.
+2. _Koppeln:_ Der HTPC erscheint per mDNS (`_qouchpotato._tcp`) unter _Einstellungen → Geräte & Dienste_; sonst
+   _Integration hinzufügen → QouchPotato_ wählen und Adresse und Port (`8080`) eingeben. Danach im
+   Launcher „Handy koppeln“ wählen und den 6-stelligen Code eingeben (alternativ ein vorhandenes API-Token).
+3. _Entfernen:_ Den Eintrag unter _Geräte & Dienste_ löschen, danach QouchPotato in HACS entfernen und Home Assistant neu
+   starten. Das Gerät zusätzlich im Launcher unter „Handy koppeln“ entfernen, damit das Token ungültig wird.
+
 ## Sicherheit & Hinweise
 
 - **Nur im LAN betreiben**, niemals ins Internet exponieren. Der Daemon lauscht standardmäßig auf `0.0.0.0:8080`.
@@ -308,6 +319,13 @@ support snapshot: `GET /api/v1/diagnostics` (secret names only, redacted errors)
 `instance_id`, and `/ws` negotiation via `HELLO` → `HELLO_ACK` → `SUBSCRIBE` → `SNAPSHOT`/`PATCH` (clients without
 `HELLO` keep the v1 `STATE_UPDATED` stream).
 Run it on your LAN only — see [SECURITY.md](SECURITY.md).
+
+**Home Assistant integration (HACS):** shows new QouchPotato releases as an update entity, installs them on request and
+reports the connection and the native Windows components as diagnostic sensors. Requires Home Assistant 2026.3 or newer.
+_Install:_ add this repository to HACS as a custom repository (type "Integration"), download **QouchPotato** and restart
+Home Assistant. The appliance is discovered through mDNS, or add the integration manually with its address and port
+(`8080`); then choose “Handy koppeln” in the launcher and enter the 6-digit code (or use an existing API token). _Remove:_ delete the entry under _Devices &
+services_, remove QouchPotato from HACS, restart Home Assistant and revoke the paired device in QouchPotato.
 
 **Breaking change (secure defaults):** authentication is always on. Precedence: `QOUCHPOTATO_API_TOKEN` >
 `server.auth_token` > a random 256-bit token generated on first start and stored with mode `0600` at

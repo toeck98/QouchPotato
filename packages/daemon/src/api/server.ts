@@ -1334,16 +1334,20 @@ export class DaemonApiServer {
     const limited = (
       group: "power" | "input" | "bluetooth" | "settings" | "pairing" | "images",
     ): RouteShorthandOptions => (limiters ? { onRequest: limiters[group] } : {});
-    // Liveness probe (watchdogs, deploy scripts): always public, reveals nothing about the appliance state.
+    // Liveness probe (watchdogs, deploy scripts) and identity check of the Home Assistant config flow: always
+    // public. Same facts as the mDNS TXT record (instance id, version, protocol), nothing about the appliance state.
     app.get(HEALTH_PATH, async () => ({
       ok: true,
       status: "ok",
+      version: this.identity.version,
+      instance_id: this.identity.instanceId,
+      protocol_version: PROTOCOL_VERSION,
       uptime_sec: Math.floor((Date.now() - this.startedAt) / 1000),
     }));
 
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
-    // Authenticated like every /api/v1/* route: the instance id must not leak to unpaired devices.
+    // Authenticated like every /api/v1/* route: install mode, platform and features are not for unpaired devices.
     app.get("/api/v1/capabilities", async () => this.resolveCapabilities());
 
     app.post("/api/v1/apps/launch", async (req) => {
