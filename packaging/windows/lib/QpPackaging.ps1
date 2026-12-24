@@ -98,6 +98,14 @@ function Get-QpPortableZipName {
     return ('QouchPotato-{0}-win-x64.zip' -f $Version)
 }
 
+function Get-QpKoffiProbe {
+    # For "node.exe -e <probe> <path of the daemon's main.js>": koffi loads from there and can call Windows. Without it
+    # the daemon starts, but controls no window, sends no key and keeps its secrets unencrypted.
+    return "const koffi = require('module').createRequire(process.argv[1])('koffi');" +
+        "const id = koffi.load('kernel32.dll').func('uint32 __stdcall GetCurrentThreadId()')();" +
+        "console.log(id > 0 ? 'koffi ok' : 'koffi failed');"
+}
+
 function Get-QpRequiredAppFiles {
     # Files every installer source tree (QP_SOURCE_DIR) must contain; checked by publish.ps1 and build-installer.ps1.
     return @(
@@ -110,6 +118,8 @@ function Get-QpRequiredAppFiles {
     'packages\ui-launcher\dist\index.html',
     'packages\ui-remote\dist\index.html',
     'node_modules\fastify\package.json',
+    'node_modules\koffi\package.json',
+    'node_modules\@koromix\koffi-win32-x64\package.json',
     'bin\qp-winhelper.exe',
     'bin\qp-broker.exe',
     'bin\qp-updater.exe',

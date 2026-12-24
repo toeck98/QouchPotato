@@ -184,7 +184,7 @@ describe("Input: koffi SendInput binding", () => {
       createKoffiWin32InputApi("win32", () => {
         throw new Error("Cannot find module 'koffi'");
       }),
-    ).toThrow(/pnpm add koffi/);
+    ).toThrow(/koffi.*reinstall/);
   });
 
   it("encodes INPUT structs (x64 layout) and calls SendInput", () => {

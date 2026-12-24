@@ -201,9 +201,8 @@ interface KoffiModule {
 
 /**
  * Creates the real binding via `koffi`. `koffi` is loaded lazily and only on
- * Windows so `pnpm install`, builds and tests never need native modules on
- * Linux/CI. Install it on the target machine with `pnpm add koffi` (prebuilt
- * binaries, no compiler required).
+ * Windows, so builds and tests elsewhere never touch native modules. It is an
+ * optional dependency with prebuilt binaries and part of the installer.
  */
 export function createKoffiWin32Api(
   platform: NodeJS.Platform = process.platform,
@@ -217,7 +216,7 @@ export function createKoffiWin32Api(
     koffi = loadKoffi();
   } catch (err) {
     throw new Error(
-      `Optional dependency "koffi" could not be loaded; install it with "pnpm add koffi": ${(err as Error).message}`,
+      `"koffi" could not be loaded; reinstall QouchPotato or run "pnpm install": ${(err as Error).message}`,
     );
   }
   const user32 = koffi.load("user32.dll");
