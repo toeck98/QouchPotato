@@ -1634,7 +1634,7 @@ export class DaemonApiServer {
       if (this.corsOrigins !== null) reply.header("Vary", "Origin");
       if (origin !== undefined && isOriginAllowed(origin, this.corsOrigins)) {
         reply.header("Access-Control-Allow-Origin", this.corsOrigins === null ? "*" : origin);
-        reply.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+        reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
         reply.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Token");
         reply.header("Access-Control-Max-Age", "600");
       }
