@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Qp.Native.Tests;
 
@@ -52,9 +53,17 @@ public sealed class JobRunnerTests
         }
 
         var before = Pings();
-        // Two levels: the grandchild has to go as well.
-        using var outer = Start(Helper, "--run-job", Path.Combine(System32, "PING.EXE"), "-n", "120", "127.0.0.1");
-        Assert.True(await Until(() => Pings().Except(before).Any()), "the tool did not start");
+        // A real tree: dotnet starts cmd, cmd starts ping. The grandchild has to go as well.
+        var project = Path.Combine(Path.GetTempPath(), $"qp-job-{Guid.NewGuid():N}.proj");
+        await File.WriteAllTextAsync(
+            project,
+            """<Project><Target Name="Run"><Exec Command="ping -n 120 127.0.0.1" /></Target></Project>""");
+        using var outer = Start(DotnetHost(), "msbuild", project, "-t:Run", "-nodeReuse:false", "-noLogo");
+        // Nobody reads the output otherwise, and a full pipe would block the tool.
+        var output = outer.StandardOutput.ReadToEndAsync();
+        var started = await Until(() => Pings().Except(before).Any());
+        File.Delete(project);
+        Assert.True(started, $"the tool did not start: {(outer.HasExited ? await output : "still running")}");
         var ping = Pings().Except(before).ToArray();
 
         if (kill)
@@ -87,11 +96,15 @@ public sealed class JobRunnerTests
         return Process.Start(start)!;
     }
 
+    /// <summary>The dotnet.exe this test runs on: <c>&lt;root&gt;\shared\Microsoft.NETCore.App\&lt;version&gt;</c>.</summary>
+    private static string DotnetHost() =>
+        Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", "dotnet.exe"));
+
     private static int[] Pings() => [.. Process.GetProcessesByName("PING").Select(p => p.Id)];
 
     private static async Task<bool> Until(Func<bool> condition)
     {
-        for (var i = 0; i < 150; i++)
+        for (var i = 0; i < 600; i++)
         {
             if (condition())
             {
