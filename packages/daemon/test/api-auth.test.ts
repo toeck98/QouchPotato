@@ -358,6 +358,8 @@ describe("Configurable CORS origins", () => {
     });
     expect(res.headers["access-control-allow-origin"]).toBe("*");
     expect(res.headers.vary).toBeUndefined();
+    // Every method of the API, e.g. PUT for the music favorites.
+    expect(res.headers["access-control-allow-methods"]).toBe("GET, POST, PUT, PATCH, DELETE, OPTIONS");
   });
 
   it("echoes only matching origins and always sets Vary: Origin", async () => {
