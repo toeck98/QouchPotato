@@ -28,12 +28,22 @@ import { defaultConfig, waitFor } from "./helpers/fakes.js";
 const PAUSE_MS = 20 * 60_000;
 
 // ---------------------------------------------------------------------------
-// Mock mpv: a real Unix-domain socket speaking JSON-IPC
+// Mock mpv: a real Unix-domain socket (Windows: named pipe) speaking JSON-IPC
 // ---------------------------------------------------------------------------
 
 interface Command {
   command: unknown[];
   request_id: number;
+}
+
+/**
+ * Where the mock really listens for an `--input-ipc-server` value. That follows the host running the tests, not the
+ * platform the player under test is configured for: Node on Windows serves only named pipes, elsewhere only sockets.
+ */
+function listenPath(ipc: string, dir: string): string {
+  const pipe = ipc.startsWith("\\\\");
+  if (process.platform === "win32") return pipe ? ipc : `\\\\.\\pipe\\qp-test-${path.basename(ipc)}`;
+  return pipe ? path.join(dir, `${ipc.split("\\").at(-1)}.sock`) : ipc;
 }
 
 class MockMpvInstance {
@@ -156,8 +166,7 @@ class MockMpv {
     spawn: (command, args) => {
       if (this.failSpawn) throw new Error("spawn mpv ENOENT");
       const ipc = args.find((a) => a.startsWith("--input-ipc-server="))!.split("=")[1]!;
-      // Windows named pipes are served by a Unix socket here.
-      const socketPath = ipc.startsWith("\\\\") ? path.join(this.dir, `${ipc.split("\\").at(-1)}.sock`) : ipc;
+      const socketPath = listenPath(ipc, this.dir);
       this.paths.set(ipc, socketPath);
       const instance = new MockMpvInstance(command, [...args], socketPath, 7000 + this.instances.length);
       this.instances.push(instance);
