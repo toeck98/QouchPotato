@@ -32,3 +32,15 @@ launch_app:
       selector:
         config_entry:
           integration: qouchpotato
+
+switch_steam_account:
+  fields:
+    account:
+      required: true
+      example: Alex
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: qouchpotato

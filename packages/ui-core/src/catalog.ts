@@ -103,16 +103,19 @@ export interface PlayCatalogItemOptions {
   /** `true`: continue at the saved position, `false`: from the beginning, absent: the provider decides. */
   resume?: boolean;
   profile?: string;
+  /** The user agreed to the `confirmation` of the previous answer. */
+  confirm?: boolean;
   signal?: AbortSignal;
 }
 
 /** Starts an item. Every failure throws (`DaemonHttpError` with the daemon's message), including unknown items. */
 export function playCatalogItem(options: PlayCatalogItemOptions): Promise<CatalogPlayResult> {
-  const { client, id, resume, profile, signal } = options;
+  const { client, id, resume, profile, confirm, signal } = options;
   const body = {
     id,
     ...(resume !== undefined ? { resume } : {}),
     ...(profile !== undefined ? { profile } : {}),
+    ...(confirm !== undefined ? { confirm } : {}),
   };
   return client.http.post<CatalogPlayResult>(`${CATALOG_PATH}/play`, body, {
     timeoutMs: PLAY_TIMEOUT_MS,

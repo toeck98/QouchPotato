@@ -157,6 +157,8 @@ export const REQUEST_METHODS = [
   "updates.cancel",
   /** Params `{ id, pin? }`. */
   "jellyfin.set_active_profile",
+  /** Params `{ steam_id }`. The progress is in `state.steam_switch`. */
+  "steam.switch_account",
 ] as const;
 export type RequestMethod = (typeof REQUEST_METHODS)[number];
 

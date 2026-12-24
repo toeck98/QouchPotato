@@ -132,6 +132,9 @@
     },
     "launch_app": {
       "service": "mdi:rocket-launch"
+    },
+    "switch_steam_account": {
+      "service": "mdi:account-switch"
     }
   }
 }

@@ -8,6 +8,7 @@ import type { AppManager } from "../app-manager.js";
 import type { ImageProxy } from "../image-proxy.js";
 import { SteamGameWatcher, type SteamWatcherTimers } from "../steam-game-watcher.js";
 import type { CatalogService } from "./catalog-service.js";
+import { SteamAccountSwitcher, type SteamControl } from "./steam-account-switcher.js";
 import { SteamLibrary, type SteamRegistry } from "./steam-local.js";
 import { SteamOnline, type SteamOnlineOptions } from "./steam-online.js";
 import { SteamProvider } from "./steam-provider.js";
@@ -32,6 +33,8 @@ export interface SteamIntegrationOptions {
   /** Native helper; without `getSteamRunningAppId` no games are detected. */
   helper: Partial<Pick<WinHelperClient, "getSteamRunningAppId">> | null;
   registry?: SteamRegistry | null;
+  /** Quits and starts the Steam client; `null`: no account switching. */
+  control?: SteamControl | null;
   /** Access to the Steam Web API, the store and SteamGridDB. */
   online: Pick<SteamOnlineOptions, "fetch" | "secret" | "cacheDir" | "gapMs">;
   timers?: SteamWatcherTimers;
@@ -43,6 +46,7 @@ export interface SteamIntegration {
   library: SteamLibrary;
   provider: SteamProvider;
   online: SteamOnline;
+  switcher: SteamAccountSwitcher;
   /** `null` while there is no Steam installation or no helper. */
   readonly watcher: SteamGameWatcher | null;
   start(): Promise<void>;
@@ -70,9 +74,32 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
     ...(options.now ? { now: options.now } : {}),
     ...(log ? { log } : {}),
   });
+  const registry = options.registry ?? null;
+  const switcher = new SteamAccountSwitcher({
+    mode: config.library.enabled ? config.library.account_switch : "off",
+    library,
+    registry: registry ?? { activeUser: async () => null },
+    control: registry ? (options.control ?? null) : null,
+    language: options.language,
+    publish: (value) => state.setSteamSwitch(value),
+    showProgress: async () => {
+      if (state.getState().active_app === "steam") await options.apps.launch("launcher");
+    },
+    showSteam: () => options.apps.launchUri("steam", "steam://open/main"),
+    hideSteam: async () => {
+      if (state.getState().active_app === "steam") await options.apps.launch("launcher");
+    },
+    onSwitched: async () => {
+      await sync();
+      catalog.invalidate({ provider: "steam" });
+    },
+    ...(options.now ? { now: options.now } : {}),
+    ...(log ? { log } : {}),
+  });
   const provider = new SteamProvider({
     library,
     online,
+    switcher,
     signer: options.signer,
     imageProxy: options.imageProxy,
     language: options.language,
@@ -156,6 +183,7 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
     library,
     provider,
     online,
+    switcher,
     get watcher() {
       return watcher;
     },
@@ -168,6 +196,7 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
     stop() {
       stopped = true;
       online.stop();
+      switcher.stop();
       if (timer !== null) timers.clearTimeout(timer);
       timer = null;
       watcher?.stop();

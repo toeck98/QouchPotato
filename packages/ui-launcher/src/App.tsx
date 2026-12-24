@@ -8,6 +8,7 @@ import {
 import { AlertTriangle, Globe, Info, ShieldCheck, ShieldOff, X } from "lucide-react";
 import {
   type CatalogItem,
+  type CatalogPlayConfirmation,
   daemonErrorMessage,
   playCatalogItem,
   REMOTE_KEY_EVENT,
@@ -24,6 +25,7 @@ import { Focusable } from "./Focusable";
 import type { PlayHandler } from "./HeroInfo";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
 import { ProfilePickerOverlay } from "./ProfilePickerOverlay";
+import { SteamSwitchConfirm, SteamSwitchProgress } from "./SteamSwitchOverlay";
 import { QuickSettingsDrawer } from "./QuickSettingsDrawer";
 import { SectionPage } from "./SectionPage";
 import { SettingsPage, type SettingsTab } from "./SettingsPage";
@@ -181,6 +183,12 @@ const OVERLAY_KEYS: Record<OverlayRoute["name"], string> = {
   system: "SYSTEM_PAGE",
 };
 
+interface SteamAsk {
+  item: CatalogItem;
+  confirmation: CatalogPlayConfirmation;
+  returnFocus: string;
+}
+
 export default function App() {
   // Blue remote key (daemon ACTION_TOGGLE_VPN_OVERLAY → WS UI_COMMAND) toggles the VPN drawer directly.
   const daemon = useDaemon({
@@ -200,6 +208,8 @@ export default function App() {
   const [pairOpen, setPairOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [message, setMessage] = useState<PlayMessage | null>(null);
+  /** A game that needs another Steam account, until the user has decided. */
+  const [steamAsk, setSteamAsk] = useState<SteamAsk | null>(null);
 
   useGamepadNavigation(true);
 
@@ -224,8 +234,11 @@ export default function App() {
   }, [loaded, ui.default_section, setRoot]);
 
   // Latest values for the global key handler and the stable callbacks below.
-  const live = useRef({ state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates });
-  live.current = { state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates };
+  const live = useRef({ state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates, modal: false });
+  const steamSwitch = state?.steam_switch ?? null;
+  const steamProgress = steamSwitch && steamSwitch.phase !== "failed" ? steamSwitch : null;
+  const modal = steamAsk !== null || steamProgress !== null;
+  live.current = { state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates, modal };
 
   // Leaving a page with its own update state: re-read it so the banner reflects a check / install done there.
   const previousPage = useRef(page.name);
@@ -301,11 +314,13 @@ export default function App() {
       starting.current = true;
       setMessage(null);
       // A card of exactly one account (e.g. its „Weiterschauen“) plays as that account.
-      const only = item.provider === "jellyfin" && item.accounts?.length === 1 ? item.accounts[0]?.id : undefined;
+      const only = item.accounts?.length === 1 ? item.accounts[0]?.id : undefined;
       playCatalogItem({ client, id: item.id, ...(only ? { profile: only } : {}), ...options })
         .then(
           (result) => {
-            if (result.message && (result.confirmation_required || !result.started)) {
+            if (result.confirmation?.kind === "steam_account") {
+              setSteamAsk({ item, confirmation: result.confirmation, returnFocus: getCurrentFocusKey() });
+            } else if (result.message && (result.confirmation_required || !result.started)) {
               setMessage({ kind: "notice", text: result.message });
             }
           },
@@ -317,6 +332,36 @@ export default function App() {
     },
     [client],
   );
+  const closeSteamAsk = (): void => {
+    setSteamAsk(null);
+    if (steamAsk) focusLater(steamAsk.returnFocus, fallbackKey());
+  };
+  const confirmSteamSwitch = (): void => {
+    if (!steamAsk) return;
+    closeSteamAsk();
+    play(steamAsk.item, { profile: steamAsk.confirmation.steam_id, confirm: true });
+  };
+  const cancelSteamSwitch = useCallback(() => {
+    client.http
+      .post("/api/v1/steam/switch-account/cancel", {})
+      .catch((e: unknown) => setMessage({ kind: "error", text: daemonErrorMessage(e) }));
+  }, [client]);
+  // The progress takes the focus; it goes back to where it was.
+  const switching = steamProgress !== null;
+  const switchReturn = useRef<string | null>(null);
+  useEffect(() => {
+    if (switching) switchReturn.current ??= getCurrentFocusKey();
+    else if (switchReturn.current) {
+      const key = /^STEAM_SWITCH/.test(switchReturn.current) ? "" : switchReturn.current;
+      switchReturn.current = null;
+      focusLater(key || navKeyOf(live.current.page.name), navKeyOf(live.current.page.name));
+    }
+  }, [switching]);
+  const switchFailure = steamSwitch?.phase === "failed" ? steamSwitch.message : undefined;
+  useEffect(() => {
+    if (switchFailure) setMessage({ kind: "error", text: switchFailure });
+  }, [switchFailure]);
+
   useEffect(() => {
     if (!message) return;
     const timer = window.setTimeout(() => setMessage(null), ERROR_CLEAR_MS);
@@ -331,7 +376,7 @@ export default function App() {
   /** PLAY_PAUSE / gamepad X: starts the item on screen; `false` if there is none. */
   const playCurrent = (): boolean => {
     const { overlay: top, panel: openPanel, pairOpen: pairing, pickerOpen: picking } = live.current;
-    if (openPanel || pairing || picking || (top && top.name !== "details")) return false;
+    if (openPanel || pairing || picking || live.current.modal || (top && top.name !== "details")) return false;
     const item = top ? top.item : /^(CARD_|HERO)/.test(getCurrentFocusKey()) ? focusedItem.current : null;
     if (!item) return false;
     const action = primaryAction(item);
@@ -365,7 +410,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent): void => {
       const h = handlersRef.current;
       // The profile picker handles its own keys; nothing behind it reacts.
-      if (live.current.pickerOpen) return;
+      if (live.current.pickerOpen || live.current.modal) return;
       switch (e.key) {
         case "F1":
           e.preventDefault();
@@ -515,6 +560,16 @@ export default function App() {
             onClose={closePicker}
           />
         )}
+
+        {steamAsk && !steamProgress && (
+          <SteamSwitchConfirm
+            confirmation={steamAsk.confirmation}
+            title={steamAsk.item.title}
+            onConfirm={confirmSteamSwitch}
+            onCancel={closeSteamAsk}
+          />
+        )}
+        {steamProgress && <SteamSwitchProgress progress={steamProgress} onCancel={cancelSteamSwitch} />}
 
         {/* REST/WebSocket errors and answers of the daemon to „Abspielen“ */}
         {banner && <Banner message={banner} />}

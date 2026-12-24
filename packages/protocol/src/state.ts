@@ -107,6 +107,20 @@ export interface GamingState {
   account_id?: string | null;
 }
 
+export const STEAM_SWITCH_PHASES = ["shutting_down", "starting", "waiting_for_login", "failed"] as const;
+export type SteamSwitchPhase = (typeof STEAM_SWITCH_PHASES)[number];
+
+/** A Steam account switch in progress (or, for a few seconds, how it failed). */
+export interface SteamSwitchState {
+  phase: SteamSwitchPhase;
+  /** SteamID64 of the account that is being signed in. */
+  steam_id: string;
+  persona: string;
+  started_at: string;
+  /** Reason of `failed`, in the language of the appliance. */
+  message?: string;
+}
+
 /** Activity / inhibitor block (only what clients can control or need to display). */
 export interface ActivityState {
   /** The user blocks ambient mode and automatic updates (`activity.set_manual_inhibitor`). */
@@ -162,6 +176,8 @@ export interface SystemState {
   profiles?: ProfilesState;
   /** Running game (`null`: none). Absent without Steam game detection and on older daemons. */
   gaming?: GamingState | null;
+  /** Steam account switch (`null`: none). Absent until the first one and on older daemons. */
+  steam_switch?: SteamSwitchState | null;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -243,6 +259,14 @@ export const gamingStateSchema = z.object({
   account_id: nullableString.optional(),
 });
 
+export const steamSwitchStateSchema = z.object({
+  phase: z.enum(STEAM_SWITCH_PHASES),
+  steam_id: z.string().min(1).max(32),
+  persona: z.string().max(128),
+  started_at: z.string(),
+  message: z.string().max(512).optional(),
+});
+
 export const activityStateSchema = z.object({ manual_inhibitor: z.boolean() });
 
 const vpnBase = {
@@ -281,6 +305,7 @@ export const systemStateSchema = z.object({
   activity: activityStateSchema.optional(),
   profiles: profilesStateSchema.optional(),
   gaming: gamingStateSchema.nullable().optional(),
+  steam_switch: steamSwitchStateSchema.nullable().optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

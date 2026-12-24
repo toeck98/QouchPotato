@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from custom_components.qouchpotato.const import DOMAIN
 from custom_components.qouchpotato.protocol import (
     Gaming,
     SteamAccount,
@@ -13,6 +14,7 @@ from custom_components.qouchpotato.protocol import (
 )
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 
 from .common import FakeClient, get_state, profiles_doc, state_doc
 from .json_schema import load_schema, schema_errors
@@ -136,3 +138,53 @@ async def test_gaming_sensor(
     client = await setup_integration()
     client.push(**state)
     assert get_state(hass, GAMING).state == expected
+
+
+def account_doc(number: int, persona: str) -> dict[str, Any]:
+    """Return an entry of ``state.profiles.steam_accounts``."""
+    return {
+        "steam_id": f"{STEAM_ID[:-1]}{number}",
+        "persona": persona,
+        "is_active": number == 1,
+        "allow_auto_login": True,
+    }
+
+
+async def test_switch_steam_account(
+    hass: HomeAssistant, setup_integration: Setup
+) -> None:
+    client = await setup_integration()
+    accounts = [account_doc(1, "Alex"), account_doc(2, "Sam"), account_doc(3, "sam")]
+    client.push(profiles={**profiles_doc(), "steam_accounts": accounts})
+    await hass.async_block_till_done()
+
+    async def switch(account: str) -> None:
+        await hass.services.async_call(
+            DOMAIN, "switch_steam_account", {"account": account}, blocking=True
+        )
+
+    await switch(" alex ")
+    await switch(accounts[2]["steam_id"])
+    assert client.requests == [
+        ("steam.switch_account", {"steam_id": accounts[0]["steam_id"]}),
+        ("steam.switch_account", {"steam_id": accounts[2]["steam_id"]}),
+    ]
+    # Unknown, and a name two accounts have.
+    for name in ("Kim", "Sam"):
+        with pytest.raises(ServiceValidationError) as err:
+            await switch(name)
+        assert err.value.translation_key == "unknown_steam_account"
+    assert len(client.requests) == 2
+
+
+@pytest.mark.parametrize("phase", ["shutting_down", "waiting_for_login", "failed"])
+def test_state_with_a_steam_switch_matches_the_schema(phase: str) -> None:
+    switch = {
+        "phase": phase,
+        "steam_id": STEAM_ID,
+        "persona": "Alex",
+        "started_at": "2026-01-02T03:04:05.000Z",
+        "message": "x",
+    }
+    document = state_doc(steam_switch=switch)
+    assert schema_errors(load_schema("daemon-state"), document) == []

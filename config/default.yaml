@@ -85,7 +85,7 @@ apps:
       enabled: true
       steam_path: "" # leer = aus der Windows-Registry (HKCU) ermitteln
       accounts: auto # auto | SteamID64 (in Anführungszeichen)
-      account_switch: guided # guided | auto | off (noch ohne Funktion, folgt mit dem Kontowechsel)
+      account_switch: guided # Konto für ein Spiel wechseln: guided (mit Rückfrage) | auto | off
       return_to: launcher # nach Spielende: launcher | bigpicture
       hide_appids: [228980] # Steamworks Common Redistributables
       # Beschreibung, Controller-Support und fehlende Bilder aus dem Steam-Store (ohne Key; übertragen werden nur App-IDs)
