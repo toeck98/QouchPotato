@@ -1,10 +1,33 @@
 @import "tailwindcss";
 
+/*
+ * OLED palette: pure dark background, bright colours capped at `--qp-max-luminance` (setting „Maximale Helligkeit“).
+ * Overriding the theme variables caps every `text-white`, `text-slate-*`, … utility at once.
+ *
+ * The other `--qp-*` variables come from useOledProtection.ts; the values here apply until the settings are loaded.
+ */
+:root {
+  --qp-bg: #05060a;
+  --qp-max-luminance: 80%;
+  /* Percent of the screen that is left free at each edge (unitless: used with vw and vh). */
+  --qp-safe-area: 0;
+  --qp-shift-x: 0px;
+  --qp-shift-y: 0px;
+
+  --color-white: color-mix(in srgb, #fff var(--qp-max-luminance), #000);
+  --color-slate-100: color-mix(in srgb, #f1f5f9 var(--qp-max-luminance), #000);
+  --color-slate-200: color-mix(in srgb, #e2e8f0 var(--qp-max-luminance), #000);
+  --color-slate-300: color-mix(in srgb, #cbd5e1 var(--qp-max-luminance), #000);
+}
+
 html {
-  /* 1920px -> 16px, 3840px (4K) -> 32px: everything is sized in rem */
-  font-size: max(16px, 0.8334vw);
-  background: #05060a;
-  color: #f3f5fa;
+  /*
+   * Everything is sized in rem and the screen is always 120rem wide, whatever the Windows display scaling is:
+   * 1920px -> 16px; 4K at 100 % (3840px) -> 32px; 4K at 300 % (1280px) -> 10.67px, i.e. again 32 device pixels.
+   */
+  font-size: max(8px, 0.8334vw);
+  background: var(--qp-bg);
+  color: var(--color-white);
   cursor: none;
 }
 
@@ -13,13 +36,14 @@ body {
   min-height: 100vh;
   overflow: hidden;
   font-family: "Inter", "Segoe UI", system-ui, sans-serif;
-  background:
-    radial-gradient(ellipse at 20% 0%, rgba(99, 102, 241, 0.18), transparent 55%),
-    radial-gradient(ellipse at 90% 100%, rgba(236, 72, 153, 0.12), transparent 50%), #05060a;
+  background: var(--qp-bg);
   user-select: none;
 }
 
+/* ---- Focus ---- */
+
 .focusable {
+  scroll-margin: 1.5rem;
   transition:
     transform 160ms ease,
     box-shadow 160ms ease,
@@ -29,8 +53,103 @@ body {
 .focusable.is-focused {
   transform: scale(1.06);
   box-shadow:
-    0 0 0 0.25rem #fff,
-    0 0 2.5rem 0.5rem rgba(129, 140, 248, 0.65);
+    0 0 0 0.25rem var(--color-white),
+    0 0 2.5rem 0.5rem rgba(129, 140, 248, 0.5);
   z-index: 10;
   position: relative;
+}
+
+/* ---- Page geometry: safe area plus a minimum margin ---- */
+
+.qp-page-x,
+.qp-row {
+  padding-inline: calc(var(--qp-safe-area) * 1vw + 1.5rem);
+}
+.qp-page-y {
+  padding-block: calc(var(--qp-safe-area) * 1vh + 1rem);
+}
+.qp-page,
+.qp-drawer {
+  padding: calc(var(--qp-safe-area) * 1vh + 1.5rem) calc(var(--qp-safe-area) * 1vw + 1.5rem);
+}
+
+/* ---- OLED protection ---- */
+
+/* Static elements only: never on the backdrop, the rows or a video. */
+.qp-hud {
+  transform: translate(var(--qp-shift-x), var(--qp-shift-y));
+  transition: transform 2s ease-in-out;
+}
+
+/* Thin progress lines vanish shortly after they appeared. */
+.qp-autohide {
+  animation: qp-autohide 600ms ease-out 4s forwards;
+}
+@keyframes qp-autohide {
+  to {
+    opacity: 0;
+  }
+}
+.is-focused .qp-autohide {
+  animation: none;
+}
+
+/* ---- Rows ---- */
+
+.qp-scroll {
+  transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.qp-row {
+  content-visibility: auto;
+}
+
+/* ---- Backdrop ---- */
+
+.qp-backdrop-layer {
+  transition: opacity 500ms ease-out;
+  will-change: opacity;
+}
+.qp-backdrop-shade {
+  background:
+    linear-gradient(90deg, rgba(5, 6, 10, 0.95) 0%, rgba(5, 6, 10, 0.6) 38%, transparent 70%),
+    linear-gradient(0deg, #05060a 0%, transparent 45%);
+}
+.qp-ken-burns {
+  animation: qp-ken-burns 40s ease-in-out infinite alternate;
+}
+@keyframes qp-ken-burns {
+  to {
+    transform: scale(1.08);
+  }
+}
+
+/* ---- Reduced motion: setting „Animationen: Reduziert“ or the preference of the system ---- */
+
+[data-animations="reduced"] {
+  .focusable,
+  .qp-hud,
+  .qp-scroll,
+  .qp-backdrop-layer {
+    transition: none;
+  }
+  .qp-ken-burns {
+    animation: none;
+  }
+  .qp-autohide {
+    animation-duration: 1ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focusable,
+  .qp-hud,
+  .qp-scroll,
+  .qp-backdrop-layer {
+    transition: none;
+  }
+  .qp-ken-burns {
+    animation: none;
+  }
+  .qp-autohide {
+    animation-duration: 1ms;
+  }
 }

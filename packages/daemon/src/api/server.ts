@@ -12,6 +12,12 @@ import {
   type ByeReason,
   type CapabilitiesResponse,
   type CapabilityEntries,
+  CATALOG_INVALIDATED_EVENT,
+  CATALOG_ITEM_ID_MAX_LENGTH,
+  CATALOG_SECTIONS,
+  type CatalogInvalidatedPayload,
+  catalogPlayRequestSchema,
+  catalogProfileIdSchema,
   CLIENT_CONTROL_MESSAGE_TYPES,
   COMMAND_MESSAGE_TYPES,
   commandMessageSchema,
@@ -85,6 +91,7 @@ import {
 } from "../security/pairing.js";
 import { AppLaunchError, type AppLaunchResult } from "../services/app-manager.js";
 import { BluetoothError } from "../services/bluetooth.js";
+import { CatalogError, CatalogService } from "../services/catalog/catalog-service.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { ImageProxy, ImageProxyError, MAX_IMAGE_REF_LENGTH, PROVIDER_NAME_PATTERN } from "../services/image-proxy.js";
 import { UpdateServiceError } from "../services/update-service.js";
@@ -304,6 +311,8 @@ export interface DaemonApiDeps {
   capabilityProbe?: ApiCapabilityProbe;
   /** `/api/v1/updates/*` and the `updates.*` REQUEST methods (absent: 503 `updates_unavailable`). */
   updates?: ApiUpdates;
+  /** Media catalog (`/api/v1/catalog/*`). Default: an empty catalog without providers. */
+  catalog?: CatalogService;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
@@ -386,6 +395,14 @@ export const IMAGE_PROXY_ROUTE = "/img/v1/:provider/:ref";
 /** Upper bound of `Cache-Control: max-age` for proxied images (also capped by the signature expiry). */
 export const IMAGE_MAX_AGE_S = 86_400;
 
+/** Catalog responses are personal and revalidated with their ETag on every request. */
+export const CATALOG_CACHE_CONTROL = "private, max-age=0, must-revalidate";
+/**
+ * Longest URL parameter (still percent-encoded): catalog item ids and image references exceed the router's default
+ * of 100 characters.
+ */
+export const MAX_ROUTE_PARAM_LENGTH = 3 * Math.max(CATALOG_ITEM_ID_MAX_LENGTH, MAX_IMAGE_REF_LENGTH);
+
 /** CSP of proxied images: nothing may execute even if one is opened directly. */
 export const IMAGE_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
 
@@ -441,6 +458,10 @@ export const bluetoothScanBodySchema = z
   .strict();
 export const bluetoothObserveBodySchema = z.object({ active: z.boolean() }).strict();
 export const bluetoothDeviceBodySchema = z.object({ id: z.string().trim().min(1).max(256) }).strict();
+
+const catalogSectionParamsSchema = z.object({ section: z.enum(CATALOG_SECTIONS) });
+const catalogItemParamsSchema = z.object({ id: z.string().min(1).max(CATALOG_ITEM_ID_MAX_LENGTH) });
+const catalogQuerySchema = z.object({ profile: catalogProfileIdSchema.optional() });
 
 /** v2 `REQUEST` params of `vpn.disconnect`, `state.get`, `capabilities.get` (nothing or an empty object). */
 const emptyParamsSchema = z.object({}).strict().optional();
@@ -521,6 +542,7 @@ export function mapError(err: unknown): MappedError {
             : 401;
     return { status, code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) };
   }
+  if (err instanceof CatalogError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
   const message = err instanceof Error ? err.message : String(err);
@@ -538,6 +560,13 @@ export function mapError(err: unknown): MappedError {
 export function resolveApiToken(configToken: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env[API_TOKEN_ENV]?.trim();
   return fromEnv ? fromEnv : (configToken ?? "").trim();
+}
+
+/** `If-None-Match` (weak comparison, RFC 9110 §13.1.2) against the current entity tag. */
+export function etagMatches(header: string | undefined, etag: string): boolean {
+  if (header === undefined) return false;
+  const opaque = (tag: string): string => tag.trim().replace(/^W\//, "");
+  return header.trim() === "*" || header.split(",").some((tag) => opaque(tag) === opaque(etag));
 }
 
 const firstHeader = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
@@ -760,6 +789,10 @@ export class DaemonApiServer {
   private readonly server: ServerConfigInput;
   private readonly deps: DaemonApiDeps & { power: SystemPowerController };
   private readonly unsubscribe: () => void;
+  readonly catalog: CatalogService;
+  private readonly onCatalogInvalidated = (payload: CatalogInvalidatedPayload): void => {
+    this.broadcastCatalogInvalidated(payload);
+  };
   /** Effective API token ("" = authentication explicitly disabled via `allow_insecure_no_auth`). */
   private readonly authToken: string;
   /** Allowed CORS origins (`null` = any, empty = same-origin only). */
@@ -815,7 +848,11 @@ export class DaemonApiServer {
     this.pairing = deps.pairing ?? createMemoryPairingService(() => pairingLimitsFromSettings(deps.settings?.get()));
     this.mediaSigner = deps.mediaSigner ?? new MediaUrlSigner(randomBytes(32));
     this.imageProxy = deps.imageProxy ?? new ImageProxy({ cacheDir: null });
-    this.app = Fastify({ logger: deps.logger ?? false });
+    this.catalog = deps.catalog ?? new CatalogService();
+    this.app = Fastify({
+      logger: deps.logger ?? false,
+      routerOptions: { maxParamLength: MAX_ROUTE_PARAM_LENGTH },
+    });
     this.wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
 
     // onRequest order: security headers → Host allow-list → CORS/preflight → token auth.
@@ -846,6 +883,7 @@ export class DaemonApiServer {
     this.registerStaticUi(ui);
     this.attachWebSocket();
     this.unsubscribe = deps.state.subscribe((event) => this.broadcastState(event.previous, event.state));
+    this.catalog.on("invalidated", this.onCatalogInvalidated);
   }
 
   /**
@@ -1066,6 +1104,20 @@ export class DaemonApiServer {
   }
 
   /**
+   * Tells every v2 client that may read the catalog (topic `events` or `state`) to re-fetch it. Returns the client
+   * count.
+   */
+  private broadcastCatalogInvalidated(payload: CatalogInvalidatedPayload): number {
+    return this.broadcast(
+      { type: "EVENT", name: CATALOG_INVALIDATED_EVENT, payload, ts: new Date().toISOString() },
+      (c) =>
+        c.protocol === 2 &&
+        (c.topics.has("events") || c.topics.has("state")) &&
+        roleAllows(c.auth.role, "catalog.read"),
+    );
+  }
+
+  /**
    * One heartbeat tick: terminates clients that did not answer the previous ping with a pong, pings the rest.
    * Runs every `wsHeartbeatMs` while listening. Returns the number of terminated clients.
    */
@@ -1116,6 +1168,7 @@ export class DaemonApiServer {
     if (this.closed) return;
     this.closed = true;
     this.unsubscribe();
+    this.catalog.off("invalidated", this.onCatalogInvalidated);
     for (const pending of [...this.pendingAcks.values()]) pending.resolve(false);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
@@ -1579,6 +1632,30 @@ export class DaemonApiServer {
     this.registerPairingRoutes(app, limited);
     this.registerImageRoute(app, limited);
     this.registerUpdateRoutes(app, limiters?.updatesCheck ?? null);
+    this.registerCatalogRoutes(app);
+  }
+
+  // ---- media catalog (launcher shell v2) ---------------------------------------
+
+  private registerCatalogRoutes(app: FastifyInstance): void {
+    app.get("/api/v1/catalog/:section", async (req, reply) => {
+      const { section } = parse(catalogSectionParamsSchema, req.params, "params");
+      const { profile } = parse(catalogQuerySchema, req.query, "query");
+      const { response, etag } = await this.catalog.getSection(section, profile);
+      reply.header("ETag", etag).header("Cache-Control", CATALOG_CACHE_CONTROL);
+      if (etagMatches(req.headers["if-none-match"], etag)) return reply.code(304).send();
+      return response;
+    });
+
+    app.get("/api/v1/catalog/item/:id", async (req) => {
+      const { id } = parse(catalogItemParamsSchema, req.params, "params");
+      const { profile } = parse(catalogQuerySchema, req.query, "query");
+      const detail = await this.catalog.getDetail(id, profile);
+      if (!detail) throw new ApiError(404, "not_found", "Unknown catalog item");
+      return detail;
+    });
+
+    app.post("/api/v1/catalog/play", async (req) => this.catalog.play(parse(catalogPlayRequestSchema, req.body)));
   }
 
   // ---- self-update (PR 15) ----------------------------------------------------

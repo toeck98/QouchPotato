@@ -1,0 +1,340 @@
+{
+  "$id": "https://qouchpotato.local/schema/v2/catalog-item-detail.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "accounts": {
+      "items": {
+        "properties": {
+          "avatar_url": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "color": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "actions": {
+      "items": {
+        "enum": [
+          "play",
+          "resume",
+          "restart",
+          "details"
+        ],
+        "type": "string"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "badges": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "cast": {
+      "items": {
+        "maxLength": 512,
+        "type": "string"
+      },
+      "maxItems": 500,
+      "type": "array"
+    },
+    "directors": {
+      "items": {
+        "maxLength": 512,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "type": "array"
+    },
+    "episode": {
+      "properties": {
+        "episode": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "season": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "series": {
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [
+        "series",
+        "season",
+        "episode"
+      ],
+      "type": "object"
+    },
+    "genres": {
+      "items": {
+        "maxLength": 512,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "type": "array"
+    },
+    "id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "images": {
+      "properties": {
+        "backdrop": {
+          "properties": {
+            "blurhash": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "h": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "url": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "w": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "logo": {
+          "properties": {
+            "blurhash": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "h": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "url": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "w": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "poster": {
+          "properties": {
+            "blurhash": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "h": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "url": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "w": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "thumb": {
+          "properties": {
+            "blurhash": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "h": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "url": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "w": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "kind": {
+      "enum": [
+        "movie",
+        "episode",
+        "series",
+        "game",
+        "stream",
+        "playlist",
+        "track"
+      ],
+      "type": "string"
+    },
+    "media_streams": {
+      "items": {
+        "properties": {
+          "channels": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "codec": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "language": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "type": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "maxItems": 200,
+      "type": "array"
+    },
+    "meta": {
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number"
+        ]
+      },
+      "propertyNames": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "overview": {
+      "maxLength": 20000,
+      "type": "string"
+    },
+    "progress_pct": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "number"
+    },
+    "provider": {
+      "enum": [
+        "jellyfin",
+        "steam",
+        "twitch",
+        "ytmusic"
+      ],
+      "type": "string"
+    },
+    "rating": {
+      "properties": {
+        "community": {
+          "type": "number"
+        },
+        "official": {
+          "maxLength": 64,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "runtime_min": {
+      "minimum": 0,
+      "type": "number"
+    },
+    "subtitle": {
+      "maxLength": 512,
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 512,
+      "type": "string"
+    },
+    "year": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "provider",
+    "kind",
+    "title",
+    "badges",
+    "images",
+    "actions"
+  ],
+  "title": "GET /api/v1/catalog/item/:id",
+  "type": "object"
+}

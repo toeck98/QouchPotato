@@ -1,38 +1,41 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Bluetooth,
-  Gamepad2,
-  Globe,
-  Lightbulb,
-  LightbulbOff,
-  Minus,
-  Pause,
-  Play,
-  Plus,
-  Power,
-  Settings2,
-  ShieldCheck,
-  ShieldOff,
-  Smartphone,
-  Tv,
-  Wifi,
-  WifiOff,
-  X,
-} from "lucide-react";
+  doesFocusableExist,
+  FocusContext,
+  getCurrentFocusKey,
+  useFocusable,
+} from "@noriginmedia/norigin-spatial-navigation";
+import { AlertTriangle, Globe, Info, ShieldCheck, ShieldOff, X } from "lucide-react";
+import {
+  type CatalogItem,
+  daemonErrorMessage,
+  playCatalogItem,
+  REMOTE_KEY_EVENT,
+  uiSettingsOf,
+  useSettings,
+  useUpdates,
+  vpnCountriesOf,
+} from "@qouchpotato/ui-core";
+import type { LaunchableApp } from "./AppsRow";
 import { BluetoothPage } from "./BluetoothPage";
-import { Clock } from "./Clock";
+import { type NavTarget, primaryAction } from "./catalog-ui";
+import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
-import { MediaProgress } from "./MediaProgress";
+import type { PlayHandler } from "./HeroInfo";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
+import { QuickSettingsDrawer } from "./QuickSettingsDrawer";
+import { SectionPage } from "./SectionPage";
+import { SettingsPage, type SettingsTab } from "./SettingsPage";
+import { StatusStrip } from "./StatusStrip";
 import { SystemPage } from "./SystemPage";
-import { useUpdates, vpnCountriesOf } from "@qouchpotato/ui-core";
+import { navKeyOf, TopNav } from "./TopNav";
+import type { SystemState } from "./types";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateOverlay } from "./UpdateOverlay";
-import { useDaemon } from "./useDaemon";
+import { ERROR_CLEAR_MS, useDaemon } from "./useDaemon";
 import { useGamepadNavigation } from "./useGamepadNavigation";
-import type { AmbilightMode, AppId, SystemState } from "./types";
+import { OledProtection } from "./useOledProtection";
+import { focusLater, type OverlayRoute, useRouter } from "./useRouter";
 
 export { PAIR_QR_TIMEOUT_MS, remoteQrUrl } from "./PairPhoneOverlay";
 
@@ -52,29 +55,6 @@ export function releasePreviews(root: ParentNode = document): number {
     }
   }
   return paused;
-}
-
-const MODE_LABELS: Record<AmbilightMode, string> = {
-  ambilight: "Ambilight",
-  bias_light: "Cinema Bias Light",
-  effect: "Effect",
-  off: "Off",
-};
-const MODE_ORDER: AmbilightMode[] = ["ambilight", "bias_light", "effect", "off"];
-
-function Pill({ tone, children }: { tone: "ok" | "warn" | "off"; children: React.ReactNode }) {
-  const tones = {
-    ok: "bg-emerald-500/20 text-emerald-200 ring-emerald-400/40",
-    warn: "bg-amber-500/20 text-amber-200 ring-amber-400/40",
-    off: "bg-white/10 text-slate-300 ring-white/15",
-  };
-  return (
-    <span
-      className={`inline-flex items-center gap-[0.6rem] rounded-full px-[1.4rem] py-[0.7rem] text-[1.35rem] font-semibold ring-2 ${tones[tone]}`}
-    >
-      {children}
-    </span>
-  );
 }
 
 function VpnDrawer({
@@ -102,10 +82,10 @@ function VpnDrawer({
   const countries = vpnCountriesOf(state);
   return (
     <FocusContext.Provider value={focusKey}>
-      <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
+      <div className="fixed inset-0 z-50 flex justify-end bg-black/70">
         <aside
           ref={ref}
-          className="flex h-full w-[40rem] flex-col gap-[1.4rem] bg-[#0b0d16] p-[2.5rem] shadow-2xl ring-1 ring-white/10"
+          className="qp-drawer flex h-full w-[40rem] flex-col gap-[1.4rem] overflow-y-auto bg-[#0b0d16] ring-1 ring-white/10"
         >
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-[1rem] text-[2.4rem] font-extrabold">
@@ -164,57 +144,59 @@ function VpnDrawer({
   );
 }
 
-const APP_TILES: {
-  id: Exclude<AppId, "launcher">;
-  name: string;
-  sub: string;
-  gradient: string;
-  key: string;
-}[] = [
-  {
-    id: "youtube",
-    name: "YouTube TV",
-    sub: "Rot · F2",
-    gradient: "from-red-600 to-rose-900",
-    key: "TILE_YOUTUBE",
-  },
-  {
-    id: "jellyfin",
-    name: "Jellyfin",
-    sub: "Grün · F3",
-    gradient: "from-fuchsia-600 to-indigo-900",
-    key: "TILE_JELLYFIN",
-  },
-  {
-    id: "steam",
-    name: "Steam",
-    sub: "Big Picture",
-    gradient: "from-sky-700 to-slate-900",
-    key: "TILE_STEAM",
-  },
-  {
-    id: "emulationstation",
-    name: "EmulationStation",
-    sub: "ES-DE · Retro Gaming",
-    gradient: "from-emerald-600 to-teal-950",
-    key: "TILE_EMULATIONSTATION",
-  },
-];
+/** Slide-out panel above the pages; opening one replaces the other. */
+type Panel = "quick" | "vpn";
+
+interface PlayMessage {
+  kind: "error" | "notice";
+  text: string;
+}
+
+/** 10-foot sized message; not focusable: the remote's focus must not be stolen. */
+function Banner({ message }: { message: PlayMessage }) {
+  const error = message.kind === "error";
+  const Icon = error ? AlertTriangle : Info;
+  return (
+    <div
+      role={error ? "alert" : "status"}
+      data-testid={error ? "error-banner" : "notice-banner"}
+      className={`pointer-events-none fixed inset-x-[2.5rem] bottom-[2.5rem] z-[55] flex items-center justify-center gap-[1.2rem] rounded-[2rem] px-[2.4rem] py-[1.6rem] text-[2rem] font-bold shadow-2xl ring-2 ${error ? "bg-red-700/95 ring-red-300/60" : "bg-slate-800/95 ring-white/20"}`}
+    >
+      <Icon className="h-[2.6rem] w-[2.6rem] shrink-0" aria-hidden="true" />
+      <span>{message.text}</span>
+    </div>
+  );
+}
+
+/** Static elements at the top or bottom edge, moved by the pixel shift. */
+function Hud({ children }: { children: ReactNode }) {
+  return <div className="qp-hud qp-page-x relative z-10 empty:hidden">{children}</div>;
+}
+
+/** Focus container of an open overlay page (fallback when the element to return to is gone). */
+const OVERLAY_KEYS: Record<OverlayRoute["name"], string> = {
+  details: "DETAILS_PAGE",
+  bluetooth: "BT_PAGE",
+  system: "SYSTEM_PAGE",
+};
 
 export default function App() {
   // Blue remote key (daemon ACTION_TOGGLE_VPN_OVERLAY → WS UI_COMMAND) toggles the VPN drawer directly.
   const daemon = useDaemon({
     onUiCommand: (command) => {
-      if (command === "toggle_vpn_overlay") toggleDrawer();
+      if (command === "toggle_vpn_overlay") togglePanel("vpn");
       else if (command === "PREVIEW_RELEASE") releasePreviews();
     },
   });
-  const { state, connected } = daemon;
-  const updates = useUpdates(daemon.client);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [btOpen, setBtOpen] = useState(false);
+  const { state, connected, client } = daemon;
+  const updates = useUpdates(client);
+  const settings = useSettings(client);
+  const ui = useMemo(() => uiSettingsOf(settings.settings), [settings.settings]);
+  const router = useRouter();
+  const { page, overlay, navigate, open, back, setRoot } = router;
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
-  const [systemOpen, setSystemOpen] = useState(false);
+  const [message, setMessage] = useState<PlayMessage | null>(null);
 
   useGamepadNavigation(true);
 
@@ -229,318 +211,231 @@ export default function App() {
     focusSelf();
   }, [focusSelf]);
 
-  // Latest values for the global key handler without re-binding it constantly.
-  const live = useRef({ state, drawerOpen, btOpen, pairOpen, systemOpen, daemon });
-  live.current = { state, drawerOpen, btOpen, pairOpen, systemOpen, daemon };
+  // „Startbereich“: applied once, when the settings arrive for the first time.
+  const loaded = settings.settings !== null;
+  const rootApplied = useRef(false);
+  useEffect(() => {
+    if (!loaded || rootApplied.current) return;
+    rootApplied.current = true;
+    setRoot(ui.default_section);
+  }, [loaded, ui.default_section, setRoot]);
 
-  const closeDrawer = (): void => {
-    setDrawerOpen(false);
-    window.setTimeout(() => setFocus("BTN_VPN"), 0);
+  // Latest values for the global key handler and the stable callbacks below.
+  const live = useRef({ state, daemon, panel, pairOpen, page, overlay, updates });
+  live.current = { state, daemon, panel, pairOpen, page, overlay, updates };
+
+  // Leaving a page with its own update state: re-read it so the banner reflects a check / install done there.
+  const previousPage = useRef(page.name);
+  useEffect(() => {
+    if (previousPage.current === "settings" && page.name !== "settings") void live.current.updates.refresh();
+    previousPage.current = page.name;
+  }, [page.name]);
+
+  const fallbackKey = (): string => {
+    const { page: currentPage, overlay: currentOverlay } = live.current;
+    return currentOverlay ? OVERLAY_KEYS[currentOverlay.name] : navKeyOf(currentPage.name);
   };
-  const closeBt = (): void => {
-    setBtOpen(false);
-    window.setTimeout(() => setFocus("BTN_BLUETOOTH"), 0);
+
+  /** Focused again when the open panel (and everything opened from it) is closed. */
+  const panelReturn = useRef<string>("TILE_YOUTUBE");
+  const showPanel = (next: Panel): void => {
+    if (live.current.pairOpen) return;
+    if (live.current.panel === null) {
+      // The VPN pill is the home of the VPN drawer, no matter how it was opened.
+      const pill = next === "vpn" && !live.current.overlay && doesFocusableExist("BTN_VPN");
+      panelReturn.current = pill ? "BTN_VPN" : getCurrentFocusKey();
+    }
+    setPanel(next);
+  };
+  const closePanel = (): void => {
+    setPanel(null);
+    focusLater(panelReturn.current, fallbackKey());
+  };
+  const togglePanel = (which: Panel): void => {
+    if (live.current.panel === which) closePanel();
+    else showPanel(which);
+  };
+
+  const pairReturn = useRef<string>("BTN_PAIR_PHONE");
+  const openPair = (returnKey: string): void => {
+    pairReturn.current = returnKey;
+    setPairOpen(true);
   };
   const closePair = (): void => {
     setPairOpen(false);
-    window.setTimeout(() => setFocus("BTN_PAIR_PHONE"), 0);
-  };
-  const closePairRef = useRef(closePair);
-  closePairRef.current = closePair;
-  const closeSystem = (): void => {
-    setSystemOpen(false);
-    // The System page has its own update state: re-read it so the banner reflects a check / install done there.
-    void updates.refresh();
-    window.setTimeout(() => setFocus("BTN_SYSTEM"), 0);
+    focusLater(pairReturn.current, fallbackKey());
   };
 
-  // The overlay closes itself when the pairing code expires (legacy token QR: after 60 s); closing earlier or
-  // unmounting clears its timer.
-  const toggleDrawer = (): void => {
-    if (live.current.drawerOpen) closeDrawer();
-    else setDrawerOpen(true);
+  const goBack = (): boolean => {
+    // The System page has its own update state, see above.
+    if (live.current.overlay?.name === "system") void live.current.updates.refresh();
+    return back();
   };
-  const toggleAmbilight = (): void => {
-    const a = live.current.state?.ambilight;
-    live.current.daemon.ambilight({ enabled: !(a?.enabled ?? false) });
+
+  // Playback of catalog items: one request at a time, errors and questions of the daemon appear as a banner.
+  const starting = useRef(false);
+  const play = useCallback<PlayHandler>(
+    (item, options = {}) => {
+      if (starting.current) return;
+      starting.current = true;
+      setMessage(null);
+      playCatalogItem({ client, id: item.id, ...options })
+        .then(
+          (result) => {
+            if (result.message && (result.confirmation_required || !result.started)) {
+              setMessage({ kind: "notice", text: result.message });
+            }
+          },
+          (e: unknown) => setMessage({ kind: "error", text: `${item.title}: ${daemonErrorMessage(e)}` }),
+        )
+        .finally(() => {
+          starting.current = false;
+        });
+    },
+    [client],
+  );
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(null), ERROR_CLEAR_MS);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  const focusedItem = useRef<CatalogItem | null>(null);
+  const handleItemFocus = useCallback((item: CatalogItem | null) => {
+    focusedItem.current = item;
+  }, []);
+  const openDetails = useCallback((item: CatalogItem) => open({ name: "details", item }), [open]);
+  /** PLAY_PAUSE / gamepad X: starts the item on screen; `false` if there is none. */
+  const playCurrent = (): boolean => {
+    const { overlay: top, panel: openPanel, pairOpen: pairing } = live.current;
+    if (openPanel || pairing || (top && top.name !== "details")) return false;
+    const item = top ? top.item : /^(CARD_|HERO)/.test(getCurrentFocusKey()) ? focusedItem.current : null;
+    if (!item) return false;
+    const action = primaryAction(item);
+    if (action) play(item, action.resume !== undefined ? { resume: action.resume } : {});
+    else if (!top) openDetails(item);
+    return true;
   };
+
+  const handleNavigate = useCallback((target: NavTarget) => navigate({ name: target }), [navigate]);
+  const openSettings = useCallback(
+    (tab: SettingsTab) => {
+      navigate({ name: "settings", tab });
+      focusLater(`SETTINGS_TAB_${tab}`, navKeyOf("settings"));
+    },
+    [navigate],
+  );
+  const launchApp = useCallback((app: LaunchableApp) => live.current.daemon.launchApp(app), []);
+
+  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent };
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+  const toggleQuickSettings = useCallback(() => handlersRef.current.togglePanel("quick"), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      const d = live.current.daemon;
+      const h = handlersRef.current;
       switch (e.key) {
         case "F1":
           e.preventDefault();
-          toggleDrawer();
+          h.togglePanel("vpn");
           break;
         case "F2":
           e.preventDefault();
-          d.launchApp("youtube");
+          launchApp("youtube");
           break;
         case "F3":
           e.preventDefault();
-          d.launchApp("jellyfin");
+          launchApp("jellyfin");
           break;
         case "F4":
           e.preventDefault();
-          toggleAmbilight();
+          h.togglePanel("quick");
+          break;
+        case "MediaPlayPause":
+          if (!e.repeat && h.playCurrent()) e.preventDefault();
           break;
         case "Escape":
         case "Backspace":
         case "BrowserBack":
+        case "GoBack":
+          // Always handled: at the start section there is nothing to go back to and the page must stay open.
           e.preventDefault();
-          if (live.current.pairOpen) closePairRef.current();
-          else if (live.current.systemOpen) closeSystem();
-          else if (live.current.btOpen) closeBt();
-          else if (live.current.drawerOpen) closeDrawer();
+          if (live.current.pairOpen) h.closePair();
+          else if (live.current.panel) h.closePanel();
+          else h.goBack();
           break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [launchApp]);
 
-  const amb = state?.ambilight;
-  const vpn = state?.vpn;
-  const media = state?.media;
-  const bt = state?.bluetooth;
-  const connectedControllers = useMemo(
-    () => (bt?.devices ?? []).filter((d) => d.category === "gamepad" && d.connected).length,
-    [bt],
+  // Yellow key of the TV remote: arrives as an event, the daemon leaves it to the launcher while that is on screen.
+  useEffect(
+    () =>
+      client.onEvent((event) => {
+        if (event.type !== "event" || event.name !== REMOTE_KEY_EVENT) return;
+        const key = (event.payload as { key?: unknown } | null)?.key;
+        if (key === "YELLOW" && live.current.state?.active_app === "launcher") handlersRef.current.togglePanel("quick");
+      }),
+    [client],
   );
-  const brightness = amb?.brightness ?? 0;
-  // Step to the next multiple of 10 in the pressed direction (45 → 50 / 40), never by 15 or 20 points.
-  const setBrightness = (delta: number): void => {
-    const snapped = delta > 0 ? Math.floor(brightness / 10) * 10 : Math.ceil(brightness / 10) * 10;
-    daemon.ambilight({ brightness: Math.min(100, Math.max(0, snapped + delta)) });
-  };
-  const setMode = (m: AmbilightMode): void =>
-    daemon.ambilight(m === "effect" ? { mode: "effect", effect: amb?.active_effect ?? "Rainbow Swirl" } : { mode: m });
 
-  const ambTone = useMemo(() => (!amb?.reachable ? "warn" : amb.enabled && amb.mode !== "off" ? "ok" : "off"), [amb]);
+  const banner: PlayMessage | null = daemon.lastError ? { kind: "error", text: daemon.lastError } : message;
 
   return (
     <FocusContext.Provider value={focusKey}>
-      <div ref={ref} className="relative flex h-screen w-screen flex-col gap-[2rem] p-[2.5rem]">
-        {/* Status bar */}
-        <header className="flex items-center justify-between gap-[1.5rem]">
-          <div className="flex items-center gap-[1.2rem]">
-            <div className="text-[2.6rem] font-black tracking-tight">
-              Qouch<span className="text-indigo-400">Potato</span>
-            </div>
-            <Pill tone={connected ? "ok" : "warn"}>
-              {connected ? <Wifi className="h-[1.5rem] w-[1.5rem]" /> : <WifiOff className="h-[1.5rem] w-[1.5rem]" />}
-              {connected ? "Live" : "Offline"}
-            </Pill>
-          </div>
-          <div className="flex items-center gap-[1.2rem]">
-            <Pill tone={state?.tv_cec_connected ? "ok" : "off"}>
-              <Tv className="h-[1.5rem] w-[1.5rem]" /> CEC {state?.tv_cec_connected ? "verbunden" : "getrennt"}
-            </Pill>
-            <Focusable
-              focusKey="BTN_BLUETOOTH"
-              onPress={() => setBtOpen(true)}
-              label="Controller & Bluetooth"
-              className="rounded-full"
-            >
-              <Pill tone={connectedControllers > 0 ? "ok" : bt?.available ? "off" : "warn"}>
-                {connectedControllers > 0 ? (
-                  <Gamepad2 className="h-[1.5rem] w-[1.5rem]" />
-                ) : (
-                  <Bluetooth className="h-[1.5rem] w-[1.5rem]" />
-                )}
-                {connectedControllers > 0 ? `${connectedControllers} Controller` : "Bluetooth"}
-              </Pill>
-            </Focusable>
-            <Focusable focusKey="BTN_VPN" onPress={toggleDrawer} label="NordVPN" className="rounded-full">
-              <Pill tone={vpn?.connected ? "ok" : "off"}>
-                {vpn?.connected ? (
-                  <ShieldCheck className="h-[1.5rem] w-[1.5rem]" />
-                ) : (
-                  <ShieldOff className="h-[1.5rem] w-[1.5rem]" />
-                )}
-                {vpn?.connected ? `${vpn.country ?? "VPN"} · ${vpn.ip ?? "–"}` : "VPN aus"}
-              </Pill>
-            </Focusable>
-            <Focusable focusKey="BTN_AMBI_PILL" onPress={toggleAmbilight} label="Ambilight" className="rounded-full">
-              <Pill tone={ambTone}>
-                {amb?.enabled ? (
-                  <Lightbulb className="h-[1.5rem] w-[1.5rem]" />
-                ) : (
-                  <LightbulbOff className="h-[1.5rem] w-[1.5rem]" />
-                )}
-                {amb?.reachable === false
-                  ? "Hyperion n/a"
-                  : `${amb?.enabled ? "An" : "Aus"} · ${brightness}% · ${amb ? MODE_LABELS[amb.mode] : "–"}`}
-              </Pill>
-            </Focusable>
-            <Focusable
-              focusKey="BTN_STANDBY"
-              onPress={() => daemon.power("tv_standby")}
-              label="TV Standby"
-              className="rounded-full bg-white/10 p-[0.9rem]"
-            >
-              <span className="flex items-center gap-[0.7rem] px-[0.8rem] text-[1.35rem] font-semibold">
-                <Power className="h-[1.6rem] w-[1.6rem]" /> TV Standby
-              </span>
-            </Focusable>
-            <Focusable
-              focusKey="BTN_SYSTEM"
-              onPress={() => setSystemOpen(true)}
-              label="System"
-              className="rounded-full bg-white/10 p-[0.9rem]"
-            >
-              <span className="flex items-center gap-[0.7rem] px-[0.8rem] text-[1.35rem] font-semibold">
-                <Settings2 className="h-[1.6rem] w-[1.6rem]" /> System
-              </span>
-            </Focusable>
-            <Clock className="min-w-[8rem] text-right text-[2.8rem] font-bold tabular-nums" />
-          </div>
-        </header>
+      <OledProtection ui={ui} />
+      <div ref={ref} className="qp-page-y relative flex h-screen w-screen flex-col gap-[1rem] overflow-clip">
+        <TopNav active={page.name} onNavigate={handleNavigate} onQuickSettings={toggleQuickSettings} />
 
         {/* Update banner: only while a newer release is available; never steals the focus */}
-        <UpdateBanner updates={updates} playing={state?.media?.state === "playing"} />
+        <Hud>
+          <UpdateBanner updates={updates} playing={state?.media?.state === "playing"} />
+        </Hud>
 
-        {/* Main */}
-        <main className="grid min-h-0 flex-1 grid-cols-[1fr_1fr_24rem] grid-rows-[1fr_auto] gap-[2rem]">
-          <div className="col-span-2 grid min-h-0 grid-cols-2 grid-rows-2 gap-[1.8rem]">
-            {APP_TILES.map((t) => {
-              const active = state?.active_app === t.id;
-              return (
-                <Focusable
-                  key={t.id}
-                  focusKey={t.key}
-                  onPress={() => daemon.launchApp(t.id)}
-                  label={t.name}
-                  className={`relative flex flex-col justify-end overflow-hidden rounded-[2.4rem] bg-gradient-to-br ${t.gradient} p-[2.2rem]`}
-                >
-                  {active && (
-                    <span className="absolute right-[1.6rem] top-[1.6rem] flex items-center gap-[0.6rem] rounded-full bg-black/50 px-[1.2rem] py-[0.5rem] text-[1.2rem] font-bold">
-                      <span className="h-[0.8rem] w-[0.8rem] rounded-full bg-emerald-400" /> AKTIV
-                    </span>
-                  )}
-                  <div className="text-[3.4rem] font-black leading-none">{t.name}</div>
-                  <div className="mt-[0.5rem] text-[1.4rem] text-white/80">{t.sub}</div>
-                </Focusable>
-              );
-            })}
-          </div>
-          <div className="row-span-2 flex flex-col gap-[1.6rem]">
-            {/* Pairing code / QR code on demand only (see PairPhoneOverlay); legacy daemons: token QR. */}
-            <Focusable
-              focusKey="BTN_PAIR_PHONE"
-              onPress={() => setPairOpen(true)}
-              label="Handy koppeln"
-              className="flex flex-col items-center gap-[1rem] rounded-[2rem] bg-white/5 p-[1.8rem] ring-1 ring-white/10"
-            >
-              <Smartphone className="h-[3.4rem] w-[3.4rem] text-indigo-300" aria-hidden="true" />
-              <span className="text-[1.7rem] font-bold">Handy koppeln</span>
-              <span className="text-center text-[1.15rem] text-slate-400">
-                QR-Code für die Smartphone-Fernbedienung anzeigen
-              </span>
-            </Focusable>
-            {media && media.state !== "idle" && (
-              <div className="rounded-[2rem] bg-white/5 p-[1.6rem] ring-1 ring-white/10">
-                <div className="flex items-center gap-[0.7rem] text-[1.2rem] font-semibold uppercase tracking-wider text-indigo-300">
-                  {media.state === "playing" ? (
-                    <Play className="h-[1.3rem] w-[1.3rem]" />
-                  ) : (
-                    <Pause className="h-[1.3rem] w-[1.3rem]" />
-                  )}
-                  Now Playing
-                </div>
-                <div className="mt-[0.5rem] text-[1.7rem] font-bold leading-tight">{media.title ?? "–"}</div>
-                {media.artist_or_series && <div className="text-[1.3rem] text-slate-300">{media.artist_or_series}</div>}
-                <MediaProgress media={media} />
-              </div>
-            )}
-          </div>
-
-          {/* Ambilight quick control */}
-          <section className="col-span-2 flex items-center gap-[2rem] rounded-[2rem] bg-white/5 p-[1.8rem] ring-1 ring-white/10">
-            <div className="flex items-center gap-[1rem] text-[1.8rem] font-bold">
-              <Lightbulb className="h-[2.2rem] w-[2.2rem] text-amber-300" /> Ambilight
-            </div>
-            <Focusable
-              focusKey="AMBI_TOGGLE"
-              onPress={toggleAmbilight}
-              className={`rounded-[1.2rem] px-[1.6rem] py-[0.9rem] text-[1.5rem] font-bold ${amb?.enabled ? "bg-emerald-600/50" : "bg-white/10"}`}
-            >
-              {amb?.enabled ? "An" : "Aus"}
-            </Focusable>
-            <div className="flex items-center gap-[0.8rem]">
-              <Focusable
-                focusKey="AMBI_BRI_DOWN"
-                onPress={() => setBrightness(-10)}
-                label="Dunkler"
-                className="rounded-[1rem] bg-white/10 p-[0.9rem]"
-              >
-                <Minus className="h-[1.7rem] w-[1.7rem]" />
-              </Focusable>
-              <div className="w-[6rem] text-center text-[1.7rem] font-bold tabular-nums">{brightness}%</div>
-              <Focusable
-                focusKey="AMBI_BRI_UP"
-                onPress={() => setBrightness(10)}
-                label="Heller"
-                className="rounded-[1rem] bg-white/10 p-[0.9rem]"
-              >
-                <Plus className="h-[1.7rem] w-[1.7rem]" />
-              </Focusable>
-            </div>
-            <div className="flex flex-wrap gap-[0.8rem]">
-              {MODE_ORDER.map((m) => (
-                <Focusable
-                  key={m}
-                  focusKey={`AMBI_MODE_${m}`}
-                  onPress={() => setMode(m)}
-                  className={`rounded-[1rem] px-[1.2rem] py-[0.8rem] text-[1.3rem] font-semibold ${amb?.mode === m ? "bg-indigo-600/60" : "bg-white/10"}`}
-                >
-                  {MODE_LABELS[m]}
-                </Focusable>
-              ))}
-            </div>
-          </section>
-        </main>
-
-        {/* Footer: SIMPLINK legend */}
-        <footer className="flex items-center justify-center gap-[2.5rem] text-[1.3rem] text-slate-300">
-          {[
-            ["bg-red-500", "Rot", "YouTube"],
-            ["bg-green-500", "Grün", "Jellyfin"],
-            ["bg-yellow-400", "Gelb", "Ambilight"],
-            ["bg-blue-500", "Blau", "VPN"],
-          ].map(([c, name, action]) => (
-            <span key={name} className="flex items-center gap-[0.7rem]">
-              <span className={`h-[1.1rem] w-[1.1rem] rounded-full ${c}`} />
-              <b>{name}</b> = {action}
-            </span>
-          ))}
-        </footer>
-
-        {/* REST/WebSocket errors (10-foot sized, not focusable: the remote's focus must not be stolen) */}
-        {daemon.lastError && (
-          <div
-            role="alert"
-            data-testid="error-banner"
-            className="pointer-events-none absolute inset-x-[2.5rem] bottom-[2.5rem] z-50 flex items-center justify-center gap-[1.2rem] rounded-[2rem] bg-red-700/95 px-[2.4rem] py-[1.6rem] text-[2rem] font-bold shadow-2xl ring-2 ring-red-300/60"
-          >
-            <AlertTriangle className="h-[2.6rem] w-[2.6rem] shrink-0" aria-hidden="true" />
-            <span>{daemon.lastError}</span>
-          </div>
-        )}
-
-        {drawerOpen && (
-          <VpnDrawer
-            state={state}
-            onClose={closeDrawer}
-            onConnect={daemon.vpnConnect}
-            onDisconnect={daemon.vpnDisconnect}
+        {page.name === "settings" ? (
+          <SettingsPage
+            key={page.tab ?? "display"}
+            client={client}
+            store={settings}
+            {...(page.tab ? { initialTab: page.tab } : {})}
+          />
+        ) : (
+          <SectionPage
+            key={page.name}
+            section={page.name}
+            client={client}
+            activeApp={state?.active_app}
+            onLaunchApp={launchApp}
+            onPlay={play}
+            onDetails={openDetails}
+            onOpenSettings={openSettings}
+            onItemFocus={handleItemFocus}
           />
         )}
-        {btOpen && (
+
+        {page.name === "home" && (
+          <StatusStrip
+            state={state}
+            connected={connected}
+            onBluetooth={() => open({ name: "bluetooth" }, "BTN_BLUETOOTH")}
+            onVpn={() => togglePanel("vpn")}
+            onAmbilight={() => daemon.ambilight({ enabled: !(state?.ambilight?.enabled ?? false) })}
+            onStandby={() => daemon.power("tv_standby")}
+            onSystem={() => open({ name: "system" }, "BTN_SYSTEM")}
+            onPairPhone={() => openPair("BTN_PAIR_PHONE")}
+          />
+        )}
+
+        {overlay?.name === "details" && (
+          <DetailsPage key={overlay.item.id} item={overlay.item} client={client} onPlay={play} onClose={goBack} />
+        )}
+        {overlay?.name === "bluetooth" && (
           <BluetoothPage
-            bluetooth={bt}
-            onClose={closeBt}
+            bluetooth={state?.bluetooth}
+            onClose={goBack}
             onScan={daemon.btScan}
             onPair={daemon.btPair}
             onConnect={daemon.btConnect}
@@ -549,9 +444,39 @@ export default function App() {
             onObserve={daemon.btObserve}
           />
         )}
+        {overlay?.name === "system" && <SystemPage client={client} onClose={goBack} />}
+
+        {panel === "quick" && (
+          <QuickSettingsDrawer
+            state={state}
+            onClose={closePanel}
+            onAmbilight={daemon.ambilight}
+            onOpenVpn={() => showPanel("vpn")}
+            onVpnDisconnect={daemon.vpnDisconnect}
+            onOpenBluetooth={() => {
+              setPanel(null);
+              open({ name: "bluetooth" }, panelReturn.current);
+            }}
+            onOpenPairPhone={() => {
+              setPanel(null);
+              openPair(panelReturn.current);
+            }}
+            onPower={daemon.power}
+          />
+        )}
+        {panel === "vpn" && (
+          <VpnDrawer
+            state={state}
+            onClose={closePanel}
+            onConnect={daemon.vpnConnect}
+            onDisconnect={daemon.vpnDisconnect}
+          />
+        )}
         {pairOpen && <PairPhoneOverlay daemon={daemon} onClose={closePair} />}
-        {systemOpen && <SystemPage client={daemon.client} onClose={closeSystem} />}
-        <UpdateOverlay client={daemon.client} />
+
+        {/* REST/WebSocket errors and answers of the daemon to „Abspielen“ */}
+        {banner && <Banner message={banner} />}
+        <UpdateOverlay client={client} />
       </div>
     </FocusContext.Provider>
   );

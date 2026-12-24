@@ -29,6 +29,8 @@ const sent = () => FakeWebSocket.last.messages;
 const key = (k: string, keyCode?: number) => fireEvent.keyDown(window, { key: k, code: k, keyCode });
 /** Status pills carry an aria-label; the ambilight mode buttons are only named by their text. */
 const pill = (label: string) => screen.getByLabelText(label);
+/** The Ambilight controls are part of the quick settings (yellow key). */
+const quickSettings = () => screen.queryByRole("dialog", { name: "Schnelleinstellungen" });
 const modeButton = (text: string) => {
   const hit = screen.getAllByRole("button").find((b) => !b.hasAttribute("aria-label") && b.textContent === text);
   if (!hit) throw new Error(`mode button ${text} not found`);
@@ -38,11 +40,12 @@ const modeButton = (text: string) => {
 describe("Launcher App: status bar", () => {
   it("shows Offline until the WebSocket is open, then Live", async () => {
     render(<App />);
-    expect(screen.getByText("Offline")).toBeInTheDocument();
+    const status = screen.getByTestId("connection-status"); // („Live“ is also a navigation entry)
+    expect(status).toHaveTextContent(/^Offline$/);
     FakeWebSocket.last.serverOpen();
-    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(status).toHaveTextContent(/^Live$/);
     FakeWebSocket.last.serverClose();
-    expect(screen.getByText("Offline")).toBeInTheDocument();
+    expect(status).toHaveTextContent(/^Offline$/);
   });
 
   it("renders VPN, CEC and Ambilight status from the daemon state", async () => {
@@ -157,11 +160,16 @@ describe("Launcher App: actions", () => {
     ]);
   });
 
-  it("maps the SIMPLINK colour keys F2/F3/F4 (keyboard) to YouTube, Jellyfin and the Ambilight toggle", async () => {
+  it("maps the SIMPLINK colour keys F2/F3/F4 (keyboard) to YouTube, Jellyfin and the quick settings", async () => {
     await renderLive(makeState({ ambilight: { ...makeState().ambilight, enabled: true } }));
     key("F2");
     key("F3");
+    expect(quickSettings()).toBeNull();
     key("F4");
+    expect(quickSettings()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ambilight ausschalten" }));
+    key("F4");
+    expect(quickSettings()).toBeNull();
     expect(sent()).toEqual([
       { type: "LAUNCH_APP", payload: { app: "youtube" } },
       { type: "LAUNCH_APP", payload: { app: "jellyfin" } },
@@ -172,17 +180,19 @@ describe("Launcher App: actions", () => {
   it("the Ambilight toggle always uses the latest pushed state", async () => {
     await renderLive(makeState({ ambilight: { ...makeState().ambilight, enabled: false } }));
     key("F4");
+    fireEvent.click(screen.getByRole("button", { name: "Ambilight einschalten" }));
     FakeWebSocket.last.serverSend({
       type: "STATE_UPDATED",
       payload: makeState({ ambilight: { ...makeState().ambilight, enabled: true } }),
     });
-    key("F4");
+    fireEvent.click(screen.getByRole("button", { name: "Ambilight ausschalten" }));
     fireEvent.click(pill("Ambilight"));
     expect(sent().map((m) => m.payload)).toEqual([{ enabled: true }, { enabled: false }, { enabled: false }]);
   });
 
   it("switches ambilight modes; 'Effect' keeps the running effect or defaults to Rainbow Swirl", async () => {
     await renderLive(makeState({ ambilight: { ...makeState().ambilight, active_effect: null } }));
+    key("F4");
     for (const label of ["Ambilight", "Cinema Bias Light", "Effect", "Off"]) fireEvent.click(modeButton(label));
     FakeWebSocket.last.serverSend({
       type: "STATE_UPDATED",
@@ -211,6 +221,7 @@ describe("Launcher App: actions", () => {
     [95, 100, 90],
   ])("brightness %i%%: + steps to %i%%, − steps to %i%% (next multiple of 10)", async (current, up, down) => {
     await renderLive(makeState({ ambilight: { ...makeState().ambilight, brightness: current } }));
+    key("F4");
     fireEvent.click(screen.getByRole("button", { name: "Heller" }));
     fireEvent.click(screen.getByRole("button", { name: "Dunkler" }));
     expect(sent().map((m) => m.payload.brightness)).toEqual([up, down]);

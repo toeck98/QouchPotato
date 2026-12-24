@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { capabilitiesResponseSchema } from "./capabilities.js";
+import { catalogItemDetailSchema, catalogResponseSchema } from "./catalog.js";
 import { PROTOCOL_VERSION } from "./constants.js";
 import { diagnosticsResponseSchema } from "./diagnostics.js";
 import { settingsSchema } from "./settings.js";
@@ -27,6 +28,8 @@ export const JSON_SCHEMA_ENTRIES: Readonly<Record<string, SchemaEntry>> = Object
   "daemon-state": { schema: daemonStateSchema, title: "QouchPotato daemon state (exact, this version)", io: "output" },
   "system-state": { schema: systemStateSchema, title: "QouchPotato state as accepted by clients", io: "input" },
   capabilities: { schema: capabilitiesResponseSchema, title: "GET /api/v1/capabilities", io: "input" },
+  "catalog-item-detail": { schema: catalogItemDetailSchema, title: "GET /api/v1/catalog/item/:id", io: "input" },
+  "catalog-response": { schema: catalogResponseSchema, title: "GET /api/v1/catalog/:section", io: "input" },
   settings: { schema: settingsSchema, title: "QouchPotato runtime settings", io: "output" },
   "diagnostics-response": { schema: diagnosticsResponseSchema, title: "GET /api/v1/diagnostics", io: "input" },
   "update-status": { schema: updateStatusSchema, title: "Self-update status (state.updates)", io: "input" },

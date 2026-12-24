@@ -1,4 +1,4 @@
-import { APP_IDS, VPN_MODES } from "@qouchpotato/protocol";
+import { APP_IDS, type Settings, uiSettingsSchema, VPN_MODES } from "@qouchpotato/protocol";
 import { z } from "zod";
 
 // Single source of truth: the wire protocol (shared with the UIs).
@@ -125,6 +125,37 @@ export const networkSchema = z
   })
   .strict();
 
+/**
+ * Initial launcher UI settings of this appliance. They are only the starting point: as soon as the user changes a
+ * setting in the launcher, `<dataDir>/state/settings.json` wins (see {@link uiSettingsDefaults}). The value ranges
+ * are those of `settings.ui`.
+ */
+const uiSetting = uiSettingsSchema.shape;
+export const uiConfigSchema = z
+  .object({
+    /** TV overscan compensation in percent of each screen edge. */
+    safe_area_pct: uiSetting.safe_area_pct.unwrap().default(3),
+    animations: uiSetting.animations,
+    default_section: uiSetting.default_section,
+    oled_protection: z
+      .object({
+        /** Maximum pixel shift distance; 0 disables it. */
+        pixel_shift_px: uiSetting.pixel_shift_px,
+        pixel_shift_interval_min: uiSetting.pixel_shift_interval_min,
+        max_ui_luminance_pct: uiSetting.max_ui_luminance_pct,
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict();
+export type UiConfig = z.infer<typeof uiConfigSchema>;
+
+/** `settings.ui` defaults derived from the `ui` config section. */
+export function uiSettingsDefaults(ui: UiConfig): Partial<Settings["ui"]> {
+  const { oled_protection, ...rest } = ui;
+  return { ...rest, ...oled_protection };
+}
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -229,6 +260,7 @@ export const configSchema = z
     media: mediaSchema.prefault({}),
     updates: updatesConfigSchema.prefault({}),
     network: networkSchema.prefault({}),
+    ui: uiConfigSchema.prefault({}),
     mqtt: z
       .object({
         enabled: z.boolean(),
@@ -265,7 +297,10 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  * (`server.auth_token`, `server.allow_insecure_no_auth`, `server.cors_origins`, `server.allowed_hosts`,
  * `server.max_ws_per_ip`, `apps.launcher.auto_launch`).
  */
-export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" | "media" | "updates" | "network"> & {
+export type QouchPotatoConfigInput = Omit<
+  QouchPotatoConfig,
+  "server" | "apps" | "media" | "updates" | "network" | "ui"
+> & {
   server: ServerConfigInput;
   apps: Omit<QouchPotatoConfig["apps"], "launcher"> & { launcher: z.input<typeof launcherSchema> };
   /** Optional: a missing `media` section (or missing fields in it) falls back to the schema defaults. */
@@ -274,6 +309,8 @@ export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" |
   updates?: z.input<typeof updatesConfigSchema>;
   /** Optional: a missing `network` section means automatic Wake-on-LAN MAC detection. */
   network?: z.input<typeof networkSchema>;
+  /** Optional: a missing `ui` section (or missing fields in it) falls back to the schema defaults. */
+  ui?: z.input<typeof uiConfigSchema>;
 };
 
 /** Fills the schema defaults of {@link QouchPotatoConfigInput} without re-validating the rest. */
@@ -285,6 +322,7 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     ...config,
     updates,
     network: { wol_mac: config.network?.wol_mac ?? "" },
+    ui: uiConfigSchema.parse(config.ui ?? {}),
     media: {
       enabled: media?.enabled ?? true,
       poll_interval_ms: media?.poll_interval_ms ?? 2000,

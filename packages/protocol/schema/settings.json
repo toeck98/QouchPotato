@@ -235,6 +235,19 @@
           ],
           "type": "string"
         },
+        "default_section": {
+          "default": "home",
+          "enum": [
+            "home",
+            "movies",
+            "series",
+            "games",
+            "live",
+            "music",
+            "photos"
+          ],
+          "type": "string"
+        },
         "language": {
           "default": "de",
           "enum": [
@@ -243,9 +256,27 @@
           ],
           "type": "string"
         },
+        "max_ui_luminance_pct": {
+          "default": 80,
+          "maximum": 100,
+          "minimum": 50,
+          "type": "integer"
+        },
         "pixel_shift_enabled": {
           "default": true,
           "type": "boolean"
+        },
+        "pixel_shift_interval_min": {
+          "default": 3,
+          "maximum": 30,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pixel_shift_px": {
+          "default": 4,
+          "maximum": 16,
+          "minimum": 0,
+          "type": "integer"
         },
         "safe_area_pct": {
           "default": 0,
@@ -258,7 +289,11 @@
         "language",
         "animations",
         "safe_area_pct",
-        "pixel_shift_enabled"
+        "pixel_shift_enabled",
+        "pixel_shift_px",
+        "pixel_shift_interval_min",
+        "max_ui_luminance_pct",
+        "default_section"
       ],
       "type": "object"
     },

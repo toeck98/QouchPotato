@@ -21,14 +21,15 @@ export function readGamepadDirection(gp: Gamepad): Direction | null {
   return ay > 0 ? "down" : "up";
 }
 
-function dispatchSyntheticKey(key: "Enter" | "Escape"): void {
+function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlayPause"): void {
   const target = document.activeElement instanceof HTMLElement ? document.activeElement : window;
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 }
 
 /**
  * Enables 10-Foot Launcher navigation with any standard Bluetooth/USB gamepad
- * (Xbox, PlayStation DualSense/DualShock, 8BitDo, etc.) via the Web Gamepad API.
+ * (Xbox, PlayStation DualSense/DualShock, 8BitDo, etc.) via the Web Gamepad API: A confirms, B goes back,
+ * X plays the focused title (like PLAY_PAUSE on the remote).
  */
 export function useGamepadNavigation(enabled = true): void {
   useEffect(() => {
@@ -41,18 +42,21 @@ export function useGamepadNavigation(enabled = true): void {
     let nextRepeatAt = 0;
     let confirmHeld = false;
     let backHeld = false;
+    let playHeld = false;
 
     const tick = (now: number): void => {
       const pads = navigator.getGamepads();
       let dir: Direction | null = null;
       let confirmPressed = false;
       let backPressed = false;
+      let playPressed = false;
 
       for (const gp of pads) {
         if (!gp || !gp.connected) continue;
         if (!dir) dir = readGamepadDirection(gp);
         if (gp.buttons[0]?.pressed) confirmPressed = true;
         if (gp.buttons[1]?.pressed) backPressed = true;
+        if (gp.buttons[2]?.pressed) playPressed = true;
       }
 
       if (dir !== lastDir) {
@@ -71,6 +75,9 @@ export function useGamepadNavigation(enabled = true): void {
 
       if (backPressed && !backHeld) dispatchSyntheticKey("Escape");
       backHeld = backPressed;
+
+      if (playPressed && !playHeld) dispatchSyntheticKey("MediaPlayPause");
+      playHeld = playPressed;
 
       rafId = window.requestAnimationFrame(tick);
     };

@@ -36,6 +36,8 @@ export { DEVICE_ROLES, PAIRABLE_ROLES, type DeviceRole, type PairableRole, type 
 export const API_PERMISSIONS = [
   /** state, capabilities */
   "state.read",
+  /** browse the media catalog (starting an item needs `apps`) */
+  "catalog.read",
   "settings.read",
   "settings.write",
   "diagnostics.read",
@@ -61,6 +63,7 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | permission        | master | device | ha |
  * |-------------------|:------:|:------:|:--:|
  * | state.read        |   ✓    |   ✓    | ✓  |
+ * | catalog.read      |   ✓    |   ✓    | ✓  |
  * | settings.read     |   ✓    |   ✓    | ✓  |
  * | settings.write    |   ✓    |        |    |
  * | diagnostics.read  |   ✓    |        | ✓  |
@@ -80,6 +83,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
   master: new Set<ApiPermission>(API_PERMISSIONS),
   device: new Set<ApiPermission>([
     "state.read",
+    "catalog.read",
     "settings.read",
     "input",
     "apps",
@@ -92,6 +96,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
   ]),
   ha: new Set<ApiPermission>([
     "state.read",
+    "catalog.read",
     "settings.read",
     "diagnostics.read",
     "input",
@@ -109,6 +114,9 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "GET /api/v1/state": "state.read",
   "GET /api/v1/capabilities": "state.read",
   "POST /api/v1/apps/launch": "apps",
+  "GET /api/v1/catalog/:section": "catalog.read",
+  "GET /api/v1/catalog/item/:id": "catalog.read",
+  "POST /api/v1/catalog/play": "apps",
   "POST /api/v1/input/key": "input",
   "POST /api/v1/input/text": "input",
   "POST /api/v1/media/transport": "input",

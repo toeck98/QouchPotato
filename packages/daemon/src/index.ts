@@ -12,6 +12,7 @@ export * from "./services/hyperion-ambilight.js";
 export * from "./services/bluetooth.js";
 export * from "./services/media-bridge.js";
 export * from "./services/ha-mqtt.js";
+export * from "./services/catalog/catalog-service.js";
 export * from "./services/image-proxy.js";
 export * from "./services/mdns-advertiser.js";
 export * from "./security/api-token.js";

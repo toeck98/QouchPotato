@@ -1,0 +1,134 @@
+import { useEffect } from "react";
+import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
+import { ArrowLeft, ChevronDown } from "lucide-react";
+import {
+  type CatalogItem,
+  type CatalogItemDetail,
+  type CatalogMediaStream,
+  type DaemonClient,
+  useCatalogDetail,
+} from "@qouchpotato/ui-core";
+import { BackdropStage } from "./BackdropStage";
+import { backdropOf, secondaryTitle } from "./catalog-ui";
+import { Focusable } from "./Focusable";
+import { ItemActions, ItemMeta, ItemProgress, ItemTitle, type PlayHandler } from "./HeroInfo";
+import { AvatarStack } from "./MediaCard";
+
+const STREAM_LABELS: Readonly<Record<string, string>> = { video: "Video", audio: "Ton", subtitle: "Untertitel" };
+const MAX_CAST = 12;
+
+const streamType = (type: string): string => type.toLowerCase();
+
+function streamText(stream: CatalogMediaStream): string {
+  if (stream.title) return stream.title;
+  const parts = [stream.language?.toUpperCase(), stream.codec?.toUpperCase()];
+  if (stream.channels) parts.push(stream.channels > 2 ? `${stream.channels - 1}.1` : `${stream.channels}.0`);
+  return parts.filter(Boolean).join(" ") || "Unbekannt";
+}
+
+/** Metadata table: people, genres and streams, only what the provider knows. */
+function Facts({ item }: { item: CatalogItemDetail }) {
+  const facts: [string, string][] = [];
+  if (item.genres?.length) facts.push(["Genres", item.genres.join(", ")]);
+  if (item.directors?.length) facts.push(["Regie", item.directors.join(", ")]);
+  if (item.cast?.length) {
+    const more = item.cast.length > MAX_CAST ? " …" : "";
+    facts.push(["Besetzung", item.cast.slice(0, MAX_CAST).join(", ") + more]);
+  }
+  const streams = item.media_streams ?? [];
+  for (const type of new Set(streams.map((s) => streamType(s.type)))) {
+    const texts = new Set(streams.filter((s) => streamType(s.type) === type).map(streamText));
+    facts.push([Object.hasOwn(STREAM_LABELS, type) ? (STREAM_LABELS[type] as string) : type, [...texts].join(" · ")]);
+  }
+  if (facts.length === 0) return null;
+  return (
+    <dl className="grid max-w-[80rem] grid-cols-[10rem_1fr] gap-x-[1.6rem] gap-y-[0.6rem] text-[1.3rem]">
+      {facts.map(([name, value]) => (
+        <div key={name} className="contents">
+          <dt className="font-semibold text-slate-400">{name}</dt>
+          <dd className="line-clamp-2 text-slate-300">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export interface DetailsPageProps {
+  /** The item as shown in its row; replaced by the full details once they are loaded. */
+  item: CatalogItem;
+  client: DaemonClient;
+  onPlay: PlayHandler;
+  onClose: () => void;
+}
+
+export function DetailsPage({ item: preview, client, onPlay, onClose }: DetailsPageProps) {
+  const { detail, loading, error } = useCatalogDetail(preview.id, { client });
+  const item: CatalogItemDetail = detail ?? preview;
+  const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
+    focusKey: "DETAILS_PAGE",
+    isFocusBoundary: true,
+    focusBoundaryDirections: ["up", "down", "left", "right"],
+    preferredChildFocusKey: "DETAILS_PLAY",
+    saveLastFocusedChild: false,
+  });
+  useEffect(() => {
+    focusSelf();
+  }, [focusSelf]);
+  const secondary = secondaryTitle(item);
+  return (
+    <FocusContext.Provider value={focusKey}>
+      <div
+        ref={ref}
+        data-testid="details-page"
+        aria-busy={loading}
+        className="fixed inset-0 z-40 flex flex-col bg-[#05060a]"
+      >
+        <BackdropStage image={backdropOf(item)} />
+        <div className="qp-page relative z-10 flex min-h-0 flex-1 flex-col justify-between gap-[2rem]">
+          <div className="flex">
+            <Focusable
+              focusKey="DETAILS_BACK"
+              onPress={onClose}
+              label="Zurück"
+              className="flex items-center gap-[0.7rem] rounded-full bg-white/10 px-[1.5rem] py-[0.8rem] text-[1.4rem] font-bold"
+            >
+              <ArrowLeft className="h-[1.7rem] w-[1.7rem]" aria-hidden="true" /> Zurück
+            </Focusable>
+          </div>
+          <div className="flex min-h-0 flex-col gap-[1.2rem]">
+            <ItemTitle item={item} />
+            {secondary && <div className="text-[1.8rem] font-semibold">{secondary}</div>}
+            <ItemMeta item={item} />
+            {item.overview && (
+              <p className="line-clamp-6 max-w-[70rem] text-[1.45rem] leading-relaxed text-slate-300">
+                {item.overview}
+              </p>
+            )}
+            <ItemProgress item={item} className="w-[28rem]" />
+            <div className="flex items-center gap-[1.2rem] py-[0.6rem]">
+              <ItemActions item={item} keyPrefix="DETAILS" onPlay={onPlay} />
+              {item.accounts && item.accounts.length > 0 && (
+                // Choosing the account follows with the viewer profiles; until then it only shows who is meant.
+                <Focusable
+                  focusKey="DETAILS_PLAY_AS"
+                  disabled
+                  label="Abspielen als (noch nicht verfügbar)"
+                  className="flex items-center gap-[0.8rem] rounded-full bg-white/10 px-[1.6rem] py-[0.8rem] text-[1.4rem] font-bold"
+                >
+                  <AvatarStack accounts={item.accounts} /> Abspielen als
+                  <ChevronDown className="h-[1.5rem] w-[1.5rem]" aria-hidden="true" />
+                </Focusable>
+              )}
+            </div>
+            {error && (
+              <div role="status" className="text-[1.3rem] text-amber-200">
+                Weitere Details konnten nicht geladen werden: {error}
+              </div>
+            )}
+            <Facts item={item} />
+          </div>
+        </div>
+      </div>
+    </FocusContext.Provider>
+  );
+}

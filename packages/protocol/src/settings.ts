@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CATALOG_SECTIONS } from "./constants.js";
 import type { DeepPartial } from "./type-utils.js";
 
 /**
@@ -54,6 +55,14 @@ export const uiSettingsSchema = z
     safe_area_pct: z.number().min(0).max(15).default(0),
     /** Shift static UI elements slightly over time (OLED burn-in protection). */
     pixel_shift_enabled: z.boolean().default(true),
+    /** Maximum distance (px) of the pixel shift from the regular position. */
+    pixel_shift_px: z.number().int().min(0).max(16).default(4),
+    /** Minutes between two pixel shift positions. */
+    pixel_shift_interval_min: z.number().int().min(1).max(30).default(3),
+    /** Brightness cap of the launcher UI in percent (100 = pure white text). */
+    max_ui_luminance_pct: z.number().int().min(50).max(100).default(80),
+    /** Section the launcher opens with. */
+    default_section: z.enum(CATALOG_SECTIONS).default("home"),
   })
   .strict();
 

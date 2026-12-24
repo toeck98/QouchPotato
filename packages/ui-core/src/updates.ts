@@ -9,7 +9,7 @@ import type {
 } from "@qouchpotato/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DaemonClient } from "./client.js";
-import { DAEMON_UNREACHABLE, DaemonHttpError, type DaemonHttp } from "./http.js";
+import { type DaemonHttp, daemonErrorMessage } from "./http.js";
 import { useDaemonSelector } from "./react.js";
 
 /**
@@ -125,8 +125,7 @@ export async function cancelUpdate(api: UpdatesApi): Promise<UpdateStatusDto | n
 
 /** Message for a failed update call: the daemon's own (German) text, else the generic „unreachable“ text. */
 export function updateErrorMessage(e: unknown): string {
-  if (e instanceof DaemonHttpError) return e.message;
-  return DAEMON_UNREACHABLE;
+  return daemonErrorMessage(e);
 }
 
 // ---------------------------------------------------------------------------

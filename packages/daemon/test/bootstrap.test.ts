@@ -199,6 +199,48 @@ describe("createDaemon (simulate mode)", () => {
       });
     }
 
+    describe("yellow key of the TV remote (quick settings in the launcher)", () => {
+      const YELLOW = "CEC_USER_CONTROL_F4_YELLOW";
+      const launcherClient = {
+        protocol: 2,
+        topics: new Set(["state", "events"] as const),
+        clientKind: "launcher",
+        role: "master",
+        deviceId: null,
+      } as const;
+      const setup = (clients: ReturnType<QouchPotatoDaemon["api"]["wsClientInfos"]>) => {
+        const d = make();
+        const toggle = vi.spyOn(d.hyperion, "toggle").mockResolvedValue(null);
+        vi.spyOn(d.api, "wsClientInfos").mockReturnValue(clients);
+        return { d, toggle };
+      };
+
+      it("is left to a connected launcher while the launcher is on screen", () => {
+        const { d, toggle } = setup([launcherClient]);
+        d.state.setActiveApp("launcher");
+        d.cec.emit("action", ACTION_TOGGLE_AMBILIGHT, YELLOW);
+        expect(toggle).not.toHaveBeenCalled();
+      });
+
+      it("still toggles the Ambilight in every other situation", () => {
+        const { d, toggle } = setup([launcherClient]);
+        d.state.setActiveApp("jellyfin");
+        d.cec.emit("action", ACTION_TOGGLE_AMBILIGHT, YELLOW);
+        expect(toggle).toHaveBeenCalledTimes(1);
+        d.state.setActiveApp("launcher");
+        d.cec.emit("action", ACTION_TOGGLE_AMBILIGHT, "CEC_USER_CONTROL_F2_RED"); // remapped key
+        d.inputRouter.emit("action", ACTION_TOGGLE_AMBILIGHT, "remote_key"); // phone remote
+        expect(toggle).toHaveBeenCalledTimes(3);
+      });
+
+      it("toggles the Ambilight if no launcher is connected", () => {
+        const { d, toggle } = setup([{ ...launcherClient, clientKind: "ha" }]);
+        d.state.setActiveApp("launcher");
+        d.cec.emit("action", ACTION_TOGGLE_AMBILIGHT, YELLOW);
+        expect(toggle).toHaveBeenCalledOnce();
+      });
+    });
+
     it("routes remote keys (colour buttons) from the REST API to actions", async () => {
       const d = make();
       const launch = vi

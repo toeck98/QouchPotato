@@ -4,11 +4,16 @@
 export type * from "@qouchpotato/protocol";
 export {
   APP_IDS,
+  CATALOG_INVALIDATED_EVENT,
+  CATALOG_PROVIDERS,
+  CATALOG_SECTIONS,
   DEFAULT_AMBILIGHT_EFFECTS,
   DEFAULT_VPN_COUNTRIES,
   PAIRING_COMPLETED_EVENT,
   PAIRING_REVOKED_EVENT,
+  PROFILES_UPDATED_EVENT,
   PROTOCOL_VERSION,
+  REMOTE_KEY_EVENT,
   REMOTE_KEYS,
   SYSTEM_POWER_ACTIONS,
   UI_COMMANDS,
@@ -22,4 +27,7 @@ export * from "./pairing.js";
 export * from "./state-helpers.js";
 export * from "./react.js";
 export * from "./updates.js";
+export * from "./settings.js";
+export * from "./catalog.js";
+export * from "./blurhash.js";
 export * from "./SafeMarkdown.js";
