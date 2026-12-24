@@ -282,12 +282,14 @@ describe("Launcher App: trailers", () => {
     await waitFor(() => expect(video().muted).toBe(true));
   });
 
-  it("gives music priority", async () => {
-    await renderLive(live({ media: { ...makeState().media, state: "playing", source: "smtc" } }));
+  it("is muted when somebody starts music, and plays on", async () => {
+    await renderLive();
     await playFirst();
     key("m");
-    expect(await screen.findByTestId("notice-banner")).toHaveTextContent("Es läuft gerade Musik");
-    expect(video().muted).toBe(true);
+    expect(video().muted).toBe(false);
+    act(() => FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "PREVIEW_MUTE" } }));
+    await waitFor(() => expect(video().muted).toBe(true));
+    expect(screen.getByLabelText("Trailer mit Ton")).toBeInTheDocument();
   });
 
   it("offers no sound for a silent trailer", async () => {

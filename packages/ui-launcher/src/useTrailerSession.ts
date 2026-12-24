@@ -12,6 +12,8 @@ export interface Trailers {
   sound: boolean;
   /** Switches the sound of the running trailer; `false`: there is none, or it is silent anyway. */
   toggleSound: () => boolean;
+  /** Until the user switches the sound on again, or an app has been on screen. */
+  mute: () => void;
   cinema: Cinema;
 }
 
@@ -89,5 +91,6 @@ export function useTrailerSession(options: {
     setWanted(!on);
     return true;
   }, []);
-  return { session, status, sound, toggleSound, cinema };
+  const mute = useCallback(() => setWanted(false), []);
+  return { session, status, sound, toggleSound, mute, cinema };
 }

@@ -215,7 +215,7 @@ höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spiele
 - **Werkzeuge:** ffmpeg, yt-dlp und deno (rund 190 MB) werden beim ersten Bedarf aus den GitHub-Releases der Projekte
   geladen und geprüft; `trailers.tools.auto_install: false` verhindert das.
 - **Im Launcher:** Der Trailer der ausgewählten Karte startet nach kurzer Wartezeit stumm. `M` (Tastatur), `Y` (Gamepad)
-  oder der Lautsprecher-Knopf schaltet den Ton um. Nach 6 Sekunden ohne Eingabe verschwindet das Menü (Kinomodus); die
+  oder der Lautsprecher-Knopf schaltet den Ton um; Musik pausiert so lange. Nach 6 Sekunden ohne Eingabe verschwindet das Menü (Kinomodus); die
   nächste Taste holt es nur zurück. Beides lässt sich unter „Einstellungen → Trailer“ ändern.
 - **Falscher Trailer?** In der PWA den Titel unter „Mediathek“ öffnen und einen YouTube-Link einfügen. Unter „System“
   stehen Fortschritt und Speicher; dort lassen sich die Downloads anhalten und der Cache leeren.

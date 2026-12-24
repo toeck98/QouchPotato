@@ -1,4 +1,4 @@
-import type { AppId } from "@qouchpotato/protocol";
+import type { AppId, DaemonState } from "@qouchpotato/protocol";
 import type { SettingsStore } from "../core/settings-store.js";
 import type { StateStore } from "../state/state-store.js";
 import type { AudioArbiterHook } from "./app-manager.js";
@@ -21,29 +21,45 @@ const AUDIO_CLASS: Readonly<Record<AppId, "ui" | "exclusive" | "media" | "game">
 
 export const usesOutputExclusively = (app: AppId): boolean => AUDIO_CLASS[app] === "exclusive";
 
+/** The trailer was muted by hand: a short breath, then the music goes on. */
+export const PREVIEW_MUTED_MS = 800;
+/** The trailer is over or the focus moved on. The next one with sound often follows, no music in between. */
+export const PREVIEW_ENDED_MS = 3000;
+
+/** A trailer in the launcher can be heard. */
+const isPreviewAudible = ({ active_app, preview }: DaemonState): boolean =>
+  active_app === "launcher" && preview !== undefined && preview.phase !== "idle" && !preview.muted;
+
 /** Keys of a remote, as far as they mean music. */
 export type MediaKey = "play" | "pause" | "toggle" | "stop" | "next" | "previous";
 
 export interface AudioArbiterOptions {
-  music: Pick<MusicService, "hold" | "release" | "transport">;
+  music: Pick<MusicService, "hold" | "release" | "transport" | "isComingBack">;
   settings: SettingsStore;
   state: StateStore;
   /** Makes the TV the default output of Windows. */
   pinOutput?: () => Promise<void>;
+  /** Mutes the trailer of the launcher. */
+  mutePreview?: () => void;
   log?: { warn(message: string): void };
 }
 
 export class AudioArbiter implements AudioArbiterHook {
   private unsubscribe: (() => void) | null = null;
+  /** An app has the word: what the launcher reports late does not bring the music back. */
+  private appHolds = false;
+  private previewHolds = false;
 
   constructor(private readonly options: AudioArbiterOptions) {}
 
   start(): void {
     const { state, settings, music, pinOutput } = this.options;
-    this.unsubscribe ??= state.subscribe(({ previous, state: { active_app } }) => {
-      if (active_app === "launcher" && previous.active_app !== "launcher") {
+    this.unsubscribe ??= state.subscribe(({ previous, state: current }) => {
+      if (current.active_app === "launcher" && previous.active_app !== "launcher") {
+        this.appHolds = false;
         music.release(settings.get().music.resume_on_return);
       }
+      this.followPreview(previous, current);
     });
     void pinOutput?.();
   }
@@ -56,14 +72,41 @@ export class AudioArbiter implements AudioArbiterHook {
   async beforeLaunch(app: AppId): Promise<void> {
     const kind = AUDIO_CLASS[app];
     if (kind === "ui") return;
-    const { music, settings, pinOutput } = this.options;
+    const { settings, pinOutput } = this.options;
     const keep = kind === "game" && settings.get().music.on_game === "keep";
-    await Promise.all([pinOutput?.(), keep ? undefined : music.hold()]);
+    await Promise.all([pinOutput?.(), keep ? undefined : this.holdForApp()]);
+  }
+
+  private holdForApp(): Promise<void> {
+    this.appHolds = true;
+    this.previewHolds = false;
+    return this.options.music.hold();
+  }
+
+  /** Whoever was switched on last is heard. The user never left the launcher, so nobody is asked. */
+  private followPreview(before: DaemonState, now: DaemonState): void {
+    const { music, mutePreview, log } = this.options;
+    const audible = isPreviewAudible(now);
+    const playing = now.music?.state === "playing";
+    if (audible && !isPreviewAudible(before)) {
+      if (!playing && !music.isComingBack) return;
+      this.previewHolds = true;
+      music.hold().catch((e: unknown) => log?.warn(`[music] ${e instanceof Error ? e.message : String(e)}`));
+    } else if (audible && playing && before.music?.state !== "playing") {
+      this.previewHolds = false;
+      mutePreview?.();
+    } else if (!audible && this.previewHolds) {
+      this.previewHolds = false;
+      const muted = now.preview !== undefined && now.preview.phase !== "idle";
+      if (!this.appHolds) music.release("auto", muted ? PREVIEW_MUTED_MS : PREVIEW_ENDED_MS);
+    }
   }
 
   /** The app did not start, so nobody left the launcher. */
   launchFailed(): void {
-    if (this.options.state.getState().active_app === "launcher") this.options.music.release("auto");
+    if (this.options.state.getState().active_app !== "launcher") return;
+    this.appHolds = false;
+    this.options.music.release("auto");
   }
 
   /** `true`: the key was for the music. Only in the launcher, and only if there is something to control. */
@@ -71,6 +114,8 @@ export class AudioArbiter implements AudioArbiterHook {
     const { state, music, log } = this.options;
     const { active_app, music: playing } = state.getState();
     if (active_app !== "launcher" || !playing || playing.state === "idle") return false;
+    // They belong to what can be heard.
+    if (isPreviewAudible(state.getState())) return false;
     music
       .transport({ command: key === "stop" ? "pause" : key })
       .catch((e: unknown) => log?.warn(`[music] ${e instanceof Error ? e.message : String(e)}`));

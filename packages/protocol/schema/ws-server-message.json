@@ -2557,7 +2557,8 @@
                 "toggle_vpn_overlay",
                 "PREVIEW_RELEASE",
                 "open_jellyfin_profile_picker",
-                "UI_REVEAL"
+                "UI_REVEAL",
+                "PREVIEW_MUTE"
               ],
               "type": "string"
             },
