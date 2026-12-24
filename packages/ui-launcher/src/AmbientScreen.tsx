@@ -4,11 +4,13 @@ import {
   type DaemonClient,
   fetchPhotoPlaylist,
   type PhotoSlide,
+  type MusicState,
   reportAmbientColor,
   type RgbColor,
 } from "@qouchpotato/ui-core";
 import { thumbHashToAverageRGBA, thumbHashToDataURL } from "thumbhash";
 import { Clock } from "./Clock";
+import { Cover } from "./MiniPlayer";
 import { fillsScreen, isPortrait, type SlideFrame, Slideshow } from "./slideshow";
 
 /** The clock moves as often, so that it burns in nowhere. */
@@ -99,10 +101,11 @@ const TODAY = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric"
 export interface AmbientScreenProps {
   client: DaemonClient;
   settings: AmbientSettings;
+  music?: MusicState | undefined;
 }
 
 /** The screensaver: photos over the whole screen, without any just the clock. Input is handled by the `InputGate`. */
-export const AmbientScreen = memo(function AmbientScreen({ client, settings }: AmbientScreenProps) {
+export const AmbientScreen = memo(function AmbientScreen({ client, settings, music }: AmbientScreenProps) {
   /** The photo on the screen, below the one that replaces it. */
   const [frames, setFrames] = useState<readonly SlideFrame[]>([]);
   const { slide_duration_s, transition_ms, portrait_mode, order, overlays } = settings;
@@ -140,6 +143,7 @@ export const AmbientScreen = memo(function AmbientScreen({ client, settings }: A
   // Without photos the clock is alone and has the whole screen to move.
   const place = useWander(current ? 1.5 : 30);
   const time = overlays.clock || !current;
+  const song = overlays.now_playing && music?.state === "playing" ? music : null;
   return (
     <div data-testid="ambient" className="qp-ambient fixed inset-0 z-[56] overflow-hidden bg-black">
       {frames.map((frame) => (
@@ -158,7 +162,7 @@ export const AmbientScreen = memo(function AmbientScreen({ client, settings }: A
           ))}
         </div>
       ))}
-      {current && (time || overlays.date || caption.length > 0) && (
+      {current && (time || overlays.date || song || caption.length > 0) && (
         <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/60 to-transparent" />
       )}
       <div
@@ -170,6 +174,18 @@ export const AmbientScreen = memo(function AmbientScreen({ client, settings }: A
         <div className={current ? "" : "text-center opacity-60"}>
           {time && <Clock className="text-[6.4rem] font-light leading-none tabular-nums" />}
           {overlays.date && <div className="mt-[0.8rem] text-[1.9rem]">{TODAY.format(new Date())}</div>}
+          {song?.title && (
+            <div
+              data-testid="ambient-music"
+              className="mt-[1.2rem] flex max-w-[44rem] items-center gap-[1rem] text-left"
+            >
+              <Cover url={song.artwork_url} className="h-[4.4rem] w-[4.4rem] rounded-[0.8rem]" />
+              <div className="min-w-0 leading-snug">
+                <div className="truncate text-[1.6rem]">{song.title}</div>
+                <div className="truncate text-[1.3rem] opacity-80">{song.artist}</div>
+              </div>
+            </div>
+          )}
         </div>
         {caption.length > 0 && (
           <div data-testid="ambient-caption" className="max-w-[50rem] text-right text-[1.6rem] leading-snug">

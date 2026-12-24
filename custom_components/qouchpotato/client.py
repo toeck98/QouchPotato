@@ -613,6 +613,16 @@ class QouchPotatoClient:
             return []
         return [row for row in rows if isinstance(row, dict)]
 
+    async def async_get_music_library(self) -> JsonObject:
+        """Return the favourites and what was played recently."""
+        path = "/api/v1/music/library"
+        status, data = await _async_request(
+            self._session, self._endpoint, "GET", path, token=self._token
+        )
+        _raise_if_refused(status, data)
+        _raise_for_status(status, data, path)
+        return data if isinstance(data, dict) else {}
+
     async def async_play(self, request: JsonObject) -> JsonObject:
         """Start a catalog item; raises RequestError if the daemon refuses."""
         path = "/api/v1/catalog/play"

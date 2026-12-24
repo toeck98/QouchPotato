@@ -22,7 +22,7 @@ export function readGamepadDirection(gp: Gamepad): Direction | null {
   return ay > 0 ? "down" : "up";
 }
 
-function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlayPause" | "m"): void {
+function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlay" | "m"): void {
   const target = document.activeElement instanceof HTMLElement ? document.activeElement : window;
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 }
@@ -30,7 +30,7 @@ function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlayPause" | "m"):
 /**
  * Enables 10-Foot Launcher navigation with any standard Bluetooth/USB gamepad
  * (Xbox, PlayStation DualSense/DualShock, 8BitDo, etc.) via the Web Gamepad API: A confirms, B goes back,
- * X plays the focused title (like PLAY_PAUSE on the remote), Y switches the sound of its trailer. A press that only
+ * X plays the focused title (whatever else is playing), Y switches the sound of its trailer. A press that only
  * opened the `gate` is ignored until everything is released.
  */
 export function useGamepadNavigation(gate?: InputGate, enabled = true): void {
@@ -94,7 +94,7 @@ export function useGamepadNavigation(gate?: InputGate, enabled = true): void {
       if (backPressed && !backHeld) dispatchSyntheticKey("Escape");
       backHeld = backPressed;
 
-      if (playPressed && !playHeld) dispatchSyntheticKey("MediaPlayPause");
+      if (playPressed && !playHeld) dispatchSyntheticKey("MediaPlay");
       playHeld = playPressed;
 
       if (soundPressed && !soundHeld) dispatchSyntheticKey("m");

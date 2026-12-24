@@ -3,6 +3,8 @@
 from collections.abc import Callable, Mapping
 from typing import Any, override
 
+from yarl import URL
+
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -75,6 +77,16 @@ class QouchPotatoEntity(Entity):
             sw_version=runtime.capabilities.version,
             configuration_url=str(self.daemon_url),
         )
+
+    def absolute_url(self, value: object) -> str | None:
+        """Return the address of something the daemon reports, mostly relative."""
+        if not isinstance(value, str):
+            return None
+        try:
+            url = self.daemon_url.join(URL(value))
+        except ValueError:
+            return None
+        return str(url) if url.scheme in ("http", "https") else None
 
     @property
     @override

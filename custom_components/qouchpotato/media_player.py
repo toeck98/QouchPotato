@@ -34,7 +34,8 @@ from .const import (
     TURN_OFF_TV,
     VOLUME_NONE,
 )
-from .entity import QouchPotatoEntity
+from .entity import QouchPotatoEntity, async_add_when
+from .music import QouchPotatoMusicPlayer, music_usable
 from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 from .wol import async_wake
 
@@ -66,8 +67,9 @@ async def async_setup_entry(
     entry: QouchPotatoConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the media player."""
+    """Set up the media players."""
     async_add_entities([QouchPotatoMediaPlayer(entry.runtime_data)])
+    async_add_when(entry, async_add_entities, QouchPotatoMusicPlayer, music_usable)
 
 
 class QouchPotatoMediaPlayer(QouchPotatoEntity, MediaPlayerEntity):
@@ -128,14 +130,7 @@ class QouchPotatoMediaPlayer(QouchPotatoEntity, MediaPlayerEntity):
     @override
     def media_image_url(self) -> str | None:
         """Return the artwork of the media; Home Assistant proxies it."""
-        artwork = self.runtime.media_refs.artwork_url
-        if artwork is None:
-            return None
-        try:
-            url = self.daemon_url.join(URL(artwork))
-        except ValueError:
-            return None
-        return str(url) if url.scheme in ("http", "https") else None
+        return self.absolute_url(self.runtime.media_refs.artwork_url)
 
     @property
     @override

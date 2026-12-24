@@ -30,7 +30,7 @@ describe("Remote: System → Funktionen", () => {
       within(nav)
         .getAllByRole("button")
         .map((b) => b.textContent?.trim()),
-    ).toEqual(["Fernbedienung", "Mediathek", "Bluetooth", "System"]);
+    ).toEqual(["Fernbedienung", "Mediathek", "Musik", "Bluetooth", "System"]);
   });
 
   it("shows a compact card with install mode, status badges and reasons", async () => {

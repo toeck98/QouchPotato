@@ -89,7 +89,7 @@ export function daemonErrorMessage(e: unknown): string {
   return e instanceof DaemonHttpError ? e.message : DAEMON_UNREACHABLE;
 }
 
-export type DaemonHttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
+export type DaemonHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface DaemonRequestOptions {
   body?: unknown;

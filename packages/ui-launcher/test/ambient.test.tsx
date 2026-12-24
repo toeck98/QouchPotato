@@ -126,6 +126,33 @@ describe("Launcher App: screensaver", () => {
     expect(screen.queryByTestId("ambient-photo")).toBeNull();
   });
 
+  it("names the song that is playing", async () => {
+    const music = {
+      status: "ready",
+      state: "playing",
+      song_id: null,
+      title: "Nachtzug",
+      artist: "Die Band",
+      album: null,
+      artwork_url: null,
+      position_sec: 0,
+      position_at: null,
+      duration_sec: 60,
+      volume: 50,
+      muted: false,
+      shuffle: false,
+      repeat: "none",
+      source_label: null,
+      resume_offer: false,
+      error: null,
+    } as const;
+    await renderLive();
+    await push({ ...saver(true), music });
+    expect(screen.getByTestId("ambient-music")).toHaveTextContent("NachtzugDie Band");
+    await push({ ...saver(true), music: { ...music, state: "paused" } });
+    expect(screen.queryByTestId("ambient-music")).toBeNull();
+  });
+
   it("puts a blurred background behind a photo in portrait format", async () => {
     slides = [makeSlide("p", { width: 3000, height: 4000, thumbhash: HASH })];
     await renderLive();

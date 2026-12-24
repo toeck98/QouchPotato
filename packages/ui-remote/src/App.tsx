@@ -14,6 +14,7 @@ import {
   Lightbulb,
   LightbulbOff,
   Moon,
+  Music,
   Pause,
   Play,
   Power,
@@ -50,6 +51,7 @@ import { BluetoothView } from "./BluetoothView";
 import { LibraryView } from "./LibraryView";
 import { exchangePairingCode, PairingForm, pairingErrorMessage } from "./PairingForm";
 import { STEAM_SWITCH_PATH, SteamSwitchBanner } from "./SteamSwitch";
+import { MusicView } from "./MusicView";
 import { SystemView } from "./SystemView";
 import { Btn, INPUT, Section, SELECTED } from "./ui";
 import { haptic, useDaemon } from "./useDaemon";
@@ -235,7 +237,7 @@ function RemoteApp({
   const d = useDaemon();
   const { state, connected } = d;
   const updates = useUpdates(d.client);
-  const [page, setPage] = useState<"remote" | "library" | "bluetooth" | "system">("remote");
+  const [page, setPage] = useState<"remote" | "library" | "music" | "bluetooth" | "system">("remote");
   const [padMode, setPadMode] = useState<"dpad" | "touch">("dpad");
   const [text, setText] = useState("");
   const [sliderValue, setSliderValue] = useState<number | null>(null);
@@ -311,10 +313,13 @@ function RemoteApp({
         <Btn onPress={() => setPage("library")} className={page === "library" ? SELECTED : ""}>
           <Clapperboard className="h-5 w-5" /> Mediathek
         </Btn>
+        <Btn onPress={() => setPage("music")} className={page === "music" ? SELECTED : ""}>
+          <Music className="h-5 w-5" /> Musik
+        </Btn>
         <Btn onPress={() => setPage("bluetooth")} className={page === "bluetooth" ? SELECTED : ""}>
           <Bluetooth className="h-5 w-5" /> Bluetooth
         </Btn>
-        <Btn onPress={() => setPage("system")} className={page === "system" ? SELECTED : ""}>
+        <Btn onPress={() => setPage("system")} className={`col-span-2 ${page === "system" ? SELECTED : ""}`}>
           <Settings2 className="h-5 w-5" /> System
         </Btn>
       </nav>
@@ -340,6 +345,8 @@ function RemoteApp({
         />
       ) : page === "library" ? (
         <LibraryView client={d.client} state={state} />
+      ) : page === "music" ? (
+        <MusicView client={d.client} music={state?.music} />
       ) : page === "system" ? (
         <SystemView client={d.client} updates={updates} state={d.state} />
       ) : (

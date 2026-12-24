@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { Clapperboard, Film, Gamepad2, Image, Images, MonitorCog, Settings2 } from "lucide-react";
+import { Clapperboard, Film, Gamepad2, Image, Images, MonitorCog, Music, Settings2 } from "lucide-react";
 import {
   type DaemonClient,
   type Settings,
@@ -12,11 +12,12 @@ import { NAV_ITEMS } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { AmbientSettingsPanel } from "./AmbientSettingsPanel";
 import { JellyfinSettings } from "./JellyfinSettings";
+import { MusicSettings } from "./MusicSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
 import { SystemContent } from "./SystemPage";
 
-export type SettingsTab = "display" | "system" | "jellyfin" | "steam" | "trailers" | "photos" | "ambient";
+export type SettingsTab = "display" | "system" | "jellyfin" | "steam" | "trailers" | "photos" | "music" | "ambient";
 
 const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[] = [
   { id: "display", label: "Anzeige & OLED-Schutz", icon: MonitorCog },
@@ -25,6 +26,7 @@ const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[
   { id: "steam", label: "Steam", icon: Gamepad2 },
   { id: "trailers", label: "Trailer", icon: Film },
   { id: "photos", label: "Fotos", icon: Image },
+  { id: "music", label: "Musik", icon: Music },
   { id: "ambient", label: "Bildschirmschoner", icon: Images },
 ];
 
@@ -263,6 +265,7 @@ export function SettingsPage({ client, store, initialTab = "display" }: Settings
             )}
             {tab === "trailers" && <TrailerSettings store={store} />}
             {tab === "photos" && <PhotoSettings client={client} store={store} />}
+            {tab === "music" && <MusicSettings store={store} />}
             {tab === "ambient" && <AmbientSettingsPanel client={client} store={store} />}
             {tab === "jellyfin" && <JellyfinSettings client={client} store={store} />}
             {tab === "steam" && (
