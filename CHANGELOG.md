@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.11](https://github.com/toeck98/QouchPotato/compare/v0.2.10...v0.2.11) (2026-12-24)
+
+
+### Features
+
+* **metadata:** tmdb, kinocheck, igdb clients ([#80](https://github.com/toeck98/QouchPotato/issues/80)) ([261601e](https://github.com/toeck98/QouchPotato/commit/261601ef1035464dabe6fc14898994f5165c66f7))
+* **net:** optional tls listener with hot reload ([#79](https://github.com/toeck98/QouchPotato/issues/79)) ([4b29d77](https://github.com/toeck98/QouchPotato/commit/4b29d770ecd3e9404e990bca5a6f995aa09adb73))
+* **remote:** library, accounts and steam switch in pwa ([#78](https://github.com/toeck98/QouchPotato/issues/78)) ([70502a4](https://github.com/toeck98/QouchPotato/commit/70502a465f15888facd9814b3c741863e9875142))
+* **steam:** guided account switch ([#76](https://github.com/toeck98/QouchPotato/issues/76)) ([765632f](https://github.com/toeck98/QouchPotato/commit/765632fbaa2f2d35f6473cbccf2a968f59b506fd))
+* **steam:** web api, store metadata, steamgriddb ([#75](https://github.com/toeck98/QouchPotato/issues/75)) ([a9fa5f8](https://github.com/toeck98/QouchPotato/commit/a9fa5f8678e7d70be29997adf69b06298515a4a3))
+* **trailers:** store, fetchers and 4K pipeline ([#81](https://github.com/toeck98/QouchPotato/issues/81)) ([916007a](https://github.com/toeck98/QouchPotato/commit/916007a8e5d023a7e5533cc70e9cb66b457084ce))
+* **trailers:** sync, priorities P0-P4, multi-account gc ([#86](https://github.com/toeck98/QouchPotato/issues/86)) ([9d23d1d](https://github.com/toeck98/QouchPotato/commit/9d23d1d172666b3a4d8029e6cfd98f904ad4dd4e))
+
 ## [0.2.10](https://github.com/toeck98/QouchPotato/compare/v0.2.9...v0.2.10) (2026-12-24)
 
 
