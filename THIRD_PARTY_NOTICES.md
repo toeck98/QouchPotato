@@ -8,7 +8,11 @@ QouchPotato selbst steht unter der [MIT-Lizenz](LICENSE) (Copyright (c) 2026 toe
   **`ffmpeg`** und **`mpv`** weder im Repository noch im Release-Bundle mitgeliefert. Sie werden – soweit
   benötigt – vom Anwender separat installiert (z. B. über _Jellyfin Media Player_, das mpv enthält) und stehen
   unter ihren eigenen Lizenzen. QouchPotato startet diese Programme lediglich als externe Prozesse.
-- Dasselbe gilt für Microsoft Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC/`cec-client`,
+- Für Trailer lädt QouchPotato unter Windows **`ffmpeg`/`ffprobe`** (GPL, Build von gyan.dev), **`yt-dlp`**
+  (Unlicense; die Windows-EXE enthält GPL-Bestandteile) und **`deno`** (MIT) direkt aus den GitHub-Releases dieser
+  Projekte in das Datenverzeichnis. Sie sind nicht Teil des Release-Bundles und laufen als externe Prozesse.
+  Abschaltbar mit `trailers.tools.auto_install: false`.
+- Dasselbe wie für `mpv` gilt für Microsoft Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC/`cec-client`,
   Hyperion.NG und HyperHDR: Sie werden nicht verteilt, sondern vom Anwender installiert.
 - Die Weboberflächen (`ui-launcher`, `ui-remote`) werden mit Vite gebündelt; die Laufzeit-Bibliotheken sind unten
   aufgeführt. Entwicklungswerkzeuge (TypeScript, Vitest, Vite, …) gehören nicht zum Release-Bundle.

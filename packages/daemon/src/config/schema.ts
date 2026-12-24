@@ -431,6 +431,15 @@ export const trailersSchema = z
       .strict()
       .refine((v) => v.max_interval_s >= v.min_interval_s, "max_interval_s must not be below min_interval_s")
       .prefault({}),
+    /** Media tools (Windows): loaded from the projects' GitHub releases, versions and checksums are fixed. */
+    tools: z
+      .object({
+        auto_install: z.boolean().default(true),
+        /** Weekly, only releases signed by the project. */
+        update_yt_dlp: z.boolean().default(true),
+      })
+      .strict()
+      .prefault({}),
     loudness: z
       .object({
         target_lufs: z.number().min(-40).max(-10).default(-23),

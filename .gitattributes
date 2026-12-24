@@ -1,0 +1,2 @@
+# Signed byte for byte: a checkout on Windows must not change the line endings.
+packages/daemon/test/fixtures/yt-dlp/* -text
