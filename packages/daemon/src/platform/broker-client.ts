@@ -74,7 +74,7 @@ export interface BrokerServiceStatus {
   /** `service` (Windows service host) or `console`. */
   mode: string;
   uptimeSeconds: number;
-  /** Commands this broker build knows (it may still answer `not_supported` for some of them). */
+  /** Commands that work on this computer (no `vpn_*` without WireGuard). */
   commands: string[];
 }
 
@@ -86,7 +86,7 @@ export interface BrokerVpnStatus {
   [key: string]: unknown;
 }
 
-/** Result of `firewall_status` (shape owned by the broker; passed through). */
+/** Result of `firewall_status`: which rules of the installer are active, `{ api, discovery }`. */
 export type BrokerFirewallStatus = Record<string, unknown>;
 
 /**
@@ -193,6 +193,8 @@ export interface NamedPipeBrokerClientOptions {
   path?: string;
   /** Per-request timeout incl. connecting. Default 5000 ms. */
   requestTimeoutMs?: number;
+  /** Timeout of `vpn_connect` / `vpn_disconnect`, which wait for the tunnel service. Default 60 s. */
+  vpnTimeoutMs?: number;
   /** Timeout of the `isAvailable()` probe. Default 1500 ms. */
   probeTimeoutMs?: number;
   /** Max bytes of one response line. Default 1 MiB. */
@@ -229,6 +231,7 @@ function socketError(err: NodeJS.ErrnoException, path: string): BrokerError {
 export class NamedPipeBrokerClient implements BrokerClient {
   readonly path: string;
   private readonly requestTimeoutMs: number;
+  private readonly vpnTimeoutMs: number;
   private readonly probeTimeoutMs: number;
   private readonly maxLineBytes: number;
   private readonly connectFn: BrokerSocketFactory;
@@ -242,6 +245,7 @@ export class NamedPipeBrokerClient implements BrokerClient {
   constructor(options: NamedPipeBrokerClientOptions = {}) {
     this.path = options.path ?? BROKER_PIPE_PATH;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5000;
+    this.vpnTimeoutMs = options.vpnTimeoutMs ?? 60_000;
     this.probeTimeoutMs = options.probeTimeoutMs ?? 1500;
     this.maxLineBytes = options.maxLineBytes ?? BROKER_MAX_LINE_BYTES;
     this.connectFn = options.connect ?? ((p) => net.connect({ path: p }));
@@ -263,11 +267,11 @@ export class NamedPipeBrokerClient implements BrokerClient {
 
   async vpnConnect(target: string): Promise<BrokerVpnStatus> {
     const profile = validateProfile(target);
-    return asVpnStatus(await this.send("vpn_connect", { profile }));
+    return asVpnStatus(await this.send("vpn_connect", { profile }, this.vpnTimeoutMs));
   }
 
   async vpnDisconnect(): Promise<BrokerVpnStatus> {
-    return asVpnStatus(await this.send("vpn_disconnect"));
+    return asVpnStatus(await this.send("vpn_disconnect", {}, this.vpnTimeoutMs));
   }
 
   async vpnStatus(): Promise<BrokerVpnStatus> {

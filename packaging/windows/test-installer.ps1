@@ -41,6 +41,7 @@ $AppId = '{B0FDAF43-5E4B-4527-A7AE-1A84C483EBD1}'
 $TaskPath = '\QouchPotato\'
 $ServiceName = 'QouchPotatoBroker'
 $FirewallRule = 'QouchPotato Daemon (TCP 8080)'
+$DiscoveryRule = 'QouchPotato mDNS (UDP 5353)'
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $OutputRoot) { $OutputRoot = Join-Path $RepoRoot 'artifacts\packaging' }
@@ -184,6 +185,7 @@ try {
         Check ($null -ne $svc) ('service {0} registered' -f $ServiceName)
         if ($svc) { Check ($svc.Status -eq 'Running') ('service {0} running (status {1})' -f $ServiceName, $svc.Status) }
         Check ($null -ne (Get-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue)) 'firewall rule added'
+        Check ($null -ne (Get-NetFirewallRule -DisplayName $DiscoveryRule -ErrorAction SilentlyContinue)) 'discovery firewall rule added'
         Check ($null -ne (Get-QpTask 'Updater')) 'scheduled task \QouchPotato\Updater registered'
         foreach ($d in @('secrets', 'updates', 'vpn')) {
             $acl = Get-Acl -LiteralPath (Join-Path $dataDir $d)
@@ -237,6 +239,7 @@ try {
     if ($system) {
         Check ($null -eq (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) ('service {0} removed' -f $ServiceName)
         Check ($null -eq (Get-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue)) 'firewall rule removed'
+        Check ($null -eq (Get-NetFirewallRule -DisplayName $DiscoveryRule -ErrorAction SilentlyContinue)) 'discovery firewall rule removed'
         Check ($null -eq (Get-QpTask 'Updater')) 'scheduled task \QouchPotato\Updater removed'
         Check (-not (Test-Path -LiteralPath $dataDir)) 'data dir deleted with /PURGEDATA'
     } else {

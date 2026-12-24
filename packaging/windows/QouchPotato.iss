@@ -132,6 +132,7 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""\QouchPotato\Daemon"""; 
 const
   BrokerService = 'QouchPotatoBroker';
   FirewallRule = 'QouchPotato Daemon (TCP 8080)';
+  DiscoveryRule = 'QouchPotato mDNS (UDP 5353)';
   DaemonPort = '8080';
   StateKey = 'Software\QouchPotato';
   { Well-known SIDs (language independent). }
@@ -484,6 +485,7 @@ var
   Code: Integer;
 begin
   RunHidden(SysExe('netsh.exe'), 'advfirewall firewall delete rule name="' + FirewallRule + '"', Code);
+  RunHidden(SysExe('netsh.exe'), 'advfirewall firewall delete rule name="' + DiscoveryRule + '"', Code);
 end;
 
 procedure AddFirewallRule();
@@ -496,6 +498,11 @@ begin
     ' program="' + ExpandConstant('{app}\node.exe') + '" enable=yes' +
     ' description="QouchPotato daemon API: mobile remote and Home Assistant (LAN only)"', Code) and (Code = 0)) then
     Log('WARNING: firewall rule could not be added');
+  if not (RunHidden(SysExe('netsh.exe'), 'advfirewall firewall add rule name="' + DiscoveryRule + '"' +
+    ' dir=in action=allow protocol=UDP localport=5353 profile=private,domain remoteip=localsubnet' +
+    ' program="' + ExpandConstant('{app}\node.exe') + '" enable=yes' +
+    ' description="QouchPotato discovery: Home Assistant finds this computer (LAN only)"', Code) and (Code = 0)) then
+    Log('WARNING: discovery firewall rule could not be added');
 end;
 
 procedure RegisterTasks();
