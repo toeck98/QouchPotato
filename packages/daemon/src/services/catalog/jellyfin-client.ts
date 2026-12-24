@@ -419,6 +419,30 @@ export class JellyfinClient {
     return Array.isArray(body) ? body : [];
   }
 
+  /** JMP remote play: tells a session of this user to start the item. */
+  async playOnSession(
+    sessionId: string,
+    itemId: string,
+    startPositionTicks: number,
+    token: string,
+    deviceId: string,
+  ): Promise<void> {
+    await this.request(`/Sessions/${enc(sessionId)}/Playing`, {
+      deviceId,
+      token,
+      method: "POST",
+      query: {
+        playCommand: "PlayNow",
+        itemIds: itemId,
+        startPositionTicks: startPositionTicks > 0 ? Math.round(startPositionTicks) : undefined,
+      },
+    });
+  }
+
+  async sendPlaystate(sessionId: string, command: "Stop" | "Pause", token: string, deviceId: string): Promise<void> {
+    await this.request(`/Sessions/${enc(sessionId)}/Playing/${command}`, { deviceId, token, method: "POST" });
+  }
+
   private async queryItems(
     userId: string,
     token: string,

@@ -90,6 +90,8 @@ import {
   AppManager,
   browserProfilesRootFor,
   SimulatedProcessRunner,
+  type AppLaunchParams,
+  type AppLaunchResult,
   type AppManagerOptions,
   type AudioArbiterHook,
   type ProcessRunner,
@@ -103,6 +105,7 @@ import {
 import { CatalogService } from "./services/catalog/catalog-service.js";
 import type { JellyfinSocketConstructor } from "./services/catalog/jellyfin-account-manager.js";
 import { createJellyfinIntegration } from "./services/catalog/jellyfin-integration.js";
+import type { JellyfinPlayerRouterOptions } from "./services/catalog/jellyfin-player-router.js";
 import { CEC_KEY_PREFIX, CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
 import { HyperionAmbilightService, type HyperionTransport } from "./services/hyperion-ambilight.js";
@@ -290,6 +293,8 @@ export interface CreateDaemonOptions {
   /** Jellyfin REST / WebSocket transports (tests). Simulate mode contacts no server unless a fetch is injected. */
   jellyfinFetch?: typeof fetch;
   jellyfinWebSocket?: JellyfinSocketConstructor | null;
+  /** Jellyfin Media Player remote play: profile argument, polling clock (tests). */
+  jellyfinJmp?: Pick<JellyfinPlayerRouterOptions, "profileArgs" | "setTimeout" | "now">;
   /**
    * Self-update overrides (release fetch, clock, disk probe, …), mainly for tests. `simulate: false` lets a
    * simulated daemon exercise the real update flow against injected fakes.
@@ -837,10 +842,31 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const media = new MediaBridgeService(config, { state, adapters: mediaAdapters });
   player.on("changed", () => void media.pollNow());
 
+  /**
+   * A request to open an app (remote key, API, MQTT). Jellyfin with several accounts and none chosen: the launcher
+   * asks „Wer schaut?“ first and then starts it through `POST /api/v1/jellyfin/app-launch`, which does not come
+   * through here. Without a launcher to ask, or with JMP already on screen, the app is opened right away.
+   */
+  const openApp = async (app: AppId, params?: AppLaunchParams): Promise<AppLaunchResult> => {
+    const ask =
+      app === "jellyfin" &&
+      !params?.extra_args &&
+      !params?.url &&
+      !params?.deep_link &&
+      jellyfin.router?.shouldPickProfile() === true &&
+      !(state.getState().active_app === "jellyfin" && appManager.isRunning("jellyfin")) &&
+      api.wsClientInfos().some((c) => c.protocol === 2 && c.clientKind === "launcher" && c.topics.has("events"));
+    if (!ask) return params ? appManager.launch(app, params) : appManager.launch(app);
+    // The picker lives in the launcher: bring it to the front. An already open one can show it even if that fails.
+    await appManager.launch("launcher").catch((e) => log.error(`[action] launching launcher failed: ${errMsg(e)}`));
+    api.broadcastUiCommand("open_jellyfin_profile_picker");
+    return { app, started: false, focused: false, pid: undefined };
+  };
+
   const mqtt = new HomeAssistantMqttService(config, {
     state,
     handlers: {
-      launchApp: (app) => (activity.recordActivity("mqtt"), appManager.launch(app)),
+      launchApp: (app) => (activity.recordActivity("mqtt"), openApp(app)),
       connectVpn: (country) => (activity.recordActivity("mqtt"), vpn.connect(country)),
       disconnectVpn: () => (activity.recordActivity("mqtt"), vpn.disconnect()),
       applyAmbilight: (patch) => (activity.recordActivity("mqtt"), hyperion.applyState(patch)),
@@ -880,6 +906,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     player: {
       host: player,
       apps: appManager,
+      dataDir: installContext.dataDir,
+      ...(options.jellyfinJmp ? { jmp: options.jellyfinJmp } : {}),
       ...(options.playerOptions?.setTimeout ? { setTimeout: options.playerOptions.setTimeout } : {}),
       ...(options.playerOptions?.clearTimeout ? { clearTimeout: options.playerOptions.clearTimeout } : {}),
     },
@@ -903,7 +931,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     {
       ...options.apiOptions,
       state,
-      apps: appManager,
+      apps: { launch: openApp },
+      ...(jellyfin.router ? { jellyfinApp: jellyfin.router } : {}),
       input: inputRouter,
       vpn,
       ambilight: hyperion,
@@ -997,7 +1026,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
 
   // ---- global actions (Bluetooth remote / HID hotkeys / mobile remote / CEC) -----
   const launch = (app: AppId): void => {
-    appManager.launch(app).catch((e) => log.error(`[action] launching ${app} failed: ${errMsg(e)}`));
+    openApp(app).catch((e) => log.error(`[action] launching ${app} failed: ${errMsg(e)}`));
   };
   /** Blue key: bring the launcher forward, then tell it to toggle its VPN overlay (it lives in the launcher UI). */
   const toggleVpnOverlay = (): void => {

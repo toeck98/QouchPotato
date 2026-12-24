@@ -45,8 +45,10 @@ export type PowerAction = SystemPowerAction;
  * - `toggle_vpn_overlay`: blue remote key → the launcher toggles its VPN drawer.
  * - `PREVIEW_RELEASE`: an app is about to start → the launcher stops video/audio previews (decoder + audio device)
  *   and answers `UI_ACK { request_id }`. The daemon waits at most ~300 ms for the ack, then launches anyway.
+ * - `open_jellyfin_profile_picker`: Jellyfin is about to start and several accounts are connected → the launcher
+ *   asks „Wer schaut?“ and starts it through `POST /api/v1/jellyfin/app-launch`.
  */
-export const UI_COMMANDS = ["toggle_vpn_overlay", "PREVIEW_RELEASE"] as const;
+export const UI_COMMANDS = ["toggle_vpn_overlay", "PREVIEW_RELEASE", "open_jellyfin_profile_picker"] as const;
 export type UiCommand = (typeof UI_COMMANDS)[number];
 
 /** UI commands that carry a `request_id` and expect a `UI_ACK` from the UI. */

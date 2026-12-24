@@ -218,6 +218,11 @@ export interface ForegroundClaim {
   release(): Promise<void>;
 }
 
+/** Arguments the daemon itself builds (never taken from a request): paths may contain spaces and backslashes. */
+export interface TrustedLaunchOptions {
+  trustedArgs?: readonly string[];
+}
+
 export interface ForegroundClaimOptions {
   /** The user switched to another app (or relaunched `app`): the owner stops or pauses. */
   onLeave: () => Promise<void> | void;
@@ -617,6 +622,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private disposed = false;
   private claim: { app: AppId; type: AppType; pid: number | undefined; onLeave: () => Promise<void> | void } | null =
     null;
+  private readonly leaveListeners = new Map<AppId, Set<() => Promise<void> | void>>();
 
   constructor(deps: AppManagerDeps) {
     super();
@@ -635,14 +641,43 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
    * anything happens (invalid → {@link AppLaunchError} `invalid_params`); `url` / `deep_link` / `extra_args` only
    * affect a newly spawned process (a `uri` app re-opens its deep link), `return_to` is always taken over.
    */
-  launch(app: AppId, params?: AppLaunchParams): Promise<AppLaunchResult> {
+  launch(app: AppId, params?: AppLaunchParams, trusted?: TrustedLaunchOptions): Promise<AppLaunchResult> {
     let validated: AppLaunchParams;
     try {
       validated = this.validateParams(app, params);
     } catch (err) {
       return Promise.reject(err);
     }
-    return this.enqueue(() => this.doLaunch(app, validated));
+    return this.enqueue(() => this.doLaunch(app, validated, trusted));
+  }
+
+  /**
+   * `listener` runs (and is awaited, bounded by `claimLeaveTimeoutMs`) before the screen is taken away from `app`:
+   * another app is launched or claims the screen, or `app` is stopped. It must not wait for the AppManager's own
+   * queue. Returns the unsubscribe function.
+   */
+  onLeaveApp(app: AppId, listener: () => Promise<void> | void): () => void {
+    const listeners = this.leaveListeners.get(app) ?? new Set();
+    this.leaveListeners.set(app, listeners.add(listener));
+    return () => void listeners.delete(listener);
+  }
+
+  private async leaveApp(app: AppId): Promise<void> {
+    const listeners = [...(this.leaveListeners.get(app) ?? [])];
+    if (listeners.length === 0) return;
+    await withTimeout(
+      Promise.all(
+        listeners.map((listener) =>
+          Promise.resolve()
+            .then(listener)
+            .catch((err: unknown) => {
+              this.emit("launch-error", { app, error: toError(err) });
+            }),
+        ),
+      ),
+      this.opts.claimLeaveTimeoutMs ?? 5000,
+      () => [],
+    );
   }
 
   /**
@@ -652,6 +687,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   claimForeground(app: AppId, options: ForegroundClaimOptions): Promise<ForegroundClaim> {
     return this.enqueue(async () => {
       const type: AppType = "mpv";
+      // The daemon's own player replaces whatever is on screen, even under the same app id.
+      await this.leaveApp(this.getActiveApp());
       await this.beforeLaunch(app, type);
       if (this.disposed) throw new Error("AppManager is disposed");
       const claim = { app, type, pid: undefined as number | undefined, onLeave: options.onLeave };
@@ -867,9 +904,9 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   }
 
   /** Command line for a (new) process of `app` with validated `params`. */
-  private buildCommand(app: AppId, params: AppLaunchParams = {}): LaunchCommand {
+  private buildCommand(app: AppId, params: AppLaunchParams = {}, trusted?: TrustedLaunchOptions): LaunchCommand {
     const { definition } = this.resolveApp(app);
-    const extra = params.extra_args ?? [];
+    const extra = [...(params.extra_args ?? []), ...(trusted?.trustedArgs ?? [])];
     if (definition) {
       switch (definition.type) {
         case "kiosk": {
@@ -1015,7 +1052,11 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return false;
   }
 
-  private async doLaunch(app: AppId, params: AppLaunchParams = {}): Promise<AppLaunchResult> {
+  private async doLaunch(
+    app: AppId,
+    params: AppLaunchParams = {},
+    trusted?: TrustedLaunchOptions,
+  ): Promise<AppLaunchResult> {
     const resolved = this.resolveApp(app);
     const returnTo = params.return_to !== undefined && params.return_to !== app ? params.return_to : resolved.returnTo;
     const claim = this.claim;
@@ -1032,13 +1073,15 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       );
       this.claimEnded(claim);
     }
+    const active = this.getActiveApp();
+    if (active !== app && resolved.type !== "background") await this.leaveApp(active);
     await this.beforeLaunch(app, resolved.type);
     if (this.disposed) throw new Error("AppManager is disposed");
 
     let started = false;
     const existing = this.running.get(app);
     if (!existing) {
-      this.spawnApp(app, params, resolved.type, returnTo);
+      this.spawnApp(app, params, resolved.type, returnTo, trusted);
       started = true;
     } else {
       existing.returnTo = returnTo;
@@ -1071,10 +1114,16 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return { app, started, focused, pid: entry.proc.pid };
   }
 
-  private spawnApp(app: AppId, params: AppLaunchParams, type: AppType, returnTo: AppId): void {
+  private spawnApp(
+    app: AppId,
+    params: AppLaunchParams,
+    type: AppType,
+    returnTo: AppId,
+    trusted?: TrustedLaunchOptions,
+  ): void {
     let proc: ManagedProcess;
     try {
-      const { command, args } = this.buildCommand(app, params);
+      const { command, args } = this.buildCommand(app, params, trusted);
       proc = this.runner.spawn(command, args);
     } catch (err) {
       const error = toError(err);
@@ -1152,6 +1201,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   }
 
   private async doStop(app: AppId): Promise<void> {
+    if (!this.running.has(app)) return;
+    if (!this.disposed) await this.leaveApp(app);
     const entry = this.running.get(app);
     if (!entry) return;
     entry.stopping = true;

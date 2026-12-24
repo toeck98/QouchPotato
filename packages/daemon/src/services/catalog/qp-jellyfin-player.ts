@@ -70,6 +70,28 @@ interface Playback {
   reports: Promise<void>;
 }
 
+/** A series card plays its next (or first) episode. */
+export async function resolvePlayableItem(
+  client: JellyfinClient,
+  itemId: string,
+  { account, token, deviceId }: JellyfinCredentials,
+): Promise<JellyfinItem> {
+  const detail = (id: string) => client.getItemDetail(id, account.user_id, token, deviceId);
+  let item = ITEM_ID.test(itemId) ? await detail(itemId) : null;
+  if (item?.Type === "Series") {
+    const episode = await client.getSeriesEpisode(account.user_id, token, deviceId, item.Id);
+    item = episode ? await detail(episode.Id) : null;
+  }
+  if (!item || !ITEM_ID.test(item.Id)) throw new CatalogError("not_found", "Unknown catalog item");
+  return item;
+}
+
+/** Where to resume `item` (the episode a series card resolves to carries its own position). */
+export function resumePositionTicks(request: JellyfinPlayRequest, item: JellyfinItem): number {
+  if (!request.resume) return 0;
+  return item.Id === request.itemId ? request.positionTicks : (item.UserData?.PlaybackPositionTicks ?? 0);
+}
+
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const ticks = (sec: number): number => Math.round(Math.max(0, sec) * TICKS_PER_SECOND);
 
@@ -131,14 +153,10 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       throw new CatalogError("provider_unavailable", "Sign in to this Jellyfin account again");
     }
     const { account, token, deviceId } = owner;
-    const item = await this.playableItem(request.itemId, owner);
+    const item = await resolvePlayableItem(client, request.itemId, owner);
     const source = item.MediaSources?.[0]?.Id;
     const mediaSourceId = source && ITEM_ID.test(source) ? source : item.Id;
-    const resumeTicks = !request.resume
-      ? 0
-      : item.Id === request.itemId
-        ? request.positionTicks
-        : (item.UserData?.PlaybackPositionTicks ?? 0);
+    const resumeTicks = resumePositionTicks(request, item);
 
     const claim = apps
       ? await apps.claimForeground("jellyfin", {
@@ -198,19 +216,6 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       this.track(this.loadSegments(playback));
     }
     return { ok: true, started: true, app_id: "jellyfin", player: "qp_mpv" };
-  }
-
-  /** A series card plays its next (or first) episode. */
-  private async playableItem(itemId: string, { account, token, deviceId }: JellyfinCredentials): Promise<JellyfinItem> {
-    const { client } = this.options;
-    const detail = (id: string) => client.getItemDetail(id, account.user_id, token, deviceId);
-    let item = ITEM_ID.test(itemId) ? await detail(itemId) : null;
-    if (item?.Type === "Series") {
-      const episode = await client.getSeriesEpisode(account.user_id, token, deviceId, item.Id);
-      item = episode ? await detail(episode.Id) : null;
-    }
-    if (!item || !ITEM_ID.test(item.Id)) throw new CatalogError("not_found", "Unknown catalog item");
-    return item;
   }
 
   private artworkUrl(item: JellyfinItem): string | null {

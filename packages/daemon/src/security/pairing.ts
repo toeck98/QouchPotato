@@ -152,6 +152,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "DELETE /api/v1/jellyfin/profiles/:id": "settings.write",
   // Switching who is watching is a remote-control action (PIN protected per account).
   "POST /api/v1/jellyfin/profiles/active": "apps",
+  "POST /api/v1/jellyfin/app-launch": "apps",
 });
 
 /** Permission of a matched route, `null` for routes missing from {@link ROUTE_PERMISSIONS} (→ master only). */
