@@ -17,6 +17,14 @@ import {
   CATALOG_SECTIONS,
   type CatalogInvalidatedPayload,
   catalogPlayRequestSchema,
+  TRAILER_READY_EVENT,
+  type TrailerCodec,
+  type TrailerPreviewResponse,
+  type TrailerReadyPayload,
+  type TrailerRef,
+  type TrailerStatus,
+  trailerErrorRequestSchema,
+  trailerPreviewRequestSchema,
   catalogProfileIdSchema,
   CLIENT_CONTROL_MESSAGE_TYPES,
   COMMAND_MESSAGE_TYPES,
@@ -96,6 +104,7 @@ import {
 import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../services/app-manager.js";
 import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
+import { sendFile } from "./file-range.js";
 import { CatalogError, CatalogService } from "../services/catalog/catalog-service.js";
 import { type JellyfinAccountManager, PIN_PATTERN } from "../services/catalog/jellyfin-account-manager.js";
 import { JellyfinError } from "../services/catalog/jellyfin-client.js";
@@ -201,6 +210,17 @@ export interface ApiSettings {
   get(): unknown;
   /** Validates and applies a deep-partial patch; throws `SettingsValidationError` for invalid input. */
   patch(patch: unknown, options?: { flush?: boolean }): Promise<unknown>;
+}
+
+export interface ApiTrailers {
+  preview(
+    itemId: string,
+    codecs?: readonly TrailerCodec[],
+  ): Promise<{ status: TrailerStatus; file?: Omit<TrailerRef, "url"> }>;
+  file(key: string): { path: string; bytes: number; sha256: string } | null;
+  broken(key: string): Promise<void>;
+  /** Returns the unsubscribe function. */
+  onReady(listener: (itemIds: string[]) => void): () => void;
 }
 
 /** Idle tracking hook: authenticated control requests and WS `UI_ACTIVITY` feed it. */
@@ -354,6 +374,8 @@ export interface DaemonApiDeps {
   jellyfinApp?: { launchApp(accountId: string, pin?: string): Promise<AppLaunchResult> };
   /** `/api/v1/steam/switch-account*` and `steam.switch_account` (absent: 503 `steam_unavailable`). */
   steam?: { switchTo(steamId: string): Promise<void>; cancel(): boolean };
+  /** `/api/v1/trailers/*` and `/video/v1/trailer/:key` (absent: every trailer is `disabled`). */
+  trailers?: ApiTrailers;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
@@ -403,6 +425,8 @@ export interface ApiRateLimits {
   pairing: number;
   /** `GET /img/v1/*` (signed image proxy) */
   images: number;
+  /** `GET /video/v1/*`: a browser asks for many parts of one video. */
+  videos: number;
   /** `POST /api/v1/updates/check` (every check is a GitHub API request; GitHub rate-limits anonymous clients) */
   updatesCheck: number;
 }
@@ -416,6 +440,7 @@ export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
   settings: 120,
   pairing: 10,
   images: 600,
+  videos: 600,
   updatesCheck: 1,
 });
 
@@ -433,6 +458,10 @@ export const PAIRING_COMPLETE_PATH = "/api/v1/pairing/complete";
 
 /** Signed image proxy route (no API token: `<img>` cannot send headers; the URL signature authorises it). */
 export const IMAGE_PROXY_ROUTE = "/img/v1/:provider/:ref";
+/** Signed trailer files, for `<video>`. */
+export const TRAILER_ROUTE = "/video/v1/trailer/:key";
+const TRAILER_URL_TTL_S = 6 * 3600;
+const TRAILER_URL_BUCKET_S = 3600;
 /** Upper bound of `Cache-Control: max-age` for proxied images (also capped by the signature expiry). */
 export const IMAGE_MAX_AGE_S = 86_400;
 
@@ -899,6 +928,7 @@ export class DaemonApiServer {
         roleAllows(c.auth.role, "catalog.read"),
     );
   };
+  private offTrailers: (() => void) | undefined;
   /** Effective API token ("" = authentication explicitly disabled via `allow_insecure_no_auth`). */
   private readonly authToken: string;
   /** Allowed CORS origins (`null` = any, empty = same-origin only). */
@@ -949,7 +979,12 @@ export class DaemonApiServer {
       installMode: deps.identity?.installMode ?? "dev",
       platform: deps.identity?.platform ?? process.platform,
       // Pairing is built into the API (PR 10); `identity.features` can still override flags explicitly.
-      features: { ...defaultFeatureFlags(), pairing: true, ...deps.identity?.features } as FeatureFlags,
+      features: {
+        ...defaultFeatureFlags(),
+        pairing: true,
+        trailers: deps.trailers !== undefined,
+        ...deps.identity?.features,
+      } as FeatureFlags,
     };
     this.deps = { ...deps, power: deps.power ?? new WindowsSystemPowerController() };
     this.pairing = deps.pairing ?? createMemoryPairingService(() => pairingLimitsFromSettings(deps.settings?.get()));
@@ -994,6 +1029,10 @@ export class DaemonApiServer {
     this.unsubscribe = deps.state.subscribe((event) => this.broadcastState(event.previous, event.state));
     this.catalog.on("invalidated", this.onCatalogInvalidated);
     deps.jellyfin?.on("profiles_updated", this.onProfilesUpdated);
+    this.offTrailers = deps.trailers?.onReady((item_ids) => {
+      const payload: TrailerReadyPayload = { item_ids };
+      this.broadcastEvent(TRAILER_READY_EVENT, payload, (c) => c.clientKind === "launcher");
+    });
   }
 
   /**
@@ -1280,6 +1319,7 @@ export class DaemonApiServer {
     this.unsubscribe();
     this.catalog.off("invalidated", this.onCatalogInvalidated);
     this.deps.jellyfin?.off("profiles_updated", this.onProfilesUpdated);
+    this.offTrailers?.();
     for (const pending of [...this.pendingAcks.values()]) pending.resolve(false);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
@@ -1618,11 +1658,12 @@ export class DaemonApiServer {
           settings: limiter(limits.settings),
           pairing: limiter(limits.pairing),
           images: limiter(limits.images),
+          videos: limiter(limits.videos),
           updatesCheck: limiter(limits.updatesCheck),
         }
       : null;
     const limited = (
-      group: "power" | "input" | "bluetooth" | "settings" | "pairing" | "images",
+      group: "power" | "input" | "bluetooth" | "settings" | "pairing" | "images" | "videos",
     ): RouteShorthandOptions => (limiters ? { onRequest: limiters[group] } : {});
     // Liveness probe (watchdogs, deploy scripts) and identity check of the Home Assistant config flow: always
     // public. Same facts as the mDNS TXT record (instance id, version, protocol), nothing about the appliance state.
@@ -1766,6 +1807,7 @@ export class DaemonApiServer {
 
     this.registerPairingRoutes(app, limited);
     this.registerImageRoute(app, limited);
+    this.registerTrailerRoutes(app, limited);
     this.registerUpdateRoutes(app, limiters?.updatesCheck ?? null);
     this.registerCatalogRoutes(app);
   }
@@ -1969,6 +2011,49 @@ export class DaemonApiServer {
   }
 
   // ---- signed image proxy ----------------------------------------------------
+
+  private registerTrailerRoutes(app: FastifyInstance, limited: (group: "videos") => RouteShorthandOptions): void {
+    const { trailers } = this.deps;
+    app.post("/api/v1/trailers/preview", async (req): Promise<TrailerPreviewResponse> => {
+      const { item_id, codecs } = parse(trailerPreviewRequestSchema, req.body);
+      if (!trailers) return { ok: true, status: "disabled" };
+      const { status, file } = await trailers.preview(item_id, codecs);
+      if (!file) return { ok: true, status };
+      const { key, duration_s, width, height, has_audio } = file;
+      // Expiry aligned to the hour: the URL stays the same for a while and the browser can use its cache.
+      const now = this.mediaSigner.nowSec();
+      const ttl = TRAILER_URL_TTL_S - (now % TRAILER_URL_BUCKET_S);
+      const url = this.mediaSigner.buildSignedPath("video", "trailer", key, ttl);
+      return { ok: true, status, trailer: { key, url, duration_s, width, height, has_audio } };
+    });
+
+    app.post("/api/v1/trailers/error", async (req) => {
+      const { key } = parse(trailerErrorRequestSchema, req.body);
+      await trailers?.broken(key);
+      return { ok: true };
+    });
+
+    app.route({
+      method: ["GET", "HEAD"],
+      url: TRAILER_ROUTE,
+      ...limited("videos"),
+      handler: async (req, reply) => {
+        const { key } = req.params as { key: string };
+        const query = req.query as Record<string, unknown>;
+        const exp = typeof query["exp"] === "string" ? query["exp"] : undefined;
+        const sig = typeof query["sig"] === "string" ? query["sig"] : undefined;
+        if (!this.mediaSigner.verify("video", `trailer:${key}`, exp, sig)) {
+          throw new ApiError(403, "invalid_signature", "Missing, invalid or expired media signature");
+        }
+        // The path comes from the cache, never from the request.
+        const file = trailers?.file(key);
+        if (!file) throw new ApiError(404, "not_found", "Unknown trailer");
+        const maxAge = this.mediaSigner.remainingSec(exp as string);
+        const etag = `"${file.sha256.slice(0, 32)}"`;
+        return sendFile(req, reply, { ...file, contentType: "video/mp4", etag }, maxAge);
+      },
+    });
+  }
 
   private registerImageRoute(app: FastifyInstance, limited: (group: "images") => RouteShorthandOptions): void {
     app.get(IMAGE_PROXY_ROUTE, limited("images"), async (req, reply) => {
