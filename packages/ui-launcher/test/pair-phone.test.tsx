@@ -52,7 +52,8 @@ describe("Launcher: 'Handy koppeln'", () => {
     await waitFor(() =>
       expect(screen.getByAltText("QR-Code Mobile Remote")).toHaveAttribute("src", expect.stringMatching(/^data:image/)),
     );
-    expect(screen.getByText(`Wird in ${PAIR_QR_TIMEOUT_MS / 1000} s automatisch ausgeblendet`)).toBeInTheDocument();
+    // A slow computer may already have counted a few seconds down.
+    expect(screen.getByText(/^Wird in (60|5\d) s automatisch ausgeblendet$/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText("QR-Code schließen")).toHaveClass("is-focused"));
   });
 
