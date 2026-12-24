@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { TrailerCodec } from "@qouchpotato/protocol";
 import type { TrailersConfig } from "../../config/schema.js";
 
 /** Where the file of a trailer comes from. Each one has its own queue: a throttled YouTube does not hold up Steam. */
@@ -17,7 +18,7 @@ export interface TrailerDownload {
   headers: Record<string, string>;
 }
 
-export type TrailerCodec = "av1" | "vp9" | "h264";
+export type { TrailerCodec };
 
 export type TrailerErrorCode =
   /** The video does not exist (any more), is private or needs a login. */

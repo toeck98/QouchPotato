@@ -1,0 +1,52 @@
+import { z } from "zod";
+import { CATALOG_ITEM_ID_MAX_LENGTH } from "./catalog.js";
+
+/** Trailers of the dashboard cards: `POST /api/v1/trailers/preview` and `EVENT trailer_ready`. */
+
+export const TRAILER_CODECS = ["av1", "vp9", "h264"] as const;
+export type TrailerCodec = (typeof TRAILER_CODECS)[number];
+
+/**
+ * `ready`: `trailer` is set. `pending`: it is being loaded, `trailer_ready` follows. `unavailable`: there is none that
+ * works. `disabled`: trailers are off, in general or for the accounts of this card.
+ */
+export const TRAILER_STATUSES = ["ready", "pending", "unavailable", "disabled"] as const;
+export type TrailerStatus = (typeof TRAILER_STATUSES)[number];
+
+const itemId = z.string().min(1).max(CATALOG_ITEM_ID_MAX_LENGTH);
+
+/** The focused card. A trailer that is missing is loaded next. */
+export const trailerPreviewRequestSchema = z
+  .object({
+    item_id: itemId,
+    /** What this browser decodes smoothly; decides which files are loaded from now on. */
+    codecs: z.array(z.enum(TRAILER_CODECS)).min(1).max(TRAILER_CODECS.length).optional(),
+  })
+  .strict();
+export type TrailerPreviewRequest = z.output<typeof trailerPreviewRequestSchema>;
+
+export const trailerRefSchema = z.object({
+  key: z.string().min(1).max(128),
+  /** Signed and relative; valid for some hours. */
+  url: z.string().min(1).max(4096),
+  duration_s: z.number().positive(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  has_audio: z.boolean(),
+});
+export type TrailerRef = z.output<typeof trailerRefSchema>;
+
+export const trailerPreviewResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.enum(TRAILER_STATUSES),
+  trailer: trailerRefSchema.optional(),
+});
+export type TrailerPreviewResponse = z.output<typeof trailerPreviewResponseSchema>;
+
+/** `POST /api/v1/trailers/error`: the file cannot be played; it is replaced by another trailer. */
+export const trailerErrorRequestSchema = z.object({ key: z.string().min(1).max(128) }).strict();
+
+/** `EVENT.name`: trailers a client asked for are ready now. */
+export const TRAILER_READY_EVENT = "trailer_ready";
+export const trailerReadyPayloadSchema = z.object({ item_ids: z.array(itemId) });
+export type TrailerReadyPayload = z.output<typeof trailerReadyPayloadSchema>;

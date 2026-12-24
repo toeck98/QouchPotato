@@ -4,6 +4,7 @@ import type {
   SystemState,
   TrailerPauseReason,
   TrailerSettings,
+  TrailerStatus,
   TrailerSyncState,
 } from "@qouchpotato/protocol";
 import type { TrailersConfig } from "../../config/schema.js";
@@ -47,6 +48,7 @@ const RESOLVE_INCOMPLETE_MS = HOUR_MS;
 const TOOLS_RETRY_MS = 30 * MINUTE_MS;
 /** Size of a trailer that was never loaded. */
 const EXPECTED_BYTES = 300 * MB;
+const MAX_FOCUSED = 10;
 const RECENTLY_SERVED_MS = 10 * MINUTE_MS;
 const STOCK_MIN_FREE_SHARE = 0.2;
 /** Failed downloads in a row after which a source rests: the network is probably gone. */
@@ -101,8 +103,8 @@ export interface TrailerSyncOptions {
 }
 
 interface TrailerSyncEvents {
-  /** Titles whose file changed. */
-  ready: [titleId: string];
+  /** Cards somebody asked for whose trailer can be played now. */
+  ready: [itemIds: string[]];
 }
 
 interface Job {
@@ -120,8 +122,12 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private readonly jobs = new Map<TrailerLaneId, AbortController>();
   /** Title id → wanted trailer, most important first. */
   private wanted = new Map<string, WantedTrailer>();
+  /** Card → title id. */
+  private byItem = new Map<string, string>();
   /** Focused cards, latest last. */
   private readonly focused = new Set<string>();
+  /** Title id → cards that wait for it. */
+  private readonly asked = new Map<string, Set<string>>();
   /** Reason → the pause ends then; Infinity while it applies. */
   private readonly pauses = new Map<Reason, number>();
   private readonly networkFailures = new Map<TrailerLaneId, { count: number; restUntil: number }>();
@@ -203,21 +209,58 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     this.scheduleSync(0);
   }
 
-  /** The focused card has no trailer: load it next. */
-  async request(itemId: string): Promise<void> {
-    const item = await this.options.catalog.getDetail(itemId).catch(() => null);
-    const title = item && item.meta?.["trailers_enabled"] !== "false" ? titleOf(item) : null;
-    if (!title || !this.opened || !this.enabled) return;
-    this.options.index.seen(title.id, title.provider);
-    if (!this.wanted.has(title.id)) this.wanted.set(title.id, { title, priority: 3 });
-    this.focused.delete(title.id);
-    this.focused.add(title.id);
+  /** The focused card: its trailer, or the promise to load it next. */
+  async preview(itemId: string): Promise<{ status: TrailerStatus; key?: string }> {
+    if (!this.enabled) return { status: "disabled" };
+    if (!this.opened) return { status: "pending" };
+    const id = this.byItem.get(itemId) ?? (await this.adopt(itemId));
+    if (id === null) return { status: "disabled" };
+    const entry = this.options.index.titles.get(id);
+    if (!entry) return { status: "unavailable" };
+    this.updateKey(entry);
+    if (entry.key) {
+      this.options.store.touch(entry.key);
+      return { status: "ready", key: entry.key };
+    }
+    if (entry.resolve_at > this.now() && !this.missing(entry)) return { status: "unavailable" };
+    const waiting = this.asked.get(id) ?? new Set();
+    this.asked.set(id, waiting.add(itemId));
+    this.focused.delete(id);
+    this.focused.add(id);
     // Scrolling through a row must not turn everything into the most important one.
-    for (const id of this.focused) {
-      if (this.focused.size <= 10) break;
-      this.focused.delete(id);
+    for (const old of this.focused) {
+      if (this.focused.size <= MAX_FOCUSED) break;
+      this.focused.delete(old);
+      this.asked.delete(old);
     }
     this.pump();
+    return { status: "pending" };
+  }
+
+  /** A file the launcher cannot play: never use this video again. */
+  async broken(key: string): Promise<void> {
+    const { index, store } = this.options;
+    const prefix = key.slice(0, key.lastIndexOf("-") + 1);
+    if (!store.get(key)) return;
+    for (const entry of index.titles.values()) {
+      for (const candidate of entry.candidates) {
+        if (this.options.pipeline.keyOf(candidate).startsWith(prefix)) index.block(candidate, 90 * DAY_MS);
+      }
+    }
+    await store.delete(key);
+    for (const entry of index.titles.values()) if (entry.key === key) this.updateKey(entry);
+    this.pump();
+  }
+
+  /** A card that is not in the plan, e.g. from a search; `null`: its accounts do not want trailers. */
+  private async adopt(itemId: string): Promise<string | null> {
+    const item = await this.options.catalog.getDetail(itemId).catch(() => null);
+    const title = item && item.meta?.["trailers_enabled"] !== "false" ? titleOf(item) : null;
+    if (!title) return null;
+    this.options.index.seen(title.id, title.provider);
+    if (!this.wanted.has(title.id)) this.wanted.set(title.id, { title, priority: 3, items: [itemId] });
+    this.byItem.set(itemId, title.id);
+    return title.id;
   }
 
   pause(paused: boolean): void {
@@ -329,6 +372,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     if (this.stopped.signal.aborted) return;
     for (const { title } of wanted) this.updateKey(this.options.index.seen(title.id, title.provider));
     this.wanted = new Map(wanted.map((w) => [w.title.id, w]));
+    this.byItem = new Map(wanted.flatMap((w) => w.items.map((item) => [item, w.title.id])));
     this.options.index.prune(this.options.settings().retention_days * DAY_MS);
   }
 
@@ -644,13 +688,18 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       this.networkFailures.set(lane, { count, restUntil });
     } else if (code !== "ABORTED") this.networkFailures.delete(lane);
     this.saveLane(lane);
-    const before = entry.key;
     // Several titles can share a video.
     for (const other of index.titles.values()) {
       if (other.candidates.some((c) => c.lane === lane && c.ref === candidate.ref)) this.updateKey(other);
     }
     index.changed();
-    if (entry.key !== before) this.emit("ready", id);
+    const ready: string[] = [];
+    for (const [title, items] of this.asked) {
+      if (!index.titles.get(title)?.key) continue;
+      ready.push(...items);
+      this.asked.delete(title);
+    }
+    if (ready.length > 0) this.emit("ready", ready);
     this.pump();
   }
 

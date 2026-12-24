@@ -54,6 +54,7 @@ export * from "./services/trailers/trailer-sync.js";
 export * from "./services/trailers/trailer-types.js";
 export * from "./services/trailers/youtube-fetcher.js";
 export * from "./services/tls-listener.js";
+export * from "./api/file-range.js";
 export * from "./api/server.js";
 export * from "./bootstrap.js";
 export * from "./services/activity-tracker.js";
