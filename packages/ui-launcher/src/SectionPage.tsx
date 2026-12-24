@@ -22,10 +22,11 @@ import type { AppId } from "./types";
 /** Distance between two rows (rem). */
 const ROW_GAP = 0.6;
 
+/** Photos have a page of their own. */
+export type RowSection = Exclude<CatalogSection, "photos">;
+
 /** What an empty section will show and where its source is connected. */
-const EMPTY_STATES: Readonly<
-  Record<Exclude<CatalogSection, "home">, { title: string; text: string; tab: SettingsTab }>
-> = {
+const EMPTY_STATES: Readonly<Record<Exclude<RowSection, "home">, { title: string; text: string; tab: SettingsTab }>> = {
   movies: {
     title: "Noch keine Filme",
     text: "Filme erscheinen hier, sobald ein Jellyfin-Server verbunden ist. Die Einrichtung findest du unter Einstellungen → Jellyfin.",
@@ -49,11 +50,6 @@ const EMPTY_STATES: Readonly<
   music: {
     title: "Noch keine Musik",
     text: "Hier erscheinen Playlists aus YouTube Music. Die Anbindung folgt mit einem kommenden Update in den Einstellungen.",
-    tab: "display",
-  },
-  photos: {
-    title: "Noch keine Fotos",
-    text: "Hier erscheinen Alben und Erinnerungen aus Immich. Die Anbindung folgt mit einem kommenden Update in den Einstellungen.",
     tab: "display",
   },
 };
@@ -102,7 +98,7 @@ function RowsTrack({ offset, children }: { offset: number; children: ReactNode }
 }
 
 export interface SectionPageProps {
-  section: CatalogSection;
+  section: RowSection;
   client: DaemonClient;
   activeApp: AppId | undefined;
   onLaunchApp: (app: LaunchableApp) => void;

@@ -8,6 +8,7 @@ import {
   useCapabilities,
   type UseUpdates,
 } from "@qouchpotato/ui-core";
+import { PhotosSection } from "./Photos";
 import { TrailersSection } from "./Trailers";
 import type { SystemState } from "./types";
 import { StandaloneUpdatesSection, UpdatesSection } from "./UpdatesSection";
@@ -57,6 +58,7 @@ export function SystemView({
   return (
     <>
       {updates ? <UpdatesSection client={client} updates={updates} /> : <StandaloneUpdatesSection client={client} />}
+      <PhotosSection client={client} state={state} />
       <TrailersSection client={client} state={state} />
       <section aria-labelledby="remote-features" className="rounded-3xl bg-white/5 p-4 ring-1 ring-white/10">
         <div className="mb-3 flex items-center justify-between gap-2">

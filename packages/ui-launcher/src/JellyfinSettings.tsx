@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Star, Trash2 } from "lucide-react";
 import QRCode from "qrcode";
 import {
@@ -13,6 +13,7 @@ import {
   type UseSettings,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
+import { TextField } from "./settings-ui";
 
 const BUTTON = "flex items-center gap-[0.6rem] rounded-[1rem] px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold";
 const CARD = "rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10";
@@ -20,54 +21,6 @@ const CARD = "rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-wh
 interface ProfilesResponse {
   default_account_id?: string | null;
   accounts?: JellyfinAccountSummary[];
-}
-
-/**
- * A text input reachable with the D-pad: OK moves the cursor into it. Keys typed there must not steer the launcher;
- * up / down leave the field.
- */
-function TextField({
-  focusKey,
-  label,
-  value,
-  onChange,
-  onSubmit,
-  secret = false,
-  placeholder,
-}: {
-  focusKey: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  onSubmit: () => void;
-  secret?: boolean;
-  placeholder?: string;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  return (
-    <Focusable focusKey={focusKey} onPress={() => ref.current?.focus()} label={`${label} bearbeiten`}>
-      <input
-        ref={ref}
-        aria-label={label}
-        type={secret ? "password" : "text"}
-        inputMode={secret ? "numeric" : "url"}
-        autoComplete="off"
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-            e.currentTarget.blur();
-            return;
-          }
-          e.stopPropagation();
-          if (e.key === "Enter") onSubmit();
-          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-        }}
-        className="w-[30rem] rounded-[1rem] bg-black/40 px-[1.2rem] py-[0.7rem] text-[1.3rem]"
-      />
-    </Focusable>
-  );
 }
 
 function ServerAddress({ store }: { store: UseSettings }) {
@@ -165,7 +118,7 @@ function AccountRow({
             onChange={setPin}
             onSubmit={savePin}
             placeholder="4–8 Ziffern"
-            secret
+            secret="pin"
           />
           <Focusable
             focusKey={`JF_PIN_SAVE_${id}`}

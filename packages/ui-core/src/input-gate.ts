@@ -70,8 +70,12 @@ export class InputGate {
     this.from.at = Number.NEGATIVE_INFINITY;
   }
 
-  /** Lets everything through again, e.g. because the menu came back on its own. */
-  open(): void {
+  /**
+   * Lets everything through again, e.g. because the menu came back on its own. `quiet`: another device brought it
+   * back; the same input may still arrive here as a key press.
+   */
+  open(quiet = false): void {
+    if (quiet && this.closed) this.quietUntil = this.now() + INPUT_GATE_QUIET_MS;
     this.closed = false;
   }
 
@@ -102,6 +106,11 @@ export class InputGate {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     const now = this.now();
     const id = idOf(e);
+    if (this.closed && e.repeat) {
+      // Held since before the gate closed, e.g. the key that started the screensaver.
+      swallow(e);
+      return;
+    }
     if (this.closed) {
       this.held = id;
       this.quietUntil = now + INPUT_GATE_QUIET_MS;
