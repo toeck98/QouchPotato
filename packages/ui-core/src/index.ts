@@ -29,5 +29,7 @@ export * from "./react.js";
 export * from "./updates.js";
 export * from "./settings.js";
 export * from "./catalog.js";
+export * from "./catalog-format.js";
+export * from "./jellyfin.js";
 export * from "./blurhash.js";
 export * from "./SafeMarkdown.js";

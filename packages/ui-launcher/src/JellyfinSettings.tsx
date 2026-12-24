@@ -4,15 +4,15 @@ import QRCode from "qrcode";
 import {
   type DaemonClient,
   daemonErrorMessage,
+  JELLYFIN_PIN_PATTERN as PIN_PATTERN,
+  JELLYFIN_PROFILES_PATH as BASE,
   type JellyfinAccountSummary,
+  quickConnectUrl,
   useDaemonSelector,
+  useQuickConnect,
   type UseSettings,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
-
-const BASE = "/api/v1/jellyfin/profiles";
-const POLL_MS = 2000;
-const PIN_PATTERN = /^\d{4,8}$/;
 
 const BUTTON = "flex items-center gap-[0.6rem] rounded-[1rem] px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold";
 const CARD = "rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10";
@@ -20,11 +20,6 @@ const CARD = "rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-wh
 interface ProfilesResponse {
   default_account_id?: string | null;
   accounts?: JellyfinAccountSummary[];
-}
-
-interface QuickConnect {
-  session_id: string;
-  code: string;
 }
 
 /**
@@ -199,7 +194,7 @@ function ServerQr({ serverUrl }: { serverUrl: string }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(`${serverUrl.replace(/\/+$/, "")}/web/index.html#/quickconnect`, { margin: 1, width: 360 })
+    QRCode.toDataURL(quickConnectUrl(serverUrl), { margin: 1, width: 360 })
       .then((url) => !cancelled && setSrc(url))
       .catch(() => undefined);
     return () => {
@@ -220,51 +215,7 @@ function QuickConnectCard({
   serverUrl: string;
   onConnected: () => void;
 }) {
-  const [session, setSession] = useState<QuickConnect | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const connected = useRef(onConnected);
-  connected.current = onConnected;
-
-  const start = (): void => {
-    setMessage(null);
-    client.http
-      .post<QuickConnect>(`${BASE}/quickconnect`, {})
-      .then(setSession, (e: unknown) => setMessage(daemonErrorMessage(e)));
-  };
-
-  useEffect(() => {
-    if (!session) return;
-    let timer: number | undefined;
-    let cancelled = false;
-    const finish = (text: string): void => {
-      setSession(null);
-      setMessage(text);
-    };
-    const poll = async (): Promise<void> => {
-      try {
-        const { status } = await client.http.get<{ status: string }>(
-          `${BASE}/quickconnect/${encodeURIComponent(session.session_id)}`,
-        );
-        if (cancelled) return;
-        if (status === "approved") {
-          finish("Konto verbunden.");
-          connected.current();
-          return;
-        }
-        if (status === "expired") return finish("Der Code ist abgelaufen.");
-        if (status === "error") return finish("Das Konto konnte nicht verbunden werden.");
-      } catch (e) {
-        if (cancelled) return;
-        setMessage(daemonErrorMessage(e));
-      }
-      timer = window.setTimeout(() => void poll(), POLL_MS);
-    };
-    timer = window.setTimeout(() => void poll(), POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [client, session]);
+  const { session, message, start, cancel } = useQuickConnect(client, onConnected);
 
   return (
     <section aria-label="Quick Connect" className={`flex flex-col items-start gap-[1rem] ${CARD}`}>
@@ -279,7 +230,7 @@ function QuickConnectCard({
             <output aria-label="Quick-Connect-Code" className="text-[3.6rem] font-black tracking-[0.4rem]">
               {session.code}
             </output>
-            <Focusable focusKey="JF_QC_CANCEL" onPress={() => setSession(null)} className={`${BUTTON} bg-white/10`}>
+            <Focusable focusKey="JF_QC_CANCEL" onPress={cancel} className={`${BUTTON} bg-white/10`}>
               Abbrechen
             </Focusable>
           </div>
@@ -295,8 +246,7 @@ function QuickConnectCard({
         </div>
       )}
       <p className="text-[1.15rem] text-slate-400">
-        Ohne Quick Connect: Die Anmeldung mit Passwort ist für die Handy-App (PWA) vorgesehen und folgt mit einem
-        Update.
+        Ohne Quick Connect: In der Handy-App unter „Mediathek“ → „Konten“ mit Benutzername und Passwort anmelden.
       </p>
     </section>
   );

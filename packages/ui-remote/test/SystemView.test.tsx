@@ -23,14 +23,14 @@ async function openSystemTab() {
 }
 
 describe("Remote: System → Funktionen", () => {
-  it("adds a System tab next to Fernbedienung and Bluetooth", async () => {
+  it("adds a System tab next to the other pages", async () => {
     await renderLive();
     const nav = screen.getByRole("navigation", { name: "Ansicht wechseln" });
     expect(
       within(nav)
         .getAllByRole("button")
         .map((b) => b.textContent?.trim()),
-    ).toEqual(["Fernbedienung", "Bluetooth", "System"]);
+    ).toEqual(["Fernbedienung", "Mediathek", "Bluetooth", "System"]);
   });
 
   it("shows a compact card with install mode, status badges and reasons", async () => {

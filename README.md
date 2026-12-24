@@ -24,7 +24,7 @@ NordVPN, Ambilight und Home-Assistant-Anbindung – bedienbar per TV-Fernbedienu
 - 🎮 **Steam Big Picture & ES-DE** – Spiele und Emulation als vollwertige Apps mit Fokus-Handling.
 - 🎧 **Bluetooth, Controller & Gamepad** – Geräte koppeln/verwalten und den Launcher per Gamepad steuern.
 - 📡 **LG SIMPLINK (HDMI-CEC)** – TV-Fernbedienung inkl. **Farbtasten** (Rot/Grün/Gelb/Blau), TV-Power und Eingangswahl über Pulse-Eight USB-CEC.
-- 📱 **Smartphone Companion (PWA)** – Touchpad, Tastatur, App-Start, Status unter `/remote/`.
+- 📱 **Smartphone Companion (PWA)** – Touchpad, Tastatur, App-Start, Status unter `/remote/`. **Mediathek:** Weiterschauen und Bibliothek durchsuchen, auf dem TV abspielen, Zuschauer wechseln, Jellyfin-Konten per Quick Connect oder Passwort hinzufügen, Steam-Konto wechseln.
 - 🔒 **NordVPN mit LAN-Bypass** – NordLynx/WireGuard-Tunnel, Heimnetz (Home Assistant, Jellyfin, Hyperion) bleibt außerhalb des Tunnels.
 - 💡 **Ambilight** – Hyperion.NG / HyperHDR per JSON-RPC, automatisch synchron zu TV-Standby, Wiedergabe und Gaming.
 - 🎶 **MediaBridgeService** – Mediatelemetrie (Titel, Position, Play/Pause) aus Windows **SMTC** und **Jellyfin Sessions** für UIs, MQTT und Ambilight.
@@ -231,19 +231,19 @@ media:
 3. _Entfernen:_ Den Eintrag unter _Geräte & Dienste_ löschen, danach QouchPotato in HACS entfernen und Home Assistant neu
    starten. Das Gerät zusätzlich im Launcher unter „Handy koppeln“ entfernen, damit das Token ungültig wird.
 
-| Plattform       | Entitäten                                                                                                                     |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `media_player`  | Wiedergabe, Lautstärke, App-Auswahl (Quelle), Ein/Aus. Ist der HTPC aus, bleibt die Entität `off` und lässt sich einschalten  |
-| `remote`        | `remote.send_command` mit `up`, `down`, `left`, `right`, `ok`, `back`, `home`, `red`, `green`, `yellow`, `blue`, Medientasten |
-| `light`         | Ambilight: an/aus, Helligkeit, Effekte                                                                                        |
-| `select`        | VPN-Land, Ambilight-Modus, Ambilight-Effekt                                                                                   |
-| `switch`        | VPN, Ambient-Sperre, automatische Updates¹                                                                                    |
-| `number`        | Leerlaufzeit bis zum Ambient-Modus¹ ², Speicherplatz für Trailer¹ ²                                                           |
-| `sensor`        | Aktive App, Installationsart², öffentliche IP-Adresse²                                                                        |
-| `binary_sensor` | Verbindung, Broker-Dienst, Windows-Helper, Fernseher (CEC), Gaming, Ambient-Modus                                             |
-| `button`        | Nach Updates suchen, Fernseher in Standby, Ambient-Modus starten³, Daemon neu starten³                                        |
-| `event`         | Tasten der TV-Fernbedienung (HDMI-CEC)²                                                                                       |
-| `update`        | Neue QouchPotato-Versionen anzeigen und installieren                                                                          |
+| Plattform       | Entitäten                                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `media_player`  | Wiedergabe, Lautstärke, App-Auswahl (Quelle), Medienbrowser, Ein/Aus. Ist der HTPC aus, bleibt die Entität `off` und lässt sich einschalten |
+| `remote`        | `remote.send_command` mit `up`, `down`, `left`, `right`, `ok`, `back`, `home`, `red`, `green`, `yellow`, `blue`, Medientasten               |
+| `light`         | Ambilight: an/aus, Helligkeit, Effekte                                                                                                      |
+| `select`        | VPN-Land, Ambilight-Modus, Ambilight-Effekt                                                                                                 |
+| `switch`        | VPN, Ambient-Sperre, automatische Updates¹                                                                                                  |
+| `number`        | Leerlaufzeit bis zum Ambient-Modus¹ ², Speicherplatz für Trailer¹ ²                                                                         |
+| `sensor`        | Aktive App, Installationsart², öffentliche IP-Adresse²                                                                                      |
+| `binary_sensor` | Verbindung, Broker-Dienst, Windows-Helper, Fernseher (CEC), Gaming, Ambient-Modus                                                           |
+| `button`        | Nach Updates suchen, Fernseher in Standby, Ambient-Modus starten³, Daemon neu starten³                                                      |
+| `event`         | Tasten der TV-Fernbedienung (HDMI-CEC)²                                                                                                     |
+| `update`        | Neue QouchPotato-Versionen anzeigen und installieren                                                                                        |
 
 ¹ Ändern erfordert ein API-Token mit Vollzugriff; ein per Code gekoppeltes Home Assistant darf Einstellungen nur lesen.
 ² Standardmäßig deaktiviert. ³ Nicht verfügbar, bis der Daemon die Funktion unterstützt.
@@ -258,6 +258,10 @@ _Optionen_ (_Geräte & Dienste → QouchPotato → Konfigurieren_):
 _Aktionen:_ `qouchpotato.send_text` (`text`, optional `submit`) tippt einen Text, `qouchpotato.launch_app` (`app`: `launcher`,
 `youtube`, `jellyfin`, `steam`, `emulationstation`) startet eine App, `qouchpotato.switch_steam_account` (`account`: Profilname oder SteamID64) wechselt das
 Steam-Konto. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
+
+_Medienbrowser:_ Er zeigt jedes Jellyfin- und Steam-Konto als eigenen Ordner; ein Eintrag startet mit dem Konto, unter dem
+er gefunden wurde. Bei Steam-Spielen meldet QouchPotato dafür bei Bedarf das andere Konto an und startet Steam neu.
+`media_player.play_media` nimmt auch eine reine Eintrags-ID (`jf:…`, `steam:…`) an, dann wählt der HTPC das Konto.
 
 **Home Assistant (MQTT, eingefroren)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem
 Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine neuen Funktionen und enthält keinen

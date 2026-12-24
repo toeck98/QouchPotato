@@ -324,6 +324,12 @@
     },
     "unknown_steam_account": {
       "message": "Es gibt kein eindeutiges Steam-Konto „{account}“. Bekannte Konten: {accounts}"
+    },
+    "unknown_media": {
+      "message": "QouchPotato hat kein Medium {media}."
+    },
+    "steam_switch_required": {
+      "message": "Dieses Spiel gehört zum Steam-Konto {account}. Starte es im Medienbrowser unter diesem Konto oder wechsle zuerst das Steam-Konto."
     }
   },
   "issues": {

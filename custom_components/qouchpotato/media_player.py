@@ -1,21 +1,24 @@
 """Media player: playback, volume, apps and power of the appliance."""
 
 from datetime import datetime
-from typing import Final, override
+from typing import Any, Final, override
 
 from yarl import URL
 
 from homeassistant.components.media_player import MediaPlayerEntity
+from homeassistant.components.media_player.browse_media import BrowseMedia
 from homeassistant.components.media_player.const import (
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
     MediaPlayerState,
+    MediaType,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .browse import IMAGE_PATH, async_browse, parse_play_target
 from .const import (
     APP_STATES,
     APPS,
@@ -46,6 +49,8 @@ BASE_FEATURES: Final = (
     | MediaPlayerEntityFeature.STOP
     | MediaPlayerEntityFeature.NEXT_TRACK
     | MediaPlayerEntityFeature.PREVIOUS_TRACK
+    | MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.BROWSE_MEDIA
 )
 VOLUME_FEATURES: Final = (
     MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_MUTE
@@ -236,6 +241,66 @@ class QouchPotatoMediaPlayer(QouchPotatoEntity, MediaPlayerEntity):
             translation_key="unknown_source",
             translation_placeholders={"source": source},
         )
+
+    # ---- catalog -------------------------------------------------------------
+
+    @override
+    async def async_browse_media(
+        self,
+        media_content_type: MediaType | str | None = None,
+        media_content_id: str | None = None,
+    ) -> BrowseMedia:
+        """Browse the catalog of every account."""
+        return await async_browse(
+            self.runtime, media_content_id, self.get_browse_image_url
+        )
+
+    @override
+    async def async_get_browse_image(
+        self,
+        media_content_type: str,
+        media_content_id: str,
+        media_image_id: str | None = None,
+    ) -> tuple[bytes | None, str | None]:
+        """Return artwork; Home Assistant proxies it for the media browser."""
+        # The ID comes back from the browser: only artwork of the daemon is fetched.
+        if media_image_id is None or not IMAGE_PATH.fullmatch(media_image_id):
+            return None, None
+        url = self.daemon_url.join(URL(media_image_id))
+        if not IMAGE_PATH.fullmatch(url.raw_path_qs):
+            return None, None
+        return await self._async_fetch_image(str(url))
+
+    @override
+    async def async_play_media(
+        self, media_type: MediaType | str, media_id: str, **kwargs: Any
+    ) -> None:
+        """Start an item of the catalog.
+
+        Items of the media browser play with the account they were found under; for a
+        bare item ID (``jf:…``, ``steam:…``) the appliance chooses.
+        """
+        target = parse_play_target(media_id)
+        if target is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_media",
+                translation_placeholders={"media": media_id},
+            )
+        request: dict[str, Any] = {"id": target.item_id}
+        if target.account is not None:
+            request["profile"] = target.account
+            if target.item_id.startswith("steam:"):
+                # Choosing the account includes signing Steam in with it.
+                request["confirm"] = True
+        result = await self.runtime.async_play(request)
+        confirmation = result.get("confirmation")
+        if isinstance(confirmation, dict):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="steam_switch_required",
+                translation_placeholders={"account": str(confirmation.get("persona"))},
+            )
 
     @override
     async def async_turn_on(self) -> None:
