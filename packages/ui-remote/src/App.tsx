@@ -301,7 +301,10 @@ function RemoteApp({
       </header>
 
       {/* Page navigation */}
-      <nav aria-label="Ansicht wechseln" className={`grid grid-cols-2 gap-2 [&>button]:text-[0.95rem] ${d.unauthorized ? "hidden" : ""}`}>
+      <nav
+        aria-label="Ansicht wechseln"
+        className={`grid grid-cols-2 gap-2 [&>button]:text-[0.95rem] ${d.unauthorized ? "hidden" : ""}`}
+      >
         <Btn onPress={() => setPage("remote")} className={page === "remote" ? SELECTED : ""}>
           <Gamepad2 className="h-5 w-5 shrink-0" /> Fernbedienung
         </Btn>
