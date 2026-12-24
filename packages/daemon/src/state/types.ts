@@ -1,5 +1,5 @@
 /**
- * Schema of GET /api/v1/state (see AGENT_PLAN.yaml → api_contracts). The wire types live in
+ * Schema of GET /api/v1/state (see docs/api.md). The wire types live in
  * `@qouchpotato/protocol` (shared with the UIs and the JSON Schema export); the daemon emits the exact
  * {@link DaemonState} document, which it calls `SystemState` internally.
  */

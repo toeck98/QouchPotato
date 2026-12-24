@@ -97,7 +97,8 @@ Aufbau, Pakete, Datenflüsse und Sicherheitsgrenzen: [`docs/architecture.md`](do
 
 - Windows 11, **Node.js 24 LTS** (Appliance-Ziel; Entwicklung/CI laufen auch mit Node 22), [pnpm](https://pnpm.io/) (nur für Entwicklung bzw. `pnpm install --prod`)
 - Microsoft **Edge** (YouTube TV)
-- **Jellyfin Media Player** (bringt mpv mit)
+- **Jellyfin Media Player**; für den eingebauten Player zusätzlich **mpv** – optional
+- **Pear Desktop** für Musik – optional
 - **Steam** und **ES-DE** (EmulationStation Desktop Edition) – optional
 - **WireGuard** + NordVPN-Konto (NordLynx-Profile) – optional
 - libCEC / `cec-client` für HDMI-CEC, Hyperion.NG oder HyperHDR – optional
@@ -155,13 +156,13 @@ wie bisher. Liegt `<Daten>/config/config.yaml` vor, wird sie automatisch als Ove
 `--config` > `QOUCHPOTATO_CONFIG` > `<Daten>/config/config.yaml`).
 
 **Secrets** (API-Token, API-Keys, Passwörter) liegen im Secret-Store unter `<Daten>/secrets/` – unter Windows mit
-DPAPI verschlüsselt (`*.dpapi`, benötigt `koffi`), sonst als `*.secret`-Dateien mit `0600`. Vorrang:
+DPAPI verschlüsselt (`*.dpapi`), sonst als `*.secret`-Dateien mit `0600`. Vorrang:
 Umgebungsvariable > Secret-Store > YAML (mit Warnung im Log). Die bestehende Token-Datei `secrets/api-token` wird
 beim Start automatisch nach `api.master_token` übernommen und bleibt erhalten. **Einstellungen** der Oberflächen
 (`<Daten>/state/settings.json`) laufen über `GET`/`PATCH /api/v1/settings`; `GET /api/v1/diagnostics` liefert
 Version, Pfade, Dienststatus, die _Namen_ konfigurierter Secrets und die letzten (geschwärzten) Fehler.
 
-Wichtige Abschnitte von `config/default.yaml`:
+Abschnitte von `config/default.yaml`; jeder Wert ist dort erklärt:
 
 | Abschnitt   | Inhalt                                                                                                                           |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -175,6 +176,13 @@ Wichtige Abschnitte von `config/default.yaml`:
 | `mqtt`      | `enabled`, `broker_url`, `username`, `password`, `client_id`, `home_assistant.{discovery_prefix,node_id}`                        |
 | `keymaps`   | `global_intercept_keys`, `navigation_and_media_keys` (Bluetooth-HID und CEC)                                                     |
 | `network`   | `wol_mac` (MAC-Adresse für Wake-on-LAN; leer = automatisch die Karte, über die der Client verbunden ist)                         |
+| `jellyfin`  | Server, Player (`auto`/`jmp_remote`/`qp_mpv`), Reihen des Dashboards, Standardkonto                                              |
+| `player`    | `mpv`: Pfad, Grafikkarte, Ton-Durchleitung, Pausen-Grenze                                                                        |
+| `audio`     | `tv_output`: welcher Ausgang vor App-Starts zum Standardgerät wird                                                               |
+| `metadata`  | Trailer-Suche: TMDB, KinoCheck, IGDB                                                                                             |
+| `trailers`  | Quellen, Cache-Größe, Werkzeuge                                                                                                  |
+| `ui`        | Startwerte der Oberflächen                                                                                                       |
+| `updates`   | `policy` (`enabled`/`check_only`/`disabled`), `repo`                                                                             |
 
 Beispiel-Override:
 
@@ -324,7 +332,7 @@ Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 
 | Problem                                                  | Lösung                                                                                                                                                                                                                                     |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Optional dependency "koffi" could not be loaded`        | Unter Windows `pnpm --filter @qouchpotato/daemon add koffi` ausführen (oder `setup-appliance.ps1 -InstallWin32Koffi`) und neu bauen.                                                                                                       |
+| `"koffi" could not be loaded`                            | Fenster, Tasten und Hotkeys funktionieren dann nicht. Mit dem Installer: QouchPotato neu installieren. Aus dem Quellcode: `pnpm install` ohne `--no-optional` ausführen.                                                                   |
 | `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                                                    |
 | CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                                                    |
 | HDR/Dolby Vision fehlt                                   | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); Jellyfin-/mpv-Konfiguration aus `config/` prüfen.                                                             |
@@ -337,14 +345,14 @@ Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 
 ## Roadmap & weiterführende Dokumente
 
-| Für Nutzer                                                       | Für Entwickler                                                 |
-| ---------------------------------------------------------------- | -------------------------------------------------------------- |
-| [Installieren und einrichten](docs/user/install.md)              | [Architektur](docs/architecture.md)                            |
-| [Updates](docs/user/updates.md)                                  | [API](docs/api.md)                                             |
-| [Home Assistant](docs/user/home-assistant.md)                    | [Entwicklungsplan und offene Punkte](AGENT_PLAN.md)            |
-| [HTTPS](docs/user/https.md)                                      | [Entscheidungen (ADR)](docs/adr)                               |
-| [Windows-Setup-Skript](deploy/windows/README.md)                 | [Mitwirken](CONTRIBUTING.md)                                   |
-| [Änderungen je Release](CHANGELOG.md)                            | [Sicherheit](SECURITY.md), [Drittlizenzen](THIRD_PARTY_NOTICES.md), [MIT-Lizenz](LICENSE) |
+| Für Nutzer                                          | Für Entwickler                                                                            |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [Installieren und einrichten](docs/user/install.md) | [Architektur](docs/architecture.md)                                                       |
+| [Updates](docs/user/updates.md)                     | [API](docs/api.md)                                                                        |
+| [Home Assistant](docs/user/home-assistant.md)       | [Entwicklungsplan und offene Punkte](AGENT_PLAN.md)                                       |
+| [HTTPS](docs/user/https.md)                         | [Entscheidungen (ADR)](docs/adr)                                                          |
+| [Windows-Setup-Skript](deploy/windows/README.md)    | [Mitwirken](CONTRIBUTING.md)                                                              |
+| [Änderungen je Release](CHANGELOG.md)               | [Sicherheit](SECURITY.md), [Drittlizenzen](THIRD_PARTY_NOTICES.md), [MIT-Lizenz](LICENSE) |
 
 ## English
 

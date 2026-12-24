@@ -3,8 +3,9 @@
  * These catch silent drift between parts of the monorepo that are not linked by the type system.
  */
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 import * as protocol from "@qouchpotato/protocol";
 import {
   AMBILIGHT_EFFECT_LIST,
@@ -106,7 +107,24 @@ describe("Contracts: config ↔ apps / deploy", () => {
     }
   });
 
-  it("mpv.conf enables the iGPU HDR / bitstreaming pipeline from AGENT_PLAN", () => {
+  it("AGENT_PLAN.yaml names only files and scripts that exist", () => {
+    const plan = parse(read("AGENT_PLAN.yaml")) as {
+      sources: Record<string, string>;
+      layout: Record<string, string>;
+      commands: Record<string, string>;
+    };
+    for (const p of [...Object.values(plan.sources), ...Object.keys(plan.layout)]) {
+      expect(existsSync(root(p)), p).toBe(true);
+    }
+    const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
+    for (const [, name] of Object.values(plan.commands)
+      .join("\n")
+      .matchAll(/^pnpm (?:run )?([\w:-]+)/gm)) {
+      expect([...Object.keys(scripts), "install"]).toContain(name);
+    }
+  });
+
+  it("mpv.conf enables the iGPU HDR / bitstreaming pipeline", () => {
     const opts = new Map(
       read("config/mpv.conf")
         .split(/\r?\n/)

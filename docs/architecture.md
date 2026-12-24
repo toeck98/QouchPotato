@@ -35,32 +35,32 @@ flowchart LR
 
 ## Pakete
 
-| Ordner                          | Inhalt                                                                                       |
-| ------------------------------- | -------------------------------------------------------------------------------------------- |
-| `packages/protocol`             | Datentypen für alle Seiten als Zod-Schemas, daraus erzeugte JSON-Schemas                     |
-| `packages/daemon`               | Daemon: API, Zustand, Dienste, Windows-Anbindung                                             |
-| `packages/ui-core`              | Gemeinsamer Client der Oberflächen: WebSocket, REST, React-Hooks                             |
-| `packages/ui-launcher`          | Oberfläche am TV und die Twitch-Seite                                                        |
-| `packages/ui-remote`            | Handy-App unter `/remote/`                                                                   |
-| `native`                        | .NET-Programme (NativeAOT): `qp-winhelper`, `QouchPotatoBroker`, `qp-updater`                |
-| `custom_components/qouchpotato` | Integration für Home Assistant                                                               |
-| `packaging/windows`             | Installer (Inno Setup) und portables ZIP                                                     |
-| `e2e`                           | Browsertests und Screenshots                                                                 |
+| Ordner                          | Inhalt                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `packages/protocol`             | Datentypen für alle Seiten als Zod-Schemas, daraus erzeugte JSON-Schemas      |
+| `packages/daemon`               | Daemon: API, Zustand, Dienste, Windows-Anbindung                              |
+| `packages/ui-core`              | Gemeinsamer Client der Oberflächen: WebSocket, REST, React-Hooks              |
+| `packages/ui-launcher`          | Oberfläche am TV und die Twitch-Seite                                         |
+| `packages/ui-remote`            | Handy-App unter `/remote/`                                                    |
+| `native`                        | .NET-Programme (NativeAOT): `qp-winhelper`, `QouchPotatoBroker`, `qp-updater` |
+| `custom_components/qouchpotato` | Integration für Home Assistant                                                |
+| `packaging/windows`             | Installer (Inno Setup) und portables ZIP                                      |
+| `e2e`                           | Browsertests und Screenshots                                                  |
 
 ## Daemon
 
 `src/bootstrap.ts` baut alle Dienste zusammen und ist der beste Einstieg in den Code.
 
-| Bereich          | Aufgabe                                                                                                 |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `core/`          | Installationsart und Pfade, Einstellungen, Secrets, Log, Diagnose, Reparatur                            |
-| `config/`        | Schema und Laden von `config/default.yaml` plus eigener Datei                                           |
-| `state/`         | `StateStore`: der eine Zustand, den alle Oberflächen sehen                                              |
-| `api/`           | REST, WebSocket, Auslieferung der Oberflächen                                                           |
-| `security/`      | Token, Koppeln, Rollen, signierte Medien-Links, erlaubte Hostnamen                                      |
-| `platform/`      | Fenster, Tasten, Verbindung zu `qp-winhelper` und Broker                                                |
-| `services/`      | Apps, CEC, VPN, Ambilight, Bluetooth, Player, Updates, Ton, Bildschirmschoner                           |
-| `services/<name>` | `catalog` (Jellyfin, Steam, Twitch-Reihen), `metadata`, `trailers`, `photos`, `music`, `twitch`        |
+| Bereich           | Aufgabe                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| `core/`           | Installationsart und Pfade, Einstellungen, Secrets, Log, Diagnose, Reparatur                    |
+| `config/`         | Schema und Laden von `config/default.yaml` plus eigener Datei                                   |
+| `state/`          | `StateStore`: der eine Zustand, den alle Oberflächen sehen                                      |
+| `api/`            | REST, WebSocket, Auslieferung der Oberflächen                                                   |
+| `security/`       | Token, Koppeln, Rollen, signierte Medien-Links, erlaubte Hostnamen                              |
+| `platform/`       | Fenster, Tasten, Verbindung zu `qp-winhelper` und Broker                                        |
+| `services/`       | Apps, CEC, VPN, Ambilight, Bluetooth, Player, Updates, Ton, Bildschirmschoner                   |
+| `services/<name>` | `catalog` (Jellyfin, Steam, Twitch-Reihen), `metadata`, `trailers`, `photos`, `music`, `twitch` |
 
 **Echt oder simuliert:** Alles, was Windows anfasst, steckt hinter einem Interface mit simuliertem Gegenstück. Mit
 `--simulate` und auf jedem Nicht-Windows-System laufen die Attrappen. Neue Windows-Funktionen brauchen beides.
@@ -118,11 +118,11 @@ Den Ton erzeugt Pear Desktop, der Daemon steuert die App über ihre lokale API. 
 
 ## Windows-Programme
 
-| Programm            | Läuft als                         | Aufgabe                                                                                            |
-| ------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `qp-winhelper`      | angemeldeter Benutzer             | Leerlauf, Mediensitzungen (SMTC), Tonausgänge, Bildschirme, laufendes Steam-Spiel, Prozesse        |
-| `QouchPotatoBroker` | Dienst mit Systemrechten          | VPN verbinden/trennen, Firewall- und Dienststatus, Update starten                                  |
-| `qp-updater`        | vom Daemon oder Broker gestartet  | Installer laden, prüfen, ausführen; bei Fehlern zurück zur letzten Version                         |
+| Programm            | Läuft als                        | Aufgabe                                                                                     |
+| ------------------- | -------------------------------- | ------------------------------------------------------------------------------------------- |
+| `qp-winhelper`      | angemeldeter Benutzer            | Leerlauf, Mediensitzungen (SMTC), Tonausgänge, Bildschirme, laufendes Steam-Spiel, Prozesse |
+| `QouchPotatoBroker` | Dienst mit Systemrechten         | VPN verbinden/trennen, Firewall- und Dienststatus, Update starten                           |
+| `qp-updater`        | vom Daemon oder Broker gestartet | Installer laden, prüfen, ausführen; bei Fehlern zurück zur letzten Version                  |
 
 Der Daemon selbst hat **nie** Administratorrechte. Den Broker gibt es nur bei der Installation für alle Benutzer. Er kennt
 genau sechs feste Befehle und nimmt weder Programme noch Befehlszeilen entgegen. Was auf einem Rechner wirklich geht,

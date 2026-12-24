@@ -1,399 +1,73 @@
-schema_version: "1.2.0"
+# Machine-readable companion of AGENT_PLAN.md. A test checks that every path and script exists.
+schema_version: "2.0.0"
 project:
-  id: "qouchpotato"
-  name: "QouchPotato"
-  description: "Modular x86 Windows 11 HomeTheater Appliance (YouTube TV, Jellyfin TV, LG SIMPLINK HDMI-CEC, Bluetooth Remote, Mobile PWA, Home Assistant MQTT, NordVPN & Hyperion Ambilight)"
-  target_directory: "/srv/dev/QouchPotato"
-  repository: "toeck98/QouchPotato"
-  target_os: "windows_11" # Windows 11 Pro / IoT Enterprise LTSC (23H2/24H2)
-  hardware_profile:
-    arch: "x86_64"
-    gpu: "intel_igpu" # Intel UHD / Iris Xe / Arc (D3D11VA / DXVA2 / Vulkan)
-    tv_integration: "LG_SIMPLINK_HDMI_CEC" # Pulse-Eight USB-CEC or Intel NUC onboard CEC via libcec
-    ambilight_integration: "Hyperion_NG_or_HyperHDR" # DirectX 11 (DXGI Desktop Duplication) Grabber + JSON-RPC API
-    display_features:
-      - "Windows_11_HDR10_Auto_Passthrough"
-      - "DolbyVision_RPU_Tonemapping_via_libplacebo_gpu_next"
-      - "Auto_Refresh_Rate_Switching_23_976Hz_24Hz_60Hz"
-    audio_features:
-      - "WASAPI_Exclusive_HDMI_Bitstreaming_TrueHD_Atmos"
-      - "WASAPI_Exclusive_HDMI_Bitstreaming_EAC3_Atmos"
-      - "WASAPI_Exclusive_HDMI_Bitstreaming_DTS_X"
-    input_devices:
-      - "Bluetooth_HID_Remote"
-      - "LG_SIMPLINK_HDMI_CEC_Remote"
-      - "Smartphone_PWA_Remote"
-      - "Home_Assistant_MQTT_and_REST"
+  id: qouchpotato
+  repository: toeck98/QouchPotato
+  license: MIT
+  target_os: windows_11
+  develops_on: [linux, windows_11]
 
-tech_stack:
-  daemon_and_backend:
-    runtime: "Node.js >= 22 LTS (TypeScript) or Rust"
-    framework: "Fastify + ws (WebSocket) + mqtt (MQTT.js)"
-    windows_native_integrations:
-      window_management: "Win32 API via koffi/ffi-napi (FindWindow, SetForegroundWindow, ShowWindow, SetWindowPos)"
-      input_injection: "Win32 SendInput API (Virtual Keystrokes & Unicode Text Injection) + Low-Level Keyboard Hook (WH_KEYBOARD_LL)"
-      hdmi_cec: "libcec (cec-client subprocess wrapper for Pulse-Eight / Intel NUC CEC)"
-      media_session: "Windows System Media Transport Controls (SMTC) + Jellyfin Local HTTP/WS Client API"
-  frontend_launcher_and_pwa:
-    framework: "React 19 + TypeScript + Vite + TailwindCSS"
-    tv_navigation: "@noriginmedia/norigin-spatial-navigation (10-Foot D-Pad Focus Management)"
-    packaging: "Tauri v2 (WebView2 fullscreen borderless) or Edge/Chromium Kiosk"
-  apps:
-    youtube:
-      type: "edge-or-chromium-kiosk"
-      executable: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
-      url: "https://www.youtube.com/tv"
-      user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36"
-      flags:
-        - "--kiosk"
-        - "--app=https://www.youtube.com/tv"
-        - "--user-agent=Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36"
-        - "--enable-features=msPlayReady,HardwareMediaKeyHandling,MediaFoundationD3D11VideoCapture"
-        - "--autoplay-policy=no-user-gesture-required"
-        - "--no-first-run"
-        - "--disable-infobars"
-        - "--disable-session-crashed-bubble"
-    jellyfin:
-      type: "native-windows-app"
-      executable: "C:\\Program Files\\Jellyfin Media Player\\JellyfinMediaPlayer.exe"
-      args:
-        - "--tv"
-        - "--fullscreen"
-      engine: "mpv (libmpv with d3d11va / vulkan)"
-  vpn:
-    provider: "NordVPN"
-    protocol: "NordLynx (WireGuard)"
-    windows_modes:
-      primary_silent_mode:
-        description: "Uses official Windows WireGuard Tunnel Service with NordLynx profiles to prevent NordVPN GUI popups over fullscreen video"
-        command_connect: "wireguard.exe /installtunnelservice \"C:\\ProgramData\\QouchPotato\\vpn\\nordlynx-<country>.conf\""
-        command_disconnect: 'wireguard.exe /uninstalltunnelservice "nordlynx-<country>"'
-      fallback_cli_mode:
-        description: "Uses official NordVPN Windows executable and immediately restores foreground window focus to active TV app"
-        executable: "C:\\Program Files\\NordVPN\\NordVPN.exe"
-        command_connect: "\"C:\\Program Files\\NordVPN\\NordVPN.exe\" -c -g \"<Country>\""
-        command_disconnect: "\"C:\\Program Files\\NordVPN\\NordVPN.exe\" -d"
-    lan_bypass_subnets:
-      - "192.168.0.0/16"
-      - "10.0.0.0/8"
-      - "172.16.0.0/12"
-  ambilight:
-    software: "Hyperion.NG (>= 2.0.16) or HyperHDR (recommended for Windows 11 HDR10 LUT tone-mapping)"
-    deployment_topologies:
-      local_instance:
-        description: "Hyperion/HyperHDR runs directly on the Windows 11 HTPC, capturing via DX11 Desktop Duplication and driving USB (Adalight/ESP) or Network (WLED UDP/DDP) LEDs"
-        json_rpc_url: "http://127.0.0.1:8090/json-rpc"
-      remote_instance:
-        description: "Hyperion runs on external Raspberry Pi / Home Assistant while Windows 11 streams DX11 screen capture via FlatBuffers (Port 19400) or Protobuf (Port 19445)"
-        json_rpc_url: "http://<hyperion-host>:8090/json-rpc"
-    json_rpc_capabilities:
-      - "Toggle Ambilight / LEDDEVICE & GRABBER componentstate"
-      - "Adjust master brightness (0-100)"
-      - "Switch modes: Video Grabber (Ambilight), Static Bias Light (Warm White), or Hyperion Effects"
-      - "Switch Hyperion instance index (if multi-instance configured)"
-      - "Lifecycle automation: Auto-OFF on TV CEC standby / PC suspend, Auto-ON on media playback or TV wake"
+# Read these instead of duplicating their content here.
+sources:
+  architecture: docs/architecture.md
+  api: docs/api.md
+  api_types: packages/protocol/src
+  api_json_schema: packages/protocol/schema
+  config_defaults: config/default.yaml
+  config_schema: packages/daemon/src/config/schema.ts
+  route_permissions: packages/daemon/src/security/pairing.ts
+  decisions: docs/adr
+  contributing: CONTRIBUTING.md
 
-directory_structure:
-  root: "/srv/dev/QouchPotato"
-  files:
-    - path: "AGENT_PLAN.yaml"
-      purpose: "Machine-readable master specification for AI coding agents"
-    - path: "AGENT_PLAN.md"
-      purpose: "Human- and agent-readable execution playbook"
-    - path: "package.json"
-      purpose: "Monorepo workspace configuration (packages/daemon, packages/ui-launcher, packages/ui-remote)"
-    - path: "config/default.yaml"
-      purpose: "Runtime configuration (Windows executable paths, CEC COM port, Hyperion JSON-RPC URL/token, MQTT broker, NordVPN countries, keymaps)"
-    - path: "config/mpv.conf"
-      purpose: "Windows 11 Intel iGPU HDR10/DV tonemapping and WASAPI TrueHD Atmos bitstreaming config for Jellyfin Media Player"
-    - path: "config/jellyfinMediaPlayer.conf"
-      purpose: "Jellyfin Media Player TV-mode, auto-refresh-rate switching, and remote control settings"
-    - path: "packages/daemon/src/index.ts"
-      purpose: "QouchPotato Core Daemon entrypoint"
-    - path: "packages/daemon/src/platform/win32-window.ts"
-      purpose: "Win32 FFI bindings (SetForegroundWindow, ShowWindow, process focus guard so popups never steal TV focus)"
-    - path: "packages/daemon/src/platform/win32-input.ts"
-      purpose: "Win32 SendInput keyboard/media key injector and global Bluetooth remote hotkey listener"
-    - path: "packages/daemon/src/services/cec-simplink.ts"
-      purpose: "LG SIMPLINK HDMI-CEC service wrapping libcec/cec-client (maps TV remote keys to input actions and handles TV standby/wakeup)"
-    - path: "packages/daemon/src/services/app-manager.ts"
-      purpose: "Spawns, monitors, focuses, and switches between 10-Foot Launcher, YouTube TV, and Jellyfin TV"
-    - path: "packages/daemon/src/services/vpn-nordvpn.ts"
-      purpose: "Controls NordVPN on Windows (Silent NordLynx WireGuard Service + NordVPN.exe CLI fallback) and queries NordVPN IP Insights API"
-    - path: "packages/daemon/src/services/hyperion-ambilight.ts"
-      purpose: "Hyperion.NG / HyperHDR JSON-RPC client controlling LEDDEVICE/GRABBER state, brightness, bias light/effects, and CEC/playback auto-sync"
-    - path: "packages/daemon/src/services/media-bridge.ts"
-      purpose: "Collects playback telemetry from Jellyfin Local API and Windows SMTC and forwards transport commands"
-    - path: "packages/daemon/src/services/ha-mqtt.ts"
-      purpose: "Home Assistant MQTT Auto-Discovery publisher and command subscriber"
-    - path: "packages/daemon/src/api/server.ts"
-      purpose: "Fastify REST API (/api/v1/*) and WebSocket (/ws) server for Launcher, Mobile PWA, and Home Assistant"
-    - path: "packages/ui-launcher/src/App.tsx"
-      purpose: "10-Foot TV Home Screen with D-Pad spatial navigation, App Tiles, NordVPN Widget, Hyperion Ambilight Quick-Control, and Mobile Remote QR Code"
-    - path: "packages/ui-remote/src/App.tsx"
-      purpose: "Smartphone Companion PWA with Touch/D-Pad, full Text Keyboard injection, App Switcher, NordVPN switcher, and Hyperion Ambilight controls"
-    - path: "deploy/windows/setup-appliance.ps1"
-      purpose: "PowerShell setup script: configures AutoLogon, hides taskbar, enables Windows HDR, installs mpv.conf, and registers daemon startup task"
+layout:
+  packages/protocol: Zod schemas and types shared by all sides
+  packages/daemon: core daemon (Node.js, Fastify)
+  packages/ui-core: client library of the UIs
+  packages/ui-launcher: 10-foot launcher and the Twitch page
+  packages/ui-remote: phone app served at /remote/
+  native: .NET NativeAOT helper, broker and updater
+  custom_components/qouchpotato: Home Assistant integration (HACS)
+  packaging/windows: Inno Setup installer and portable ZIP
+  deploy/windows: optional appliance setup script
+  e2e: Playwright suite and README screenshots
+  tests/ha: tests of the Home Assistant integration
 
-hardware_configurations:
-  windows_jellyfin_mpv_conf:
-    target_path: "%LOCALAPPDATA%\\JellyfinMediaPlayer\\mpv.conf"
-    content: |
-      # Windows 11 Intel iGPU Hardware Acceleration & Modern Vulkan/D3D11 Renderer
-      vo=gpu-next
-      gpu-api=d3d11
-      hwdec=d3d11va
-      hwdec-codecs=all
+commands:
+  install: pnpm install --frozen-lockfile
+  verify: |-
+    pnpm run build
+    pnpm run typecheck
+    pnpm run lint
+    pnpm test
+  e2e: pnpm e2e
+  screenshots: pnpm docs:screenshots
+  protocol_schema: pnpm run gen:protocol-schema
+  home_assistant: |-
+    .venv/bin/ruff check custom_components tests/ha
+    .venv/bin/ruff format --check custom_components tests/ha
+    .venv/bin/mypy custom_components/qouchpotato
+    .venv/bin/pytest tests/ha --cov=custom_components/qouchpotato
+  native: dotnet test native/QouchPotato.Native.sln
+  simulate: node packages/daemon/dist/main.js --simulate
 
-      # HDR10 Passthrough & Dolby Vision Dynamic Metadata (RPU) Processing
-      target-colorspace-hint=yes
-      tone-mapping=spline
-      hdr-compute-peak=yes
+rules:
+  - Never commit to main; one branch and one pull request per change, squash merge with a conventional title.
+  - Never commit secrets, tokens, .env files or private addresses; gitleaks scans the whole branch history.
+  - Ship no GPL binaries (ffmpeg, mpv, yt-dlp); list new runtime dependencies in THIRD_PARTY_NOTICES.md.
+  - Every Windows feature sits behind an interface with a simulated counterpart.
+  - New SystemState fields are optional; regenerate the JSON schemas after protocol changes.
+  - Keep packages/ui-launcher/src/types.ts and packages/ui-remote/src/types.ts byte-identical.
+  - End process trees through a job object only; no shell hosts and no forced tree kills.
+  - The privileged broker accepts fixed commands only, never programs or command lines.
+  - Keep the coverage of the Home Assistant integration at 95 % or above.
+  - Tests run on Windows as well (path.join, named pipes, symlinks may fail with EPERM).
 
-      # WASAPI Exclusive HDMI Audio Passthrough (Dolby Atmos TrueHD, E-AC3, DTS-HD MA, DTS:X)
-      ao=wasapi
-      audio-exclusive=yes
-      audio-spdif=ac3,eac3,truehd,dts,dts-hd
-      audio-channels=7.1,5.1,stereo
-
-api_contracts:
-  rest_endpoints:
-    - method: "GET"
-      path: "/api/v1/state"
-      description: "Returns full system state (active_app, media_state, vpn_state, ambilight_state, cec_tv_power)"
-      response_schema:
-        active_app: "launcher | youtube | jellyfin"
-        tv_cec_connected: "boolean"
-        media:
-          state: "idle | playing | paused"
-          title: "string | null"
-          artist_or_series: "string | null"
-          position_sec: "number"
-          duration_sec: "number"
-        vpn:
-          connected: "boolean"
-          provider: "nordvpn"
-          mode: "wireguard_service | nordvpn_cli"
-          country: "string | null"
-          city: "string | null"
-          ip: "string | null"
-          isp: "string | null"
-        ambilight:
-          reachable: "boolean"
-          enabled: "boolean"
-          grabber_active: "boolean"
-          brightness: "number" # 0-100
-          mode: "ambilight | bias_light | effect | off"
-          active_effect: "string | null"
-          color_rgb: "[number, number, number] | null"
-    - method: "POST"
-      path: "/api/v1/apps/launch"
-      body:
-        app: "launcher | youtube | jellyfin"
-      description: "Launches or brings specified fullscreen TV app to foreground"
-    - method: "POST"
-      path: "/api/v1/input/key"
-      body:
-        key: "UP | DOWN | LEFT | RIGHT | ENTER | BACK | HOME | PLAY_PAUSE | STOP | NEXT | PREV | VOL_UP | VOL_DOWN | MUTE | RED | GREEN | YELLOW | BLUE"
-      description: "Injects navigation, media, or LG SIMPLINK color key into active application via Win32 SendInput"
-    - method: "POST"
-      path: "/api/v1/input/text"
-      body:
-        text: "string"
-        submit: "boolean"
-      description: "Injects Unicode text directly into active YouTube/Jellyfin search bar from smartphone keyboard"
-    - method: "POST"
-      path: "/api/v1/vpn/connect"
-      body:
-        country: "Germany | United States | Switzerland | Netherlands | United Kingdom | Austria"
-      description: "Connects NordVPN silently in background without stealing fullscreen window focus"
-    - method: "POST"
-      path: "/api/v1/vpn/disconnect"
-      description: "Disconnects active NordVPN tunnel"
-    - method: "POST"
-      path: "/api/v1/ambilight/state"
-      body:
-        enabled: "boolean?"
-        brightness: "number?" # 0-100
-        mode: "ambilight | bias_light | effect | off?"
-        effect: "string?"
-        color_rgb: "[number, number, number]?"
-      description: "Controls Hyperion.NG / HyperHDR Ambilight state, brightness, screen grabber, or static/effect lighting via JSON-RPC"
-    - method: "POST"
-      path: "/api/v1/system/power"
-      body:
-        action: "suspend | reboot | poweroff | tv_on | tv_standby"
-      description: "Executes Windows power state change or switches LG TV power via HDMI-CEC (and syncs Hyperion LED state)"
-
-  websocket_protocol:
-    endpoint: "ws://<host>:8080/ws"
-    server_to_client_events:
-      - type: "STATE_UPDATED"
-        payload: "Same as GET /api/v1/state"
-    client_to_server_events:
-      - type: "INPUT_KEY"
-        payload:
-          key: "string"
-      - type: "INPUT_TEXT"
-        payload:
-          text: "string"
-          submit: "boolean"
-      - type: "LAUNCH_APP"
-        payload:
-          app: "launcher | youtube | jellyfin"
-      - type: "VPN_ACTION"
-        payload:
-          action: "connect | disconnect"
-          country: "string?"
-      - type: "AMBILIGHT_ACTION"
-        payload:
-          enabled: "boolean?"
-          brightness: "number?"
-          mode: "ambilight | bias_light | effect | off?"
-          effect: "string?"
-          color_rgb: "[number, number, number]?"
-
-  home_assistant_mqtt_discovery:
-    discovery_prefix: "homeassistant"
-    node_id: "qouchpotato_win11"
-    availability_topic: "qouchpotato/status"
-    entities:
-      - component: "media_player"
-        object_id: "player"
-        name: "QouchPotato"
-        features:
-          - "play"
-          - "pause"
-          - "stop"
-          - "next_track"
-          - "previous_track"
-          - "volume_set"
-          - "volume_mute"
-          - "select_source"
-          - "turn_off"
-        source_list:
-          - "Launcher"
-          - "YouTube"
-          - "Jellyfin"
-      - component: "select"
-        object_id: "active_app"
-        name: "QouchPotato Active App"
-        options:
-          - "launcher"
-          - "youtube"
-          - "jellyfin"
-        state_topic: "qouchpotato/app/state"
-        command_topic: "qouchpotato/app/set"
-      - component: "switch"
-        object_id: "nordvpn"
-        name: "QouchPotato NordVPN"
-        state_topic: "qouchpotato/vpn/connected"
-        command_topic: "qouchpotato/vpn/set"
-      - component: "select"
-        object_id: "nordvpn_country"
-        name: "QouchPotato NordVPN Country"
-        options:
-          - "Germany"
-          - "United States"
-          - "Switzerland"
-          - "Netherlands"
-          - "United Kingdom"
-          - "Austria"
-        state_topic: "qouchpotato/vpn/country"
-        command_topic: "qouchpotato/vpn/country/set"
-      - component: "sensor"
-        object_id: "nordvpn_ip"
-        name: "QouchPotato Public IP"
-        state_topic: "qouchpotato/vpn/ip"
-      - component: "light"
-        object_id: "ambilight"
-        name: "QouchPotato Ambilight (Hyperion)"
-        schema: "json"
-        brightness: true
-        brightness_scale: 100
-        effect: true
-        effect_list:
-          - "Ambilight (Screen Grabber)"
-          - "Cinema Bias Light"
-          - "Knight Rider"
-          - "Rainbow Swirl"
-        state_topic: "qouchpotato/ambilight/state"
-        command_topic: "qouchpotato/ambilight/set"
-      - component: "button"
-        object_id: "key_home"
-        name: "QouchPotato Home Button"
-        command_topic: "qouchpotato/input/key"
-        payload_press: "HOME"
-
-remote_input_mappings:
-  bluetooth_hid_and_lg_simplink_cec:
-    global_intercept_keys:
-      VK_BROWSER_HOME: "ACTION_SWITCH_TO_LAUNCHER"
-      VK_F12: "ACTION_SWITCH_TO_LAUNCHER"
-      VK_F10: "ACTION_TOGGLE_AMBILIGHT"
-      CEC_USER_CONTROL_ROOT_MENU: "ACTION_SWITCH_TO_LAUNCHER"
-      CEC_USER_CONTROL_F1_BLUE: "ACTION_TOGGLE_VPN_OVERLAY"
-      CEC_USER_CONTROL_F2_RED: "ACTION_LAUNCH_YOUTUBE"
-      CEC_USER_CONTROL_F3_GREEN: "ACTION_LAUNCH_JELLYFIN"
-      CEC_USER_CONTROL_F4_YELLOW: "ACTION_TOGGLE_AMBILIGHT"
-    navigation_and_media_keys:
-      CEC_USER_CONTROL_UP: "VK_UP"
-      CEC_USER_CONTROL_DOWN: "VK_DOWN"
-      CEC_USER_CONTROL_LEFT: "VK_LEFT"
-      CEC_USER_CONTROL_RIGHT: "VK_RIGHT"
-      CEC_USER_CONTROL_SELECT: "VK_RETURN"
-      CEC_USER_CONTROL_EXIT: "VK_ESCAPE"
-      CEC_USER_CONTROL_AN_RETURN: "VK_ESCAPE" # LG SIMPLINK 'BACK' button
-      CEC_USER_CONTROL_PLAY: "VK_MEDIA_PLAY_PAUSE"
-      CEC_USER_CONTROL_PAUSE: "VK_MEDIA_PLAY_PAUSE"
-      CEC_USER_CONTROL_STOP: "VK_MEDIA_STOP"
-
-implementation_phases:
-  - phase_id: "PHASE_1_MONOREPO_AND_STATE_CORE"
-    title: "Monorepo Setup, Config Schema & Reactive State Store"
-    agent_instructions:
-      - "Initialize pnpm workspace with packages/daemon (@qouchpotato/daemon), packages/ui-launcher (@qouchpotato/ui-launcher), packages/ui-remote (@qouchpotato/ui-remote)."
-      - "Create typed YAML config loader (config/default.yaml) and reactive state store broadcasting state diffs (including active_app, media, vpn, ambilight, and cec state)."
-    verification_command: "pnpm --filter @qouchpotato/daemon test && pnpm --filter @qouchpotato/daemon build"
-
-  - phase_id: "PHASE_2_WIN32_WINDOW_AND_APP_MANAGER"
-    title: "Windows 11 App Manager (YouTube TV / Jellyfin TV) & Focus Guard"
-    agent_instructions:
-      - "Implement Win32 window controller (FindWindow, SetForegroundWindow, ShowWindow) and process supervisor."
-      - "Implement YouTube TV launcher using Edge/Chromium in Kiosk mode with Smart-TV User-Agent so native Multi-User profile picker and D-Pad navigation work."
-      - "Implement Jellyfin Media Player launcher in --tv --fullscreen mode and provide config/mpv.conf for Intel iGPU D3D11VA, HDR10/DV RPU tonemapping, and WASAPI Exclusive Atmos bitstreaming."
-    verification_command: "pnpm --filter @qouchpotato/daemon test -- --grep 'AppManager'"
-
-  - phase_id: "PHASE_3_BLUETOOTH_AND_LG_SIMPLINK_CEC_INPUT"
-    title: "Win32 Input Router & LG SIMPLINK (HDMI-CEC) Integration"
-    agent_instructions:
-      - "Implement Win32 SendInput adapter for virtual keystrokes (VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE, media keys) and Unicode string typing."
-      - "Implement CecSimplinkService wrapping cec-client (libcec): parse LG Magic Remote button events (including AN_RETURN for Back and Red/Green/Yellow/Blue color buttons for YouTube, Jellyfin, Hyperion Ambilight toggle, and NordVPN overlay) and TV power standby/wake events."
-    verification_command: "pnpm --filter @qouchpotato/daemon test -- --grep 'Input|Cec'"
-
-  - phase_id: "PHASE_4_NORDVPN_AND_HYPERION_AMBILIGHT_SERVICES"
-    title: "NordVPN Windows Controller & Hyperion (Ambilight) JSON-RPC Integration"
-    agent_instructions:
-      - "Implement NordVpnService for Windows 11 supporting both Silent WireGuard Tunnel Service (nordlynx-<country>.conf with AllowedIPs excluding RFC1918 LAN subnets) and NordVPN.exe -c -g '<Country>' CLI with automatic foreground focus restoration."
-      - "Implement HyperionAmbilightService communicating with Hyperion.NG / HyperHDR JSON-RPC API (http://<host>:8090/json-rpc, with optional Bearer token): support serverinfo polling, componentstate toggling (ALL, LEDDEVICE, GRABBER), brightness adjustment (0-100), clear/color/effect commands, and auto-sync hooks (turn off LEDs on CEC TV standby, turn on when media playback starts)."
-    verification_command: "pnpm --filter @qouchpotato/daemon test -- --grep 'NordVpn|Hyperion'"
-
-  - phase_id: "PHASE_5_HOME_ASSISTANT_MQTT_AND_API"
-    title: "REST/WebSocket API & Home Assistant MQTT Auto-Discovery"
-    agent_instructions:
-      - "Implement Fastify REST routes (/api/v1/* including /api/v1/ambilight/state) and WebSocket server (/ws)."
-      - "Implement Home Assistant MQTT Auto-Discovery registering media_player, active_app select, NordVPN switch & country select, public IP sensor, Hyperion Ambilight JSON light entity (with brightness & effect selection), and remote key buttons."
-    verification_command: "pnpm --filter @qouchpotato/daemon test -- --grep 'Api|Mqtt'"
-
-  - phase_id: "PHASE_6_10FOOT_LAUNCHER_AND_MOBILE_PWA"
-    title: "10-Foot TV Launcher UI & Smartphone Companion Remote PWA"
-    agent_instructions:
-      - "Build packages/ui-launcher: 4K 10-foot TV UI with spatial D-Pad navigation, App Tiles (YouTube, Jellyfin), NordVPN Quick-Switch Drawer, Hyperion Ambilight Toggle & Brightness/Mode Pill, SIMPLINK color-button legend (Red=YouTube, Green=Jellyfin, Yellow=Ambilight, Blue=VPN), and QR code to open the Mobile Remote PWA."
-      - "Build packages/ui-remote: Mobile Companion PWA served at /remote with D-Pad, swipe touchpad, direct mobile keyboard text sender, app switcher, NordVPN country selector, and Hyperion Ambilight toggle/brightness slider/mode selector."
-    verification_command: "pnpm --filter @qouchpotato/ui-launcher build && pnpm --filter @qouchpotato/ui-remote build"
-
-  - phase_id: "PHASE_7_WINDOWS_11_APPLIANCE_SCRIPTS"
-    title: "Windows 11 Appliance Provisioning Scripts"
-    agent_instructions:
-      - "Create deploy/windows/setup-appliance.ps1 to configure Windows AutoLogon, deploy mpv.conf to %LOCALAPPDATA%\\JellyfinMediaPlayer, configure Windows Firewall LAN rules for port 8080, and register the QouchPotato Daemon (and local Hyperion/HyperHDR startup if installed locally) in Windows Task Scheduler at logon."
-    verification_command: 'pwsh -NoProfile -Command "Get-Command -Syntax ./deploy/windows/setup-appliance.ps1" || true'
+milestones:
+  - { id: M0, title: Public repository and secure defaults, code: done, acceptance: open }
+  - { id: M1, title: "Installer, broker, self-update, HACS", code: done, acceptance: open }
+  - { id: M2, title: "Dashboard, Jellyfin, Steam, HTTPS", code: done, acceptance: open }
+  - { id: M2c, title: Trailers and cinema mode, code: done, acceptance: open }
+  - { id: M3, title: Photos and screensaver, code: done, acceptance: open }
+  - { id: M4, title: Music and audio arbitration, code: done, acceptance: open }
+  - { id: M5, title: Twitch, code: done, acceptance: open }
+  - { id: M6, title: End-to-end tests and documentation, code: done, acceptance: open }

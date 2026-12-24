@@ -292,7 +292,7 @@ interface KoffiModule {
 
 /**
  * Creates the real `SendInput` binding via `koffi`. `koffi` is loaded lazily and only on
- * Windows. Install it on the target machine with `pnpm add koffi`.
+ * Windows.
  */
 export function createKoffiWin32InputApi(
   platform: NodeJS.Platform = process.platform,
@@ -307,7 +307,7 @@ export function createKoffiWin32InputApi(
     koffi = loadKoffi();
   } catch (err) {
     throw new Error(
-      `Optional dependency "koffi" could not be loaded; install it with "pnpm add koffi": ${(err as Error).message}`,
+      `"koffi" could not be loaded; reinstall QouchPotato or run "pnpm install": ${(err as Error).message}`,
     );
   }
   const user32 = koffi.load("user32.dll");
@@ -505,8 +505,7 @@ export function encodeHotkeyMessage(msg: HotkeyMessage, pointerSize: 4 | 8 = 8):
 }
 
 /**
- * Creates the real hotkey binding via `koffi` (lazily loaded, Windows only, no package.json dependency).
- * Install it on the target machine with `pnpm add koffi`.
+ * Creates the real hotkey binding via `koffi` (lazily loaded, Windows only).
  */
 export function createKoffiWin32HotkeyApi(
   platform: NodeJS.Platform = process.platform,
@@ -521,7 +520,7 @@ export function createKoffiWin32HotkeyApi(
     koffi = loadKoffi();
   } catch (err) {
     throw new Error(
-      `Optional dependency "koffi" could not be loaded; install it with "pnpm add koffi": ${(err as Error).message}`,
+      `"koffi" could not be loaded; reinstall QouchPotato or run "pnpm install": ${(err as Error).message}`,
     );
   }
   const user32 = koffi.load("user32.dll");

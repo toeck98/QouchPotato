@@ -13,7 +13,7 @@
       e) NordVPN WireGuard  Creates C:\ProgramData\QouchPotato\vpn (+ hints, restricted ACL)
       f) Firewall           Inbound LAN rule for the daemon port (Private profile)
       g) Task Scheduler     'QouchPotato-Daemon' (+ optional Hyperion/HyperHDR) at logon
-      h) -InstallWin32Koffi Adds 'koffi' to @qouchpotato/daemon and rebuilds the workspace
+      h) -InstallWin32Koffi Source checkout only: installs the dependencies (incl. koffi), builds
 
     Administrator rights are required. Instead of a hard '#Requires -RunAsAdministrator'
     (which would make Get-Command -Syntax / -WhatIf dry runs fail for non-elevated users),
@@ -44,7 +44,7 @@
 .PARAMETER HyperionPath
     Optional explicit path to hyperiond.exe or HyperHDR.exe.
 .PARAMETER InstallWin32Koffi
-    Runs 'pnpm --filter @qouchpotato/daemon add koffi' and builds the workspace.
+    Only for a source checkout: runs 'pnpm install' and builds the workspace. Installer and ZIP already contain koffi.
 .PARAMETER Skip*
     Skip the corresponding step (AutoLogon, Taskbar, Hdr, JellyfinConfig, Vpn, Firewall,
     TaskScheduler, Hyperion).
@@ -502,22 +502,20 @@ function Step-InstallKoffi {
     $pnpm = Get-Command pnpm -ErrorAction SilentlyContinue
     if (-not $pnpm) {
         Add-Result $step 'Failed' 'pnpm not found (npm i -g pnpm / corepack enable)'
-        Add-Manual 'Install pnpm, then run: pnpm --filter @qouchpotato/daemon add koffi; pnpm -r build'
+        Add-Manual 'Install pnpm, then run: pnpm install; pnpm -r build'
         return
     }
-    if ($PSCmdlet.ShouldProcess($RepoRoot, 'pnpm install; pnpm --filter @qouchpotato/daemon add koffi; pnpm -r build')) {
+    if ($PSCmdlet.ShouldProcess($RepoRoot, 'pnpm install; pnpm -r build')) {
         Push-Location -LiteralPath $RepoRoot
         try {
             & $pnpm.Source install
             if ($LASTEXITCODE -ne 0) { throw ('pnpm install failed ({0})' -f $LASTEXITCODE) }
-            & $pnpm.Source --filter '@qouchpotato/daemon' add koffi
-            if ($LASTEXITCODE -ne 0) { throw ('pnpm add koffi failed ({0})' -f $LASTEXITCODE) }
             & $pnpm.Source -r build
             if ($LASTEXITCODE -ne 0) { throw ('pnpm -r build failed ({0})' -f $LASTEXITCODE) }
         } finally { Pop-Location }
-        Add-Result $step 'Applied' 'koffi added to @qouchpotato/daemon, workspace built'
+        Add-Result $step 'Applied' 'dependencies (incl. koffi) installed, workspace built'
     } else {
-        Add-Result $step 'WhatIf' 'Would install koffi and build'
+        Add-Result $step 'WhatIf' 'Would install the dependencies and build'
     }
 }
 

@@ -30,6 +30,9 @@
     "yaml": "^2.6.0",
     "zod": "^4.6.6"
   },
+  "optionalDependencies": {
+    "koffi": "^3.5.1"
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",

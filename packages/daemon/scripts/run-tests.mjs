@@ -1,4 +1,4 @@
-// Test-Wrapper: übersetzt `--grep <pattern>` (wie in AGENT_PLAN.yaml verwendet)
+// Test-Wrapper: übersetzt `--grep <pattern>`
 // in vitests `-t <pattern>` und ignoriert ein von pnpm durchgereichtes `--`.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";

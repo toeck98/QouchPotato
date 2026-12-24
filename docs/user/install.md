@@ -9,15 +9,15 @@
 `QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden. Der Installer
 bringt Node.js mit und fragt nach der Art:
 
-|                       | Nur für mich                                               | Für alle Benutzer                                        |
-| --------------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
-| Adminrechte           | nein                                                       | ja, bei Installation und Deinstallation                  |
-| Programm              | `%LOCALAPPDATA%\Programs\QouchPotato`                      | `%ProgramFiles%\QouchPotato`                             |
-| Daten                 | `%LOCALAPPDATA%\QouchPotato`                               | `%ProgramData%\QouchPotato`                              |
-| Start                 | bei deiner Anmeldung                                       | bei jeder Anmeldung                                      |
-| Handy und HA im LAN   | Windows-Firewall selbst freigeben                          | Regel für Port 8080 wird angelegt (nur Privat/Domäne)    |
-| VPN über WireGuard    | nein, nur über die NordVPN-App                             | ja, über den Dienst `QouchPotatoBroker`                  |
-| Schalter              | `/CURRENTUSER`                                             | `/ALLUSERS`                                              |
+|                     | Nur für mich                          | Für alle Benutzer                                     |
+| ------------------- | ------------------------------------- | ----------------------------------------------------- |
+| Adminrechte         | nein                                  | ja, bei Installation und Deinstallation               |
+| Programm            | `%LOCALAPPDATA%\Programs\QouchPotato` | `%ProgramFiles%\QouchPotato`                          |
+| Daten               | `%LOCALAPPDATA%\QouchPotato`          | `%ProgramData%\QouchPotato`                           |
+| Start               | bei deiner Anmeldung                  | bei jeder Anmeldung                                   |
+| Handy und HA im LAN | Windows-Firewall selbst freigeben     | Regel für Port 8080 wird angelegt (nur Privat/Domäne) |
+| VPN über WireGuard  | nein, nur über die NordVPN-App        | ja, über den Dienst `QouchPotatoBroker`               |
+| Schalter            | `/CURRENTUSER`                        | `/ALLUSERS`                                           |
 
 **Empfehlung:** „Für alle Benutzer“ für einen PC, der nur am Fernseher hängt. „Nur für mich“ zum Ausprobieren.
 
@@ -74,8 +74,8 @@ Menünamen können je nach Modell abweichen.
 
 ### Portables ZIP
 
-`QouchPotato-X.Y.Z-win-x64.zip` entpacken und `.\node.exe packages\daemon\dist\main.js` starten. Es gibt keinen Autostart,
-keinen Dienst und kein Self-Update.
+`QouchPotato-X.Y.Z-win-x64.zip` entpacken und `.\node.exe packages\daemon\dist\main.js` starten. Autostart und
+Dienst gibt es dabei nicht, neue Versionen entpackst du selbst.
 
 ### Reparieren und entfernen
 
@@ -97,14 +97,14 @@ keinen Dienst und kein Self-Update.
 Download `QouchPotato-Setup-X.Y.Z-x64.exe` from the [releases](https://github.com/toeck98/QouchPotato/releases); Node.js is
 included.
 
-|                      | Just me                                         | All users                                               |
-| -------------------- | ----------------------------------------------- | ------------------------------------------------------- |
-| Admin rights         | no                                              | yes, for installing and uninstalling                    |
-| Program              | `%LOCALAPPDATA%\Programs\QouchPotato`           | `%ProgramFiles%\QouchPotato`                            |
-| Data                 | `%LOCALAPPDATA%\QouchPotato`                    | `%ProgramData%\QouchPotato`                             |
-| Phone and HA         | open TCP port 8080 in the Windows firewall      | firewall rule is created (private/domain networks only) |
-| VPN via WireGuard    | no, NordVPN app only                            | yes, through the `QouchPotatoBroker` service            |
-| Switch               | `/CURRENTUSER`                                  | `/ALLUSERS`                                             |
+|                   | Just me                                    | All users                                               |
+| ----------------- | ------------------------------------------ | ------------------------------------------------------- |
+| Admin rights      | no                                         | yes, for installing and uninstalling                    |
+| Program           | `%LOCALAPPDATA%\Programs\QouchPotato`      | `%ProgramFiles%\QouchPotato`                            |
+| Data              | `%LOCALAPPDATA%\QouchPotato`               | `%ProgramData%\QouchPotato`                             |
+| Phone and HA      | open TCP port 8080 in the Windows firewall | firewall rule is created (private/domain networks only) |
+| VPN via WireGuard | no, NordVPN app only                       | yes, through the `QouchPotatoBroker` service            |
+| Switch            | `/CURRENTUSER`                             | `/ALLUSERS`                                             |
 
 Choose "All users" for a PC that only drives the TV. The daemon itself never runs with admin rights; the launcher lists what
 works on your PC under "System → Funktionen".

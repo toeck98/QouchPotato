@@ -9,11 +9,11 @@ Alle Pfade gelten für `http://<htpc>:8080`. Anfragen und Antworten sind JSON, F
 
 Token als `Authorization: Bearer <token>` oder `X-API-Token: <token>` senden, am WebSocket auch als `/ws?token=<token>`.
 
-| Rolle    | Wer                                    | Token                                                            |
-| -------- | -------------------------------------- | ---------------------------------------------------------------- |
-| `master` | Launcher, eigene Skripte               | API-Token des HTPC, darf alles                                   |
-| `device` | Handy                                  | entsteht beim Koppeln, einzeln widerrufbar                       |
-| `ha`     | Home Assistant                         | entsteht beim Koppeln, einzeln widerrufbar                       |
+| Rolle    | Wer                      | Token                                      |
+| -------- | ------------------------ | ------------------------------------------ |
+| `master` | Launcher, eigene Skripte | API-Token des HTPC, darf alles             |
+| `device` | Handy                    | entsteht beim Koppeln, einzeln widerrufbar |
+| `ha`     | Home Assistant           | entsteht beim Koppeln, einzeln widerrufbar |
 
 Die Spalten **Handy** und **HA** zeigen, was diese Rollen dürfen; `master` darf immer. Fehlt das Recht, antwortet der
 Daemon mit 403.
@@ -27,123 +27,123 @@ Ohne Token erreichbar sind nur:
 
 ## Zustand und System
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| GET | `/api/v1/state` | Gesamter Zustand | ✓ | ✓ |
-| GET | `/api/v1/capabilities` | Version, Installationsart, `instance_id` und was hier wirklich funktioniert | ✓ | ✓ |
-| GET | `/api/v1/diagnostics` | Diagnose ohne Secrets | – | ✓ |
-| GET | `/api/v1/settings` | Einstellungen lesen | ✓ | ✓ |
-| PATCH | `/api/v1/settings` | Einstellungen ändern, nur die genannten Felder | – | – |
-| POST | `/api/v1/system/power` | TV an/Standby, Energiesparen, Neustart, Herunterfahren | ✓ | ✓ |
-| POST | `/api/v1/activity/manual-inhibitor` | Bildschirmschoner und automatische Updates sperren oder freigeben | ✓ | ✓ |
+| Methode | Pfad                                | Zweck                                                                       | Handy | HA  |
+| ------- | ----------------------------------- | --------------------------------------------------------------------------- | :---: | :-: |
+| GET     | `/api/v1/state`                     | Gesamter Zustand                                                            |   ✓   |  ✓  |
+| GET     | `/api/v1/capabilities`              | Version, Installationsart, `instance_id` und was hier wirklich funktioniert |   ✓   |  ✓  |
+| GET     | `/api/v1/diagnostics`               | Diagnose ohne Secrets                                                       |   –   |  ✓  |
+| GET     | `/api/v1/settings`                  | Einstellungen lesen                                                         |   ✓   |  ✓  |
+| PATCH   | `/api/v1/settings`                  | Einstellungen ändern, nur die genannten Felder                              |   –   |  –  |
+| POST    | `/api/v1/system/power`              | TV an/Standby, Energiesparen, Neustart, Herunterfahren                      |   ✓   |  ✓  |
+| POST    | `/api/v1/activity/manual-inhibitor` | Bildschirmschoner und automatische Updates sperren oder freigeben           |   ✓   |  ✓  |
 
 ## Apps, Eingaben, Wiedergabe
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| POST | `/api/v1/apps/launch` | App starten oder nach vorn holen | ✓ | ✓ |
-| POST | `/api/v1/input/key` | Taste senden | ✓ | ✓ |
-| POST | `/api/v1/input/text` | Text tippen | ✓ | ✓ |
-| POST | `/api/v1/media/transport` | Wiedergabe steuern | ✓ | ✓ |
-| GET | `/api/v1/player/tracks` | Ton- und Untertitelspuren des eingebauten Players | ✓ | ✓ |
-| POST | `/api/v1/player/tracks` | Spur wählen | ✓ | ✓ |
+| Methode | Pfad                      | Zweck                                             | Handy | HA  |
+| ------- | ------------------------- | ------------------------------------------------- | :---: | :-: |
+| POST    | `/api/v1/apps/launch`     | App starten oder nach vorn holen                  |   ✓   |  ✓  |
+| POST    | `/api/v1/input/key`       | Taste senden                                      |   ✓   |  ✓  |
+| POST    | `/api/v1/input/text`      | Text tippen                                       |   ✓   |  ✓  |
+| POST    | `/api/v1/media/transport` | Wiedergabe steuern                                |   ✓   |  ✓  |
+| GET     | `/api/v1/player/tracks`   | Ton- und Untertitelspuren des eingebauten Players |   ✓   |  ✓  |
+| POST    | `/api/v1/player/tracks`   | Spur wählen                                       |   ✓   |  ✓  |
 
 ## Mediathek und Konten
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| GET | `/api/v1/catalog/:section` | Reihen eines Bereichs | ✓ | ✓ |
-| GET | `/api/v1/catalog/item/:id` | Details eines Eintrags | ✓ | ✓ |
-| POST | `/api/v1/catalog/play` | Eintrag abspielen; das Konto wählt der Daemon, wenn keines genannt ist | ✓ | ✓ |
-| GET | `/api/v1/jellyfin/profiles` | Jellyfin-Konten | ✓ | ✓ |
-| POST | `/api/v1/jellyfin/profiles/quickconnect` | Konto per Quick Connect hinzufügen | ✓ | – |
-| GET | `/api/v1/jellyfin/profiles/quickconnect/:sessionId` | Stand der Quick-Connect-Anmeldung | ✓ | – |
-| POST | `/api/v1/jellyfin/profiles/login` | Konto mit Passwort hinzufügen | ✓ | – |
-| POST | `/api/v1/jellyfin/profiles/active` | Zuschauer wechseln | ✓ | ✓ |
-| PATCH | `/api/v1/jellyfin/profiles/:id` | Konto ändern | – | – |
-| DELETE | `/api/v1/jellyfin/profiles/:id` | Konto entfernen | – | – |
-| POST | `/api/v1/jellyfin/app-launch` | Jellyfin-App mit einem Konto starten | ✓ | ✓ |
-| POST | `/api/v1/steam/switch-account` | Steam-Konto wechseln | ✓ | ✓ |
-| POST | `/api/v1/steam/switch-account/cancel` | Wechsel abbrechen | ✓ | ✓ |
+| Methode | Pfad                                                | Zweck                                                                  | Handy | HA  |
+| ------- | --------------------------------------------------- | ---------------------------------------------------------------------- | :---: | :-: |
+| GET     | `/api/v1/catalog/:section`                          | Reihen eines Bereichs                                                  |   ✓   |  ✓  |
+| GET     | `/api/v1/catalog/item/:id`                          | Details eines Eintrags                                                 |   ✓   |  ✓  |
+| POST    | `/api/v1/catalog/play`                              | Eintrag abspielen; das Konto wählt der Daemon, wenn keines genannt ist |   ✓   |  ✓  |
+| GET     | `/api/v1/jellyfin/profiles`                         | Jellyfin-Konten                                                        |   ✓   |  ✓  |
+| POST    | `/api/v1/jellyfin/profiles/quickconnect`            | Konto per Quick Connect hinzufügen                                     |   ✓   |  –  |
+| GET     | `/api/v1/jellyfin/profiles/quickconnect/:sessionId` | Stand der Quick-Connect-Anmeldung                                      |   ✓   |  –  |
+| POST    | `/api/v1/jellyfin/profiles/login`                   | Konto mit Passwort hinzufügen                                          |   ✓   |  –  |
+| POST    | `/api/v1/jellyfin/profiles/active`                  | Zuschauer wechseln                                                     |   ✓   |  ✓  |
+| PATCH   | `/api/v1/jellyfin/profiles/:id`                     | Konto ändern                                                           |   –   |  –  |
+| DELETE  | `/api/v1/jellyfin/profiles/:id`                     | Konto entfernen                                                        |   –   |  –  |
+| POST    | `/api/v1/jellyfin/app-launch`                       | Jellyfin-App mit einem Konto starten                                   |   ✓   |  ✓  |
+| POST    | `/api/v1/steam/switch-account`                      | Steam-Konto wechseln                                                   |   ✓   |  ✓  |
+| POST    | `/api/v1/steam/switch-account/cancel`               | Wechsel abbrechen                                                      |   ✓   |  ✓  |
 
 ## Trailer
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| GET | `/api/v1/trailers/item/:id` | Gefundene Trailer eines Titels | ✓ | ✓ |
-| POST | `/api/v1/trailers/override` | Anderen Trailer festlegen | ✓ | ✓ |
-| POST | `/api/v1/trailers/sync` | Downloads anhalten, fortsetzen, Cache leeren | ✓ | ✓ |
-| POST | `/api/v1/trailers/preview` | Trailer der ausgewählten Karte anfordern | – | – |
-| POST | `/api/v1/trailers/state` | Der Launcher meldet, was läuft | – | – |
-| POST | `/api/v1/trailers/error` | Der Launcher meldet eine defekte Datei | – | – |
+| Methode | Pfad                        | Zweck                                        | Handy | HA  |
+| ------- | --------------------------- | -------------------------------------------- | :---: | :-: |
+| GET     | `/api/v1/trailers/item/:id` | Gefundene Trailer eines Titels               |   ✓   |  ✓  |
+| POST    | `/api/v1/trailers/override` | Anderen Trailer festlegen                    |   ✓   |  ✓  |
+| POST    | `/api/v1/trailers/sync`     | Downloads anhalten, fortsetzen, Cache leeren |   ✓   |  ✓  |
+| POST    | `/api/v1/trailers/preview`  | Trailer der ausgewählten Karte anfordern     |   –   |  –  |
+| POST    | `/api/v1/trailers/state`    | Der Launcher meldet, was läuft               |   –   |  –  |
+| POST    | `/api/v1/trailers/error`    | Der Launcher meldet eine defekte Datei       |   –   |  –  |
 
 ## Fotos und Bildschirmschoner
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| POST | `/api/v1/ambient` | Bildschirmschoner starten oder beenden | ✓ | ✓ |
-| POST | `/api/v1/ambient/color` | Farbe des aktuellen Fotos für das Ambilight | – | – |
-| GET | `/api/v1/photos/playlist` | Nächste Fotos | – | – |
-| GET | `/api/v1/immich/status` | Verbindung zu Immich | ✓ | – |
-| POST | `/api/v1/immich/connect` | Immich verbinden | – | – |
-| DELETE | `/api/v1/immich/connect` | Verbindung trennen | – | – |
-| GET | `/api/v1/immich/albums` | Alben | ✓ | – |
-| POST | `/api/v1/immich/selection` | Alben auswählen | ✓ | – |
+| Methode | Pfad                       | Zweck                                       | Handy | HA  |
+| ------- | -------------------------- | ------------------------------------------- | :---: | :-: |
+| POST    | `/api/v1/ambient`          | Bildschirmschoner starten oder beenden      |   ✓   |  ✓  |
+| POST    | `/api/v1/ambient/color`    | Farbe des aktuellen Fotos für das Ambilight |   –   |  –  |
+| GET     | `/api/v1/photos/playlist`  | Nächste Fotos                               |   –   |  –  |
+| GET     | `/api/v1/immich/status`    | Verbindung zu Immich                        |   ✓   |  –  |
+| POST    | `/api/v1/immich/connect`   | Immich verbinden                            |   –   |  –  |
+| DELETE  | `/api/v1/immich/connect`   | Verbindung trennen                          |   –   |  –  |
+| GET     | `/api/v1/immich/albums`    | Alben                                       |   ✓   |  –  |
+| POST    | `/api/v1/immich/selection` | Alben auswählen                             |   ✓   |  –  |
 
 ## Musik
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| GET | `/api/v1/music/library` | Favoriten und zuletzt Gehörtes | ✓ | ✓ |
-| GET | `/api/v1/music/search` | Suche | ✓ | ✓ |
-| POST | `/api/v1/music/play` | Titel, Playlist, Album oder Link abspielen | ✓ | ✓ |
-| POST | `/api/v1/music/transport` | Wiedergabe steuern | ✓ | ✓ |
-| POST | `/api/v1/music/volume` | Lautstärke | ✓ | ✓ |
-| POST | `/api/v1/music/mode` | Zufall und Wiederholen | ✓ | ✓ |
-| PUT | `/api/v1/music/favorites` | Favoriten ändern | ✓ | ✓ |
-| POST | `/api/v1/music/setup` | Pear Desktop verbinden | – | – |
+| Methode | Pfad                      | Zweck                                      | Handy | HA  |
+| ------- | ------------------------- | ------------------------------------------ | :---: | :-: |
+| GET     | `/api/v1/music/library`   | Favoriten und zuletzt Gehörtes             |   ✓   |  ✓  |
+| GET     | `/api/v1/music/search`    | Suche                                      |   ✓   |  ✓  |
+| POST    | `/api/v1/music/play`      | Titel, Playlist, Album oder Link abspielen |   ✓   |  ✓  |
+| POST    | `/api/v1/music/transport` | Wiedergabe steuern                         |   ✓   |  ✓  |
+| POST    | `/api/v1/music/volume`    | Lautstärke                                 |   ✓   |  ✓  |
+| POST    | `/api/v1/music/mode`      | Zufall und Wiederholen                     |   ✓   |  ✓  |
+| PUT     | `/api/v1/music/favorites` | Favoriten ändern                           |   ✓   |  ✓  |
+| POST    | `/api/v1/music/setup`     | Pear Desktop verbinden                     |   –   |  –  |
 
 ## Twitch
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| GET | `/api/v1/twitch/auth` | Stand der Anmeldung | ✓ | – |
-| POST | `/api/v1/twitch/auth/device` | Anmeldung mit Gerätecode beginnen | ✓ | – |
-| DELETE | `/api/v1/twitch/auth/device` | Laufende Anmeldung abbrechen | ✓ | – |
-| DELETE | `/api/v1/twitch/auth` | Abmelden | – | – |
-| POST | `/api/v1/twitch/chat` | Chat ein- oder ausblenden | ✓ | ✓ |
+| Methode | Pfad                         | Zweck                             | Handy | HA  |
+| ------- | ---------------------------- | --------------------------------- | :---: | :-: |
+| GET     | `/api/v1/twitch/auth`        | Stand der Anmeldung               |   ✓   |  –  |
+| POST    | `/api/v1/twitch/auth/device` | Anmeldung mit Gerätecode beginnen |   ✓   |  –  |
+| DELETE  | `/api/v1/twitch/auth/device` | Laufende Anmeldung abbrechen      |   ✓   |  –  |
+| DELETE  | `/api/v1/twitch/auth`        | Abmelden                          |   –   |  –  |
+| POST    | `/api/v1/twitch/chat`        | Chat ein- oder ausblenden         |   ✓   |  ✓  |
 
 ## Ambilight, VPN, Bluetooth
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| POST | `/api/v1/ambilight/state` | Ambilight schalten, Helligkeit, Modus, Effekt | ✓ | ✓ |
-| POST | `/api/v1/vpn/connect` | VPN mit einem Land verbinden | ✓ | ✓ |
-| POST | `/api/v1/vpn/disconnect` | VPN trennen | ✓ | ✓ |
-| GET | `/api/v1/bluetooth/devices` | Geräte | ✓ | – |
-| POST | `/api/v1/bluetooth/observe` | Geräteliste aktuell halten, solange sie sichtbar ist | ✓ | – |
-| POST | `/api/v1/bluetooth/scan` | Geräte suchen | ✓ | – |
-| POST | `/api/v1/bluetooth/pair` | Koppeln | ✓ | – |
-| POST | `/api/v1/bluetooth/connect` | Verbinden | ✓ | – |
-| POST | `/api/v1/bluetooth/disconnect` | Trennen | ✓ | – |
-| POST | `/api/v1/bluetooth/remove` | Entfernen | ✓ | – |
+| Methode | Pfad                           | Zweck                                                | Handy | HA  |
+| ------- | ------------------------------ | ---------------------------------------------------- | :---: | :-: |
+| POST    | `/api/v1/ambilight/state`      | Ambilight schalten, Helligkeit, Modus, Effekt        |   ✓   |  ✓  |
+| POST    | `/api/v1/vpn/connect`          | VPN mit einem Land verbinden                         |   ✓   |  ✓  |
+| POST    | `/api/v1/vpn/disconnect`       | VPN trennen                                          |   ✓   |  ✓  |
+| GET     | `/api/v1/bluetooth/devices`    | Geräte                                               |   ✓   |  –  |
+| POST    | `/api/v1/bluetooth/observe`    | Geräteliste aktuell halten, solange sie sichtbar ist |   ✓   |  –  |
+| POST    | `/api/v1/bluetooth/scan`       | Geräte suchen                                        |   ✓   |  –  |
+| POST    | `/api/v1/bluetooth/pair`       | Koppeln                                              |   ✓   |  –  |
+| POST    | `/api/v1/bluetooth/connect`    | Verbinden                                            |   ✓   |  –  |
+| POST    | `/api/v1/bluetooth/disconnect` | Trennen                                              |   ✓   |  –  |
+| POST    | `/api/v1/bluetooth/remove`     | Entfernen                                            |   ✓   |  –  |
 
 ## Updates
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| GET | `/api/v1/updates/status` | Stand | ✓ | ✓ |
-| POST | `/api/v1/updates/check` | Jetzt suchen, höchstens einmal pro Minute | ✓ | ✓ |
-| POST | `/api/v1/updates/install` | Installieren; vom Handy und aus Home Assistant erst, wenn nichts läuft | ✓ | ✓ |
-| POST | `/api/v1/updates/cancel` | Wartendes Update abbrechen | ✓ | ✓ |
+| Methode | Pfad                      | Zweck                                                                  | Handy | HA  |
+| ------- | ------------------------- | ---------------------------------------------------------------------- | :---: | :-: |
+| GET     | `/api/v1/updates/status`  | Stand                                                                  |   ✓   |  ✓  |
+| POST    | `/api/v1/updates/check`   | Jetzt suchen, höchstens einmal pro Minute                              |   ✓   |  ✓  |
+| POST    | `/api/v1/updates/install` | Installieren; vom Handy und aus Home Assistant erst, wenn nichts läuft |   ✓   |  ✓  |
+| POST    | `/api/v1/updates/cancel`  | Wartendes Update abbrechen                                             |   ✓   |  ✓  |
 
 ## Geräte koppeln
 
-| Methode | Pfad | Zweck | Handy | HA |
-| --- | --- | --- | :-: | :-: |
-| POST | `/api/v1/pairing/start` | Code erzeugen | – | – |
-| GET | `/api/v1/pairing/devices` | Gekoppelte Geräte | – | – |
-| DELETE | `/api/v1/pairing/devices/:id` | Gerät entfernen, sein Token ist sofort ungültig | – | – |
+| Methode | Pfad                          | Zweck                                           | Handy | HA  |
+| ------- | ----------------------------- | ----------------------------------------------- | :---: | :-: |
+| POST    | `/api/v1/pairing/start`       | Code erzeugen                                   |   –   |  –  |
+| GET     | `/api/v1/pairing/devices`     | Gekoppelte Geräte                               |   –   |  –  |
+| DELETE  | `/api/v1/pairing/devices/:id` | Gerät entfernen, sein Token ist sofort ungültig |   –   |  –  |
 
 ## WebSocket
 

@@ -1,5 +1,5 @@
 # QouchPotato – Standard-Konfiguration (Windows 11 HomeTheater Appliance)
-# Quelle der Wahrheit: AGENT_PLAN.yaml. Eigene Werte per Override-Datei setzen
+# Diese Datei nicht ändern, Updates überschreiben sie. Eigene Werte per Override-Datei setzen
 # (siehe loadConfig({ path }) bzw. Umgebungsvariable QOUCHPOTATO_CONFIG).
 
 # ---------------------------------------------------------------------------

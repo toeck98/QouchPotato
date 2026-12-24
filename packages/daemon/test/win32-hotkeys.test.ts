@@ -325,12 +325,12 @@ describe("createKoffiWin32HotkeyApi", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
-  it("explains how to install koffi when it is missing", () => {
+  it("explains what to do when koffi is missing", () => {
     expect(() =>
       createKoffiWin32HotkeyApi("win32", () => {
         throw new Error("Cannot find module 'koffi'");
       }),
-    ).toThrow(/pnpm add koffi.*Cannot find module/);
+    ).toThrow(/koffi.*reinstall.*Cannot find module/);
   });
 
   it("binds RegisterHotKey / UnregisterHotKey / PeekMessageW with Win32 BOOL (int) results", () => {
