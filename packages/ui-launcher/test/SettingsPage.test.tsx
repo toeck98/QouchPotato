@@ -55,6 +55,9 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("region", { name: /Updates/ })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Funktionen" })).toBeInTheDocument();
     expect(screen.getByTestId("install-mode")).toHaveTextContent("System-Modus · v0.3.0");
+    expect(
+      screen.getByText("This product uses the TMDB API but is not endorsed or certified by TMDB."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
   });
 
