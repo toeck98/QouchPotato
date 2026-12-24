@@ -156,7 +156,7 @@ export function DetailsPage({
         <BackdropStage image={backdropOf(item)}>
           {trailers && <TrailerLayer itemId={item.id} session={trailers} />}
         </BackdropStage>
-        <div className="qp-page relative z-10 flex min-h-0 flex-1 flex-col justify-between gap-[2rem]">
+        <div className="qp-page qp-chrome relative z-10 flex min-h-0 flex-1 flex-col justify-between gap-[2rem]">
           <div className="flex">
             <Focusable
               focusKey="DETAILS_BACK"

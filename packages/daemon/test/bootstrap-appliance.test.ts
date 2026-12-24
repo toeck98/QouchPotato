@@ -473,6 +473,19 @@ describe("createDaemon: blue key → VPN overlay in the launcher", () => {
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("socket exploded"));
   });
 
+  it("input from elsewhere brings the menu of the launcher back, but only from cinema mode", () => {
+    const { d } = make({ autoLaunch: false });
+    const broadcast = vi.spyOn(d.api, "broadcastUiCommand");
+    const preview = { item_id: "jellyfin:1", muted: true, since: "2026-01-01T00:00:00.000Z" };
+    d.state.setPreview({ ...preview, phase: "playing" });
+    d.activity.recordActivity("api");
+    d.state.setPreview({ ...preview, phase: "cinema" });
+    d.activity.recordActivity("ui");
+    expect(broadcast).not.toHaveBeenCalled();
+    d.activity.recordActivity("api");
+    expect(broadcast.mock.calls).toEqual([["UI_REVEAL"]]);
+  });
+
   it("ACTION_SWITCH_TO_LAUNCHER does not toggle the overlay", async () => {
     const { d } = make({ autoLaunch: false });
     vi.spyOn(d.appManager, "launch").mockResolvedValue({

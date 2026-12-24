@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { releasePreviews } from "../src/App";
 import { probeCodecs, releaseMedia, TrailerPlayer, type TrailerPlayerPhase } from "../src/trailer-player";
@@ -161,6 +161,7 @@ describe("Launcher App: trailers", () => {
   let fakes: ReturnType<typeof installDaemonFakes>;
   /** Answers of `POST /api/v1/trailers/preview` by item. */
   let answers: Record<string, unknown>;
+  let idleSeconds = 600;
   const calls: { path: string; body: any }[] = [];
   const trailer = (key: string, has_audio = true) => ({
     ok: true,
@@ -184,10 +185,16 @@ describe("Launcher App: trailers", () => {
     const catalog = installCatalogRoutes(fakes);
     const items = [makeItem("1", { actions: ["play", "details"] }), makeItem("2")];
     catalog.sections.home = [makeRow("latest", items)];
-    catalog.settings = {
-      ...makeSettings(),
-      trailers: { enabled: true, start_muted: true, debounce_ms: 20 },
-    } as typeof catalog.settings;
+    idleSeconds = 600;
+    const trailers = {
+      enabled: true,
+      start_muted: true,
+      debounce_ms: 20,
+      get cinema_idle_s() {
+        return idleSeconds;
+      },
+    };
+    catalog.settings = { ...makeSettings(), trailers } as typeof catalog.settings;
     answers = { "jellyfin:1": trailer("yt-one-00000000"), "jellyfin:2": { ok: true, status: "pending" } };
     const base = globalThis.fetch;
     vi.stubGlobal(
@@ -313,6 +320,84 @@ describe("Launcher App: trailers", () => {
     await screen.findByTestId("details-page");
     // One video at most.
     expect(screen.getByTestId("details-page")).toContainElement(video());
+  });
+
+  describe("cinema mode", () => {
+    const root = document.documentElement;
+    const inCinema = () => root.dataset["cinema"] === "on";
+    beforeEach(() => {
+      idleSeconds = 1;
+    });
+    const enter = async () => {
+      await playFirst();
+      await waitFor(() => expect(inCinema()).toBe(true), { timeout: 2500 });
+    };
+
+    it("hides the menu without an input; the next key only brings it back", async () => {
+      await renderLive();
+      await enter();
+      expect(screen.getByTestId("cinema-hint")).toHaveTextContent("Beliebige Taste");
+      await waitFor(() => expect(reports().at(-1)).toEqual({ phase: "cinema", item_id: "jellyfin:1", muted: true }));
+
+      key("ArrowRight", 39);
+      fireEvent.keyUp(window, { key: "ArrowRight", code: "ArrowRight", keyCode: 39 });
+      expect(inCinema()).toBe(false);
+      expect(screen.queryByTestId("cinema-hint")).toBeNull();
+      expect(screen.getByRole("button", { name: /^Film 1/ })).toHaveClass("is-focused");
+      await waitFor(() => expect(reports().at(-1)).toMatchObject({ phase: "playing", item_id: "jellyfin:1" }));
+      key("ArrowRight", 39);
+      await waitFor(() => expect(reports().at(-1)).toMatchObject({ phase: "idle" }));
+    });
+
+    it("shows the menu again when the trailer is over", async () => {
+      await renderLive();
+      await enter();
+      fireEvent.ended(video());
+      expect(inCinema()).toBe(false);
+      key("ArrowRight", 39);
+      await waitFor(() => expect(calls.some((c) => c.body.item_id === "jellyfin:2")).toBe(true));
+    });
+
+    it("comes back on request of the daemon", async () => {
+      await renderLive();
+      await enter();
+      FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "UI_REVEAL" } });
+      await waitFor(() => expect(inCinema()).toBe(false));
+    });
+
+    it("waits while a drawer is open, and never starts with 0 seconds", async () => {
+      await renderLive();
+      await playFirst();
+      key("F4");
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(inCinema()).toBe(false);
+      cleanup();
+      idleSeconds = 0;
+      await renderLive();
+      await playFirst();
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(inCinema()).toBe(false);
+    });
+
+    it("ignores the gamepad button that ended it until it is released", async () => {
+      const buttons = Array.from({ length: 16 }, () => ({ pressed: false }));
+      const pads = [{ connected: true, buttons, axes: [0, 0] }];
+      Object.defineProperty(navigator, "getGamepads", { value: () => pads, configurable: true });
+      try {
+        await renderLive();
+        await enter();
+        buttons[0]!.pressed = true;
+        await waitFor(() => expect(inCinema()).toBe(false));
+        await new Promise((r) => setTimeout(r, 60));
+        expect(screen.queryByTestId("details-page")).toBeNull();
+        buttons[0]!.pressed = false;
+        await new Promise((r) => setTimeout(r, 60));
+        buttons[0]!.pressed = true;
+        await screen.findByTestId("details-page");
+      } finally {
+        delete (navigator as unknown as Record<string, unknown>)["getGamepads"];
+      }
+    });
   });
 
   it("does nothing with a daemon that has no trailers", async () => {

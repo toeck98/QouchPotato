@@ -72,6 +72,8 @@ export interface IdleSource {
 export interface ActivityTrackerOptions {
   /** Clock (default `Date.now`). */
   now?: () => number;
+  /** Every recorded activity (not the polled input of the OS). */
+  onActivity?: (source: ActivitySource) => void;
   /** Windows helper (or anything with `getIdleMs()`); `null`/absent disables OS input polling. */
   idleSource?: IdleSource | null;
   /** OS idle poll interval (default 5 s); `0` disables polling. */
@@ -112,6 +114,7 @@ export class ActivityTracker {
   private readonly setIntervalFn: NonNullable<ActivityTrackerOptions["setInterval"]>;
   private readonly clearIntervalFn: NonNullable<ActivityTrackerOptions["clearInterval"]>;
   private readonly onWarning: ((message: string) => void) | undefined;
+  private readonly onActivity: ((source: ActivitySource) => void) | undefined;
 
   private lastActivityAt: number;
   private lastSource: ActivitySource = "startup";
@@ -135,6 +138,7 @@ export class ActivityTracker {
     this.setIntervalFn = options.setInterval ?? ((fn, ms) => setInterval(fn, ms));
     this.clearIntervalFn = options.clearInterval ?? ((h) => clearInterval(h));
     this.onWarning = options.onWarning;
+    this.onActivity = options.onActivity;
     this.lastActivityAt = this.nowFn();
   }
 
@@ -167,6 +171,7 @@ export class ActivityTracker {
     if (at < this.lastActivityAt) return; // activity never moves backwards
     this.lastActivityAt = at;
     this.lastSource = source;
+    this.onActivity?.(source);
   }
 
   /** One OS idle poll: advances `lastActivityAt` if physical input is newer. Never rejects. */

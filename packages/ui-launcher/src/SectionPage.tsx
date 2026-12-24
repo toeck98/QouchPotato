@@ -201,7 +201,7 @@ export const SectionPage = memo(function SectionPage({
       <BackdropStage image={backdropOf(item)}>
         {trailers && <TrailerLayer itemId={item?.id ?? null} session={trailers} />}
       </BackdropStage>
-      <main ref={ref} aria-busy={loading} className="relative z-10 flex min-h-0 flex-1 flex-col">
+      <main ref={ref} aria-busy={loading} className="qp-chrome relative z-10 flex min-h-0 flex-1 flex-col">
         {chips && (
           <AccountChips
             accounts={accounts}

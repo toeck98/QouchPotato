@@ -279,6 +279,11 @@ export class DaemonClient {
     return this.send({ type: "UI_ACK", request_id: requestId, ...(command ? { command } : {}) });
   }
 
+  /** Somebody uses this UI (resets the idle time of the appliance). `false` if not sent. */
+  reportActivity(): boolean {
+    return this.snapshot.protocol === 2 && this.send({ type: "UI_ACTIVITY" });
+  }
+
   // ---- internals -------------------------------------------------------------------
 
   private update(patch: Partial<DaemonSnapshot>): void {

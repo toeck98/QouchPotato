@@ -116,7 +116,7 @@ export const BackdropStage = memo(function BackdropStage({
         ))}
       </div>
       {children}
-      <div className="qp-backdrop-shade absolute inset-0" />
+      <div className="qp-backdrop-shade qp-chrome absolute inset-0" />
     </div>
   );
 });

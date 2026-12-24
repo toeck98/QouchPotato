@@ -72,7 +72,7 @@ export function StatusStrip({
   const controllers = (bt?.devices ?? []).filter((d) => d.category === "gamepad" && d.connected).length;
   return (
     <FocusContext.Provider value={focusKey}>
-      <footer ref={ref} className="qp-hud qp-page-x relative z-10 flex flex-col gap-[1rem]">
+      <footer ref={ref} className="qp-hud qp-chrome qp-page-x relative z-10 flex flex-col gap-[1rem]">
         <div className="flex items-end justify-between gap-[1.5rem]">
           {media && media.state !== "idle" ? <NowPlaying media={media} /> : <span />}
           <div className="flex flex-wrap items-center justify-end gap-[0.9rem]">

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type DaemonClient, reportPreview, type Settings } from "@qouchpotato/ui-core";
+import { type DaemonClient, type PreviewReport, reportPreview, type Settings } from "@qouchpotato/ui-core";
 import type { TrailerSession, TrailerStatus } from "./TrailerLayer";
 import type { SystemState } from "./types";
+import { type Cinema, useCinema } from "./useCinema";
 
 export interface Trailers {
   /** For the page on screen; `null` = no trailers now. */
@@ -10,6 +11,7 @@ export interface Trailers {
   sound: boolean;
   /** Switches the sound of the running trailer; `false`: there is none, or it is silent anyway. */
   toggleSound: () => boolean;
+  cinema: Cinema;
 }
 
 const usePageVisible = (): boolean => {
@@ -32,8 +34,10 @@ export function useTrailerSession(options: {
   state: SystemState | null;
   /** Something covers the cards. */
   covered: boolean;
+  /** Something is open beside the cards that must not disappear. */
+  busy: boolean;
 }): Trailers {
-  const { client, settings, state, covered } = options;
+  const { client, settings, state, covered, busy } = options;
   const trailers = settings?.trailers;
   const startMuted = trailers?.start_muted ?? true;
   const debounceMs = trailers?.debounce_ms ?? 800;
@@ -54,12 +58,18 @@ export function useTrailerSession(options: {
     [available, inFront, covered, client, debounceMs, sound],
   );
 
-  const phase = status?.phase ?? "idle";
+  const cinema = useCinema({
+    client,
+    playing: session !== null && status?.phase === "playing" && !busy,
+    idleMs: (trailers?.cinema_idle_s ?? 6) * 1000,
+  });
+
+  const phase = cinema.active ? "cinema" : (status?.phase ?? "idle");
   const itemId = phase === "idle" ? null : (status?.itemId ?? null);
   const muted = !(sound && status?.hasAudio === true);
   const reported = useRef("");
   useEffect(() => {
-    const report = { phase, item_id: itemId, muted: phase === "idle" || muted };
+    const report: PreviewReport = { phase, item_id: itemId, muted: phase === "idle" || muted };
     const text = JSON.stringify(report);
     if (text === reported.current || (reported.current === "" && phase === "idle")) return;
     reported.current = text;
@@ -74,5 +84,5 @@ export function useTrailerSession(options: {
     setWanted(!on);
     return true;
   }, []);
-  return { session, status, sound, toggleSound };
+  return { session, status, sound, toggleSound, cinema };
 }

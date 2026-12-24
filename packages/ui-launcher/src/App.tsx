@@ -19,6 +19,7 @@ import {
 } from "@qouchpotato/ui-core";
 import type { LaunchableApp } from "./AppsRow";
 import { BluetoothPage } from "./BluetoothPage";
+import { CinemaHint } from "./CinemaHint";
 import { type NavTarget, primaryAction } from "./catalog-ui";
 import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
@@ -174,7 +175,7 @@ function Banner({ message }: { message: PlayMessage }) {
 
 /** Static elements at the top or bottom edge, moved by the pixel shift. */
 function Hud({ children }: { children: ReactNode }) {
-  return <div className="qp-hud qp-page-x relative z-10 empty:hidden">{children}</div>;
+  return <div className="qp-hud qp-chrome qp-page-x relative z-10 empty:hidden">{children}</div>;
 }
 
 /** Focus container of an open overlay page (fallback when the element to return to is gone). */
@@ -196,6 +197,7 @@ export default function App() {
     onUiCommand: (command) => {
       if (command === "toggle_vpn_overlay") togglePanel("vpn");
       else if (command === "PREVIEW_RELEASE") releasePreviews();
+      else if (command === "UI_REVEAL") trailers.cinema.gate.reveal();
       else if (command === "open_jellyfin_profile_picker") openPicker();
     },
   });
@@ -211,8 +213,6 @@ export default function App() {
   const [message, setMessage] = useState<PlayMessage | null>(null);
   /** A game that needs another Steam account, until the user has decided. */
   const [steamAsk, setSteamAsk] = useState<SteamAsk | null>(null);
-
-  useGamepadNavigation(true);
 
   // `preferredChildFocusKey` makes focusSelf() resolve straight to the YouTube tile (a separate setFocus() before
   // focusSelf() would be pulled back to ROOT's first child again).
@@ -247,7 +247,9 @@ export default function App() {
     settings: settings.settings,
     state,
     covered: modal || pairOpen || pickerOpen || (overlay !== null && !details) || page.name === "settings",
+    busy: panel !== null || message !== null,
   });
+  useGamepadNavigation(trailers.cinema.gate);
   const { toggleSound, sound: trailerOn } = trailers;
   const trailerPlays = trailers.status?.phase === "playing" && trailers.status.hasAudio;
   const musicPlays = state?.media?.state === "playing";
@@ -607,6 +609,7 @@ export default function App() {
         )}
         {steamProgress && <SteamSwitchProgress progress={steamProgress} onCancel={cancelSteamSwitch} />}
 
+        {trailers.cinema.active && <CinemaHint />}
         {/* REST/WebSocket errors and answers of the daemon to „Abspielen“ */}
         {banner && <Banner message={banner} />}
         <UpdateOverlay client={client} />

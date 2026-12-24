@@ -138,7 +138,8 @@ export const trailerSettingsSchema = z
     retention_days: z.number().int().min(1).max(365).default(14),
     start_muted: z.boolean().default(true),
     debounce_ms: z.number().int().min(0).max(10_000).default(800),
-    cinema_idle_s: z.number().int().min(0).max(600).default(8),
+    /** Seconds without an input until only the trailer is visible; 0 = never. */
+    cinema_idle_s: z.number().int().min(0).max(600).default(6),
     /** No trailer downloads while the VPN tunnel is up. */
     pause_on_vpn: z.boolean().default(true),
   })
