@@ -183,8 +183,13 @@ export class MusicService {
     if (playing) await this.silence();
   }
 
+  /** Interrupted, and about to go on by itself. */
+  get isComingBack(): boolean {
+    return this.interrupted && this.timer !== null;
+  }
+
   /** The app is gone. */
-  release(policy: "ask" | "auto" | "never"): void {
+  release(policy: "ask" | "auto" | "never", delayMs = MUSIC_RESUME_DELAY_MS): void {
     this.held = false;
     this.cancelTimer();
     if (!this.interrupted) return;
@@ -199,7 +204,7 @@ export class MusicService {
       });
       this.publish();
     } else {
-      this.later(MUSIC_RESUME_DELAY_MS, () => {
+      this.later(delayMs, () => {
         this.interrupted = false;
         const { backend } = this.options;
         if (backend.playback.state !== "paused") return;

@@ -54,12 +54,14 @@ export type PowerAction = SystemPowerAction;
  *   asks „Wer schaut?“ and starts it through `POST /api/v1/jellyfin/app-launch`.
  * - `UI_REVEAL`: somebody uses the appliance from elsewhere while the launcher shows nothing but a trailer → it
  *   brings its menu back.
+ * - `PREVIEW_MUTE`: somebody has started music → the launcher mutes the trailer, which plays on.
  */
 export const UI_COMMANDS = [
   "toggle_vpn_overlay",
   "PREVIEW_RELEASE",
   "open_jellyfin_profile_picker",
   "UI_REVEAL",
+  "PREVIEW_MUTE",
 ] as const;
 export type UiCommand = (typeof UI_COMMANDS)[number];
 

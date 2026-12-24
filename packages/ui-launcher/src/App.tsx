@@ -203,6 +203,7 @@ export default function App() {
         if (fadeMs) return fadeOutTrailers(fadeMs).then(() => void releasePreviews());
         releasePreviews();
       } else if (command === "UI_REVEAL") trailers.cinema.gate.reveal();
+      else if (command === "PREVIEW_MUTE") trailers.mute();
       else if (command === "open_jellyfin_profile_picker") openPicker();
     },
   });
@@ -259,16 +260,9 @@ export default function App() {
   useGamepadNavigation(trailers.cinema.gate);
   const { toggleSound, sound: trailerOn } = trailers;
   const trailerPlays = trailers.status?.phase === "playing" && trailers.status.hasAudio;
-  const musicPlays = state?.media?.state === "playing";
-  /** `false`: no trailer with sound is playing. Until the audio arbiter exists, music has priority. */
-  const switchTrailerSound = useCallback((): boolean => {
-    if (!trailerPlays || !musicPlays || trailerOn) return toggleSound();
-    setMessage({ kind: "notice", text: "Es läuft gerade Musik. Halte sie an, um den Trailer mit Ton zu sehen." });
-    return true;
-  }, [musicPlays, trailerOn, trailerPlays, toggleSound]);
   const trailerSound = useMemo(
-    () => (trailerPlays ? { on: trailerOn, toggle: () => void switchTrailerSound() } : undefined),
-    [trailerPlays, trailerOn, switchTrailerSound],
+    () => (trailerPlays ? { on: trailerOn, toggle: () => void toggleSound() } : undefined),
+    [trailerPlays, trailerOn, toggleSound],
   );
 
   // Leaving a page with its own update state: re-read it so the banner reflects a check / install done there.
@@ -432,7 +426,7 @@ export default function App() {
     else live.current.daemon.launchApp(app);
   }, []);
 
-  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent, openPicker, switchTrailerSound };
+  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent, openPicker, toggleSound };
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const toggleQuickSettings = useCallback(() => handlersRef.current.togglePanel("quick"), []);
@@ -461,7 +455,7 @@ export default function App() {
           break;
         case "m":
         case "M":
-          if (!e.repeat && h.switchTrailerSound()) e.preventDefault();
+          if (!e.repeat && h.toggleSound()) e.preventDefault();
           break;
         case "MediaPlayPause":
           if (!e.repeat && h.playCurrent()) e.preventDefault();

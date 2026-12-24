@@ -12,6 +12,8 @@ import {
   MUSIC_RESUME_DELAY_MS,
   MusicService,
   pickTvAudioEndpoint,
+  PREVIEW_ENDED_MS,
+  PREVIEW_MUTED_MS,
   SettingsStore,
   SimulatedInputInjector,
   SimulatedMusicBackend,
@@ -98,6 +100,9 @@ describe("AudioArbiter", () => {
   let music: MusicService;
   let arbiter: AudioArbiter;
   const pinOutput = vi.fn(async () => {});
+  const mutePreview = vi.fn();
+  const trailer = (phase: "playing" | "cinema" | "idle", muted = false) =>
+    state.setPreview({ phase, item_id: phase === "idle" ? null : "jf:1", muted, since: "2026-01-01T00:00:00Z" });
   const now = () => state.getState().music;
   const entry = { kind: "song", id: "simulated-1", title: "Regen" } as const;
   /** What the app manager does. */
@@ -121,7 +126,8 @@ describe("AudioArbiter", () => {
       recentFile: null,
       outputTaken: () => usesOutputExclusively(state.getState().active_app),
     });
-    arbiter = new AudioArbiter({ music, settings, state, pinOutput });
+    arbiter = new AudioArbiter({ music, settings, state, pinOutput, mutePreview });
+    mutePreview.mockClear();
     pinOutput.mockClear();
     await music.start();
     arbiter.start();
@@ -220,6 +226,66 @@ describe("AudioArbiter", () => {
     arbiter.launchFailed();
     await vi.advanceTimersByTimeAsync(MUSIC_RESUME_DELAY_MS);
     expect(now()?.state).toBe("playing");
+  });
+
+  describe("trailers with sound", () => {
+    it("silence the music, which goes on by itself – whatever is set for apps", async () => {
+      await settings.patch({ music: { resume_on_return: "never" } });
+      trailer("playing", true);
+      expect(now()?.state).toBe("playing");
+      trailer("playing");
+      await vi.waitFor(() => expect(now()?.state).toBe("paused"));
+      trailer("cinema");
+      trailer("cinema", true);
+      await vi.advanceTimersByTimeAsync(PREVIEW_MUTED_MS);
+      expect(now()).toMatchObject({ state: "playing", resume_offer: false });
+      expect(mutePreview).not.toHaveBeenCalled();
+    });
+
+    it("follow each other without music in between", async () => {
+      trailer("playing");
+      await vi.waitFor(() => expect(now()?.state).toBe("paused"));
+      trailer("idle");
+      await vi.advanceTimersByTimeAsync(PREVIEW_ENDED_MS - 500);
+      trailer("playing");
+      await vi.advanceTimersByTimeAsync(PREVIEW_ENDED_MS);
+      expect(now()?.state).toBe("paused");
+      trailer("idle");
+      await vi.advanceTimersByTimeAsync(PREVIEW_ENDED_MS);
+      expect(now()?.state).toBe("playing");
+    });
+
+    it("are muted when somebody starts music", async () => {
+      trailer("playing");
+      await vi.waitFor(() => expect(now()?.state).toBe("paused"));
+      await music.play({ kind: "song", id: "simulated-2", title: "Nachtzug" });
+      expect(mutePreview).toHaveBeenCalledTimes(1);
+      trailer("playing", true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(now()).toMatchObject({ state: "playing", title: "Nachtzug" });
+    });
+
+    it("hand over to an app without music in between, even if they end late", async () => {
+      trailer("playing");
+      await vi.waitFor(() => expect(now()?.state).toBe("paused"));
+      await arbiter.beforeLaunch("jellyfin");
+      trailer("idle");
+      state.setActiveApp("jellyfin");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(now()?.state).toBe("paused");
+      await open("launcher");
+      expect(now()?.resume_offer).toBe(true);
+    });
+
+    it("do not start music that was paused before, and keep the media keys", async () => {
+      await music.transport({ command: "pause" });
+      trailer("playing");
+      expect(arbiter.handleKey("toggle")).toBe(false);
+      trailer("idle");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(now()?.state).toBe("paused");
+      expect(arbiter.handleKey("toggle")).toBe(true);
+    });
   });
 
   describe("media keys", () => {

@@ -1059,6 +1059,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     settings,
     state,
     ...(tvOutput ? { pinOutput: () => tvOutput.pin() } : {}),
+    mutePreview: () => void apiRef?.broadcastUiCommand("PREVIEW_MUTE"),
     log,
   });
   arbiterRef = arbiter;
