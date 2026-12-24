@@ -18,6 +18,7 @@ export * from "./services/ha-mqtt.js";
 export * from "./services/catalog/catalog-service.js";
 export * from "./services/catalog/steam-integration.js";
 export * from "./services/catalog/steam-local.js";
+export * from "./services/catalog/steam-online.js";
 export * from "./services/catalog/steam-provider.js";
 export * from "./services/catalog/vdf.js";
 export * from "./services/steam-game-watcher.js";

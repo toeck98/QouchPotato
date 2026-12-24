@@ -79,8 +79,8 @@ apps:
     bigpicture_uri: "steam://open/bigpicture"
     # Spiele öffnen eigene Fenster – FocusGuard pausiert während Steam aktiv ist
     allow_child_focus: true
-    # Lokale Spielebibliothek aller auf diesem PC angemeldeten Steam-Konten. Gelesen werden nur Dateien aus dem
-    # Steam-Verzeichnis; Anmeldenamen verlassen den Daemon nie.
+    # Lokale Spielebibliothek aller auf diesem PC angemeldeten Steam-Konten. Grundlage sind die Dateien
+    # aus dem Steam-Verzeichnis; Anmeldenamen verlassen den Daemon nie.
     library:
       enabled: true
       steam_path: "" # leer = aus der Windows-Registry (HKCU) ermitteln
@@ -88,8 +88,14 @@ apps:
       account_switch: guided # guided | auto | off (noch ohne Funktion, folgt mit dem Kontowechsel)
       return_to: launcher # nach Spielende: launcher | bigpicture
       hide_appids: [228980] # Steamworks Common Redistributables
-      web_api: { enabled: false, steam_id: "" } # noch ohne Funktion
-      steamgriddb: { enabled: false } # noch ohne Funktion
+      # Beschreibung, Controller-Support und fehlende Bilder aus dem Steam-Store (ohne Key; übertragen werden nur App-IDs)
+      store: { enabled: true }
+      # Nicht installierte Spiele der Konten. Key nur als Secret: QOUCHPOTATO_STEAM_WEB_API_KEY. Die „Spieldetails“
+      # müssen im Steam-Profil öffentlich sein. steam_id leer = alle Konten dieses PCs.
+      web_api: { enabled: false, steam_id: "" }
+      # Bilder, die auch der Store nicht hat. Key nur als Secret: QOUCHPOTATO_STEAMGRIDDB_API_KEY. Für
+      # Nicht-Steam-Spiele wird deren Name an SteamGridDB übertragen.
+      steamgriddb: { enabled: false }
   emulationstation:
     # EmulationStation Desktop Edition (ES-DE)
     executable: "C:\\Program Files\\ES-DE\\ES-DE.exe"

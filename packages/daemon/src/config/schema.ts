@@ -323,10 +323,17 @@ export const steamLibrarySchema = z
     account_switch: z.enum(["guided", "auto", "off"]).default("guided"),
     return_to: z.enum(["launcher", "bigpicture"]).default("launcher"),
     hide_appids: z.array(z.number().int().min(0).max(0xffffffff)).default([228980]),
+    /** Descriptions, controller support and artwork from the Steam store (no key, no account data). */
+    store: z
+      .object({ enabled: z.boolean().default(true) })
+      .strict()
+      .prefault({}),
+    /** Owned games that are not installed. Key: `QOUCHPOTATO_STEAM_WEB_API_KEY`; `steam_id` limits it to one account. */
     web_api: z
       .object({ enabled: z.boolean().default(false), steam_id: z.union([z.literal(""), steamId64]).default("") })
       .strict()
       .prefault({}),
+    /** Artwork the store does not have. Key: `QOUCHPOTATO_STEAMGRIDDB_API_KEY`. */
     steamgriddb: z
       .object({ enabled: z.boolean().default(false) })
       .strict()

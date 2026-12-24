@@ -12,7 +12,15 @@ import type {
 import type { MediaUrlSigner } from "../../security/media-signer.js";
 import type { ImageProxy, LocalImageProvider } from "../image-proxy.js";
 import { CatalogError, type CatalogProvider, type CatalogProviderContext } from "./catalog-service.js";
-import { type ArtworkKind, type SteamGame, SteamLibrary, type SteamSnapshot, type SteamUser } from "./steam-local.js";
+import {
+  ARTWORK_KINDS,
+  type ArtworkKind,
+  type SteamGame,
+  SteamLibrary,
+  type SteamSnapshot,
+  type SteamUser,
+} from "./steam-local.js";
+import type { SteamOnline, SteamOnlineTarget } from "./steam-online.js";
 import { shortcutGameId } from "./vdf.js";
 
 /**
@@ -21,9 +29,12 @@ import { shortcutGameId } from "./vdf.js";
  */
 
 export const STEAM_IMAGE_PROVIDER = "steam";
+/** Artwork of the store and SteamGridDB. */
+export const STEAM_ONLINE_IMAGE_PROVIDER = "steam-online";
 const ITEM_ID = /^steam:(\d{1,10})$/;
 const ROW_LIMIT = 20;
 const INSTALLED_LIMIT = 200;
+const LIBRARY_LIMIT = 200;
 /** "Not played yet" includes a quick look at the game. */
 const UNPLAYED_MAX_MIN = 15;
 const CATALOG_URL_BUCKET_S = 3600;
@@ -52,6 +63,8 @@ const TEXT = {
     },
     played: (time: string) => `${time} gespielt`,
     shortcut: "Nicht-Steam-Spiel",
+    library: (persona: string) => `Bibliothek ${persona}`,
+    install: (title: string) => `Bitte die Installation von „${title}“ in Steam bestätigen.`,
   },
   en: {
     rows: {
@@ -63,11 +76,15 @@ const TEXT = {
     },
     played: (time: string) => `${time} played`,
     shortcut: "Non-Steam game",
+    library: (persona: string) => `Library of ${persona}`,
+    install: (title: string) => `Please confirm the installation of “${title}” in Steam.`,
   },
 };
 
 export interface SteamProviderOptions {
   library: SteamLibrary;
+  /** Owned games, store metadata and artwork; the local library works without it. */
+  online?: SteamOnline;
   signer: MediaUrlSigner;
   imageProxy: ImageProxy;
   language: () => "de" | "en";
@@ -81,6 +98,7 @@ const playtime = (game: SteamGame, only: string | null): number =>
   [...game.players].filter(([id]) => !only || id === only).reduce((sum, [, s]) => sum + s.playtimeMin, 0);
 const belongsTo = (game: SteamGame, steamId: string): boolean =>
   game.lastOwner === steamId || game.players.has(steamId);
+const isPlayable = (game: SteamGame): boolean => game.installed || game.updatePending;
 const iso = (unixSeconds: number): string => new Date(unixSeconds * 1000).toISOString();
 const byName = (a: SteamGame, b: SteamGame): number => a.name.localeCompare(b.name) || a.appid - b.appid;
 
@@ -89,7 +107,10 @@ export class SteamProvider implements CatalogProvider {
   readonly sections: readonly CatalogSection[] = ["home", "games"];
   private registeredRoot: string | null = null;
 
-  constructor(private readonly options: SteamProviderOptions) {}
+  constructor(private readonly options: SteamProviderOptions) {
+    const { online, imageProxy } = options;
+    if (online) imageProxy.registerProvider(STEAM_ONLINE_IMAGE_PROVIDER, online.imageProvider());
+  }
 
   /** (Re-)registers the local artwork provider for the installation at `root`. */
   registerImages(root: string): void {
@@ -105,17 +126,79 @@ export class SteamProvider implements CatalogProvider {
     };
   }
 
-  async rows({ profileId }: CatalogProviderContext): Promise<DashboardRow[]> {
+  /** Local games plus, with the Web API, the other games the accounts own. */
+  private async snapshot(): Promise<SteamSnapshot> {
     const snapshot = await this.options.library.snapshot();
+    const { online } = this.options;
+    if (!online) return snapshot;
+    const games = new Map(snapshot.games);
+    for (const { steamId } of snapshot.users) {
+      for (const owned of online.ownedGames(steamId)) {
+        if (this.options.library.isHidden(owned.appid)) continue;
+        const known = games.get(owned.appid);
+        if (known?.shortcut) continue;
+        const local = known?.players.get(steamId);
+        const players = new Map(known?.players).set(steamId, {
+          lastPlayed: Math.max(local?.lastPlayed ?? 0, owned.rtime_last_played),
+          // The Web API counts all devices, the local file may be ahead while Steam is offline.
+          playtimeMin: Math.max(local?.playtimeMin ?? 0, owned.playtime_forever),
+          playtime2WeeksMin: Math.max(local?.playtime2WeeksMin ?? 0, owned.playtime_2weeks),
+        });
+        games.set(owned.appid, {
+          ...(known ?? {
+            appid: owned.appid,
+            name: owned.name,
+            shortcut: false,
+            installed: false,
+            updatePending: false,
+            sizeOnDisk: 0,
+            lastUpdated: 0,
+            lastOwner: null,
+            artwork: {},
+          }),
+          players,
+        });
+      }
+    }
+    return { ...snapshot, games };
+  }
+
+  /** Not installed games of one account, the most played ones first. */
+  private libraryOf(snapshot: SteamSnapshot, steamId: string): SteamGame[] {
+    const owned = this.options.online?.ownedGames(steamId) ?? [];
+    return owned
+      .flatMap(({ appid }) => snapshot.games.get(appid) ?? [])
+      .filter((g) => !g.shortcut && !isPlayable(g))
+      .sort((a, b) => playtime(b, steamId) - playtime(a, steamId) || byName(a, b))
+      .slice(0, LIBRARY_LIMIT);
+  }
+
+  /** The games that appear in rows, for the online metadata. */
+  async onlineTargets(): Promise<SteamOnlineTarget[]> {
+    const snapshot = await this.snapshot();
+    const shown = new Set([...snapshot.games.values()].filter(isPlayable));
+    for (const { steamId } of snapshot.users) for (const game of this.libraryOf(snapshot, steamId)) shown.add(game);
+    return [...shown].map((game) => ({
+      appid: game.appid,
+      name: game.name,
+      shortcut: game.shortcut,
+      missing: ARTWORK_KINDS.filter((kind) => !game.artwork[kind]),
+    }));
+  }
+
+  async rows({ profileId, section }: CatalogProviderContext): Promise<DashboardRow[]> {
+    const snapshot = await this.snapshot();
     // The `profile` filter of the launcher names Jellyfin accounts; only a Steam id narrows these rows.
     const only = snapshot.users.some((u) => u.steamId === profileId) ? (profileId as string) : null;
     const text = TEXT[this.options.language()];
-    const games = [...snapshot.games.values()].filter((g) => !only || belongsTo(g, only));
+    const games = [...snapshot.games.values()].filter((g) => isPlayable(g) && (!only || belongsTo(g, only)));
     const installed = games.filter((g) => g.installed);
     const playedSince = (list: SteamGame[]): SteamGame[] =>
       list.sort((a, b) => lastPlayed(b, only) - lastPlayed(a, only) || byName(a, b)).slice(0, ROW_LIMIT);
     const recentPlayers = (game: SteamGame): string[] =>
       [...game.players].filter(([, s]) => s.playtime2WeeksMin > 0).map(([id]) => id);
+    const everPlayed = (game: SteamGame): string[] =>
+      [...game.players].filter(([, s]) => s.lastPlayed > 0 || s.playtimeMin > 0).map(([id]) => id);
 
     const content: Record<RowId, SteamGame[]> = {
       recent: playedSince(games.filter((g) => lastPlayed(g, only) > 0)),
@@ -131,37 +214,68 @@ export class SteamProvider implements CatalogProvider {
         .slice(0, ROW_LIMIT),
     };
 
-    return ROWS.filter((row) => content[row.id].length > 0).map((row) => ({
+    const rows: DashboardRow[] = ROWS.filter((row) => content[row.id].length > 0).map((row) => ({
       id: `steam_${row.id}`,
       title: text.rows[row.id],
       layout: row.layout,
       provider: "steam",
       items: content[row.id].map((game) => {
-        const players = row.id === "continue" ? recentPlayers(game) : [...game.players.keys()];
-        const owners = row.id === "recent" || row.id === "continue" ? players : [...players, game.lastOwner];
+        const owners =
+          row.id === "continue"
+            ? recentPlayers(game)
+            : row.id === "recent"
+              ? everPlayed(game)
+              : [...game.players.keys(), game.lastOwner];
         return this.toItem(snapshot, game, owners, only, row.heuristic);
       }),
       ...(row.heuristic ? { heuristic: true } : {}),
     }));
+    if (section !== "games") return rows;
+    for (const user of snapshot.users) {
+      const library = !only || user.steamId === only ? this.libraryOf(snapshot, user.steamId) : [];
+      if (library.length === 0) continue;
+      rows.push({
+        id: `steam_library_${user.steamId}`,
+        title: text.library(user.personaName),
+        layout: "poster",
+        provider: "steam",
+        items: library.map((game) => this.toItem(snapshot, game, [user.steamId], user.steamId, false)),
+      });
+    }
+    return rows;
   }
 
   async detail(itemId: string): Promise<CatalogItemDetail | null> {
-    const snapshot = await this.options.library.snapshot();
+    const snapshot = await this.snapshot();
     const game = this.find(snapshot, itemId);
-    return game ? this.toItem(snapshot, game, [...game.players.keys(), game.lastOwner], null, false) : null;
+    if (!game) return null;
+    const genres = game.shortcut ? [] : ((await this.options.online?.genres(game.appid)) ?? []);
+    return {
+      ...this.toItem(snapshot, game, [...game.players.keys(), game.lastOwner], null, false),
+      ...(genres.length > 0 ? { genres } : {}),
+    };
   }
 
   /** Account switching follows later: the game starts in whatever account Steam is signed in with. */
   async play(itemId: string): Promise<CatalogPlayResult> {
-    const game = this.find(await this.options.library.snapshot(), itemId);
+    const snapshot = await this.snapshot();
+    const game = this.find(snapshot, itemId);
     if (!game) throw new CatalogError("not_found", "Unknown catalog item");
-    if (!game.installed && !game.updatePending) throw new CatalogError("conflict", "The game is not installed");
-    const gameId = game.shortcut ? shortcutGameId(game.appid) : String(game.appid);
-    try {
-      await this.options.launch(`steam://rungameid/${gameId}`);
-    } catch {
-      throw new CatalogError("provider_unavailable", "Steam could not be started");
+    if (!isPlayable(game)) {
+      if (!snapshot.users.some((user) => this.libraryOwns(user.steamId, game.appid))) {
+        throw new CatalogError("conflict", "The game is not installed");
+      }
+      // Steam asks for the drive, nothing is downloaded before that.
+      await this.open(`steam://install/${game.appid}`);
+      return {
+        ok: true,
+        started: false,
+        app_id: "steam",
+        message: TEXT[this.options.language()].install(game.name.slice(0, 200)),
+      };
     }
+    const gameId = game.shortcut ? shortcutGameId(game.appid) : String(game.appid);
+    await this.open(`steam://rungameid/${gameId}`);
     return { ok: true, started: true, app_id: "steam" };
   }
 
@@ -190,17 +304,29 @@ export class SteamProvider implements CatalogProvider {
 
   // ---- internals -------------------------------------------------------------
 
+  private async open(uri: string): Promise<void> {
+    try {
+      await this.options.launch(uri);
+    } catch {
+      throw new CatalogError("provider_unavailable", "Steam could not be started");
+    }
+  }
+
+  private libraryOwns(steamId: string, appid: number): boolean {
+    return this.options.online?.ownedGames(steamId).some((g) => g.appid === appid) ?? false;
+  }
+
   private find(snapshot: SteamSnapshot, itemId: string): SteamGame | undefined {
     const match = ITEM_ID.exec(itemId);
     return match ? snapshot.games.get(Number(match[1])) : undefined;
   }
 
   /** Expiry aligned to a bucket: unchanged content keeps its URL (and the catalog its ETag). */
-  private url(ref: string, bucket: number): string {
+  private url(ref: string, bucket: number, provider = STEAM_IMAGE_PROVIDER): string {
     const { signer } = this.options;
     const now = signer.nowSec();
     const ttl = (Math.floor(now / bucket) + 2) * bucket - now;
-    return signer.buildSignedPath("img", STEAM_IMAGE_PROVIDER, ref, ttl);
+    return signer.buildSignedPath("img", provider, ref, ttl);
   }
 
   private avatarUrl(user: SteamUser, bucket = AVATAR_URL_BUCKET_S): string | undefined {
@@ -227,7 +353,9 @@ export class SteamProvider implements CatalogProvider {
     const text = TEXT[this.options.language()];
     const image = (kind: ArtworkKind): CatalogImage | undefined => {
       const art = game.artwork[kind];
-      return art ? { url: this.url(art.ref, CATALOG_URL_BUCKET_S) } : undefined;
+      if (art) return { url: this.url(art.ref, CATALOG_URL_BUCKET_S) };
+      const ref = this.options.online?.artwork(game.appid, kind);
+      return ref ? { url: this.url(ref, CATALOG_URL_BUCKET_S, STEAM_ONLINE_IMAGE_PROVIDER) } : undefined;
     };
     const images: CatalogItem["images"] = {};
     for (const [key, kind] of [
@@ -239,6 +367,7 @@ export class SteamProvider implements CatalogProvider {
       const value = image(kind);
       if (value) images[key] = value;
     }
+    const info = game.shortcut ? undefined : this.options.online?.storeInfo(game.appid);
     const minutes = playtime(game, only);
     const played = lastPlayed(game, only);
     const accounts = snapshot.users
@@ -255,9 +384,12 @@ export class SteamProvider implements CatalogProvider {
       kind: "game",
       title: game.name.slice(0, 512),
       ...(subtitle ? { subtitle } : {}),
+      ...(info?.year ? { year: info.year } : {}),
+      ...(info?.description ? { overview: info.description } : {}),
       badges: [
-        ...(game.installed ? ["INSTALLED"] : []),
+        ...(game.installed ? ["INSTALLED"] : isPlayable(game) ? [] : ["NOT_INSTALLED"]),
         ...(game.updatePending ? ["UPDATE_PENDING"] : []),
+        ...(info?.controller ? [info.controller === "full" ? "CONTROLLER_FULL" : "CONTROLLER_PARTIAL"] : []),
         ...(heuristic ? ["HEURISTIC"] : []),
       ],
       images,

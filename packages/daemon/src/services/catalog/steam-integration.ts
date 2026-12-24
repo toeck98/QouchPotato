@@ -9,10 +9,11 @@ import type { ImageProxy } from "../image-proxy.js";
 import { SteamGameWatcher, type SteamWatcherTimers } from "../steam-game-watcher.js";
 import type { CatalogService } from "./catalog-service.js";
 import { SteamLibrary, type SteamRegistry } from "./steam-local.js";
+import { SteamOnline, type SteamOnlineOptions } from "./steam-online.js";
 import { SteamProvider } from "./steam-provider.js";
 
 /**
- * Wires the local Steam library: catalog provider, artwork, account list in the state and the game watcher. Without
+ * Wires the Steam library: catalog provider, artwork, online metadata, account list and the game watcher. Without
  * a Steam installation (Linux, simulate mode) nothing is registered; it is looked for again every few minutes.
  */
 
@@ -31,6 +32,8 @@ export interface SteamIntegrationOptions {
   /** Native helper; without `getSteamRunningAppId` no games are detected. */
   helper: Partial<Pick<WinHelperClient, "getSteamRunningAppId">> | null;
   registry?: SteamRegistry | null;
+  /** Access to the Steam Web API, the store and SteamGridDB. */
+  online: Pick<SteamOnlineOptions, "fetch" | "secret" | "cacheDir" | "gapMs">;
   timers?: SteamWatcherTimers;
   now?: () => number;
   log?: { warn(message: string): void };
@@ -39,6 +42,7 @@ export interface SteamIntegrationOptions {
 export interface SteamIntegration {
   library: SteamLibrary;
   provider: SteamProvider;
+  online: SteamOnline;
   /** `null` while there is no Steam installation or no helper. */
   readonly watcher: SteamGameWatcher | null;
   start(): Promise<void>;
@@ -58,8 +62,17 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
     ...(log ? { log } : {}),
   });
   const returnTo = config.library.return_to;
+  const online = new SteamOnline({
+    ...options.online,
+    config: config.library,
+    language: options.language,
+    onChanged: () => catalog.invalidate({ provider: "steam" }),
+    ...(options.now ? { now: options.now } : {}),
+    ...(log ? { log } : {}),
+  });
   const provider = new SteamProvider({
     library,
+    online,
     signer: options.signer,
     imageProxy: options.imageProxy,
     language: options.language,
@@ -109,8 +122,9 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
 
   const sync = async (): Promise<void> => {
     library.invalidate();
-    const { root } = await library.snapshot();
+    const { root, users } = await library.snapshot();
     if (stopped || !root) return;
+    await online.load();
     provider.registerImages(root);
     if (!registered) {
       registered = true;
@@ -120,6 +134,11 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
     if (stopped) return;
     state.setSteamAccounts(accounts);
     startWatcher();
+    // In the background: the local library never waits for the network.
+    void online.refresh(
+      users.map((user) => user.steamId),
+      () => provider.onlineTargets(),
+    );
   };
 
   const safeSync = (): Promise<void> =>
@@ -136,6 +155,7 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
   return {
     library,
     provider,
+    online,
     get watcher() {
       return watcher;
     },
@@ -147,6 +167,7 @@ export function createSteamIntegration(options: SteamIntegrationOptions): SteamI
     sync,
     stop() {
       stopped = true;
+      online.stop();
       if (timer !== null) timers.clearTimeout(timer);
       timer = null;
       watcher?.stop();
