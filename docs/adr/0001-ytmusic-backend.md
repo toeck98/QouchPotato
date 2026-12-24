@@ -21,19 +21,19 @@ ausgeschlossen.
 
 ## Was die API kann
 
-| Bedarf | Weg | Befund |
-|---|---|---|
-| Wiedergabe, Pause, Weiter, Zurück, Springen | `POST play`, `pause`, `next`, `previous`, `seek-to` | vorhanden |
-| Lautstärke 0–100 | `POST volume`; Zustand über `GET volume` | vorhanden |
-| Stumm | `POST toggle-mute` | nur Umschalten: vorher den Zustand lesen |
-| Zufall | `POST shuffle`, `GET shuffle` | nur Umschalten |
-| Wiederholen | `POST switch-repeat {iteration}` | nur weiterschalten: aus → alle → eins → aus |
-| Aktueller Titel | `GET song` | Titel, Interpret, Album, Cover, Dauer, Position |
-| Änderungen in Echtzeit | WebSocket `/api/v1/ws?token=…` | vorhanden; meldet die Position jede Sekunde |
-| Suche | `POST search` | liefert die Rohantwort von YouTube Music; der Daemon muss sie auswerten |
-| Einzelnen Titel starten | `POST queue {videoId}`, dann `next` | vorhanden |
-| **Playlist, Album oder Mix starten** | – | **fehlt** |
-| Bibliothek, Startseite, Verlauf | – | fehlt |
+| Bedarf                                      | Weg                                                 | Befund                                                                  |
+| ------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------- |
+| Wiedergabe, Pause, Weiter, Zurück, Springen | `POST play`, `pause`, `next`, `previous`, `seek-to` | vorhanden                                                               |
+| Lautstärke 0–100                            | `POST volume`; Zustand über `GET volume`            | vorhanden                                                               |
+| Stumm                                       | `POST toggle-mute`                                  | nur Umschalten: vorher den Zustand lesen                                |
+| Zufall                                      | `POST shuffle`, `GET shuffle`                       | nur Umschalten                                                          |
+| Wiederholen                                 | `POST switch-repeat {iteration}`                    | nur weiterschalten: aus → alle → eins → aus                             |
+| Aktueller Titel                             | `GET song`                                          | Titel, Interpret, Album, Cover, Dauer, Position                         |
+| Änderungen in Echtzeit                      | WebSocket `/api/v1/ws?token=…`                      | vorhanden; meldet die Position jede Sekunde                             |
+| Suche                                       | `POST search`                                       | liefert die Rohantwort von YouTube Music; der Daemon muss sie auswerten |
+| Einzelnen Titel starten                     | `POST queue {videoId}`, dann `next`                 | vorhanden                                                               |
+| **Playlist, Album oder Mix starten**        | –                                                   | **fehlt**                                                               |
+| Bibliothek, Startseite, Verlauf             | –                                                   | fehlt                                                                   |
 
 ### Playlists, Alben und Mixe
 
