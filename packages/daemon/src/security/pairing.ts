@@ -56,6 +56,8 @@ export const API_PERMISSIONS = [
   "activity",
   /** choose another trailer, pause the downloads, empty the cache */
   "trailers",
+  /** see the Immich albums and choose those of the slideshow (connecting the server is master-only) */
+  "photos",
   /** start pairing, list and revoke devices */
   "pairing.manage",
 ] as const;
@@ -79,6 +81,7 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | updates           |   ✓    |   ✓    | ✓  |
  * | activity          |   ✓    |   ✓    | ✓  |
  * | trailers          |   ✓    |   ✓    | ✓  |
+ * | photos            |   ✓    |   ✓    |    |
  * | pairing.manage    |   ✓    |        |    |
  *
  * `device` keeps `power` because the phone remote's TV on/standby and PC power buttons are core remote functions
@@ -102,6 +105,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "updates",
     "activity",
     "trailers",
+    "photos",
   ]),
   ha: new Set<ApiPermission>([
     "state.read",
@@ -166,6 +170,9 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "GET /api/v1/trailers/item/:id": "trailers",
   "POST /api/v1/trailers/override": "trailers",
   "POST /api/v1/trailers/sync": "trailers",
+  "GET /api/v1/immich/status": "photos",
+  "GET /api/v1/immich/albums": "photos",
+  "POST /api/v1/immich/selection": "photos",
   "POST /api/v1/steam/switch-account": "apps",
   "POST /api/v1/steam/switch-account/cancel": "apps",
 });

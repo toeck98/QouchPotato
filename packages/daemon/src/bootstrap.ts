@@ -138,6 +138,7 @@ import {
 import { generateMediaSigningKey, loadOrCreateMediaSigningKey, MediaUrlSigner } from "./security/media-signer.js";
 import { DEVICES_FILE_NAME, DeviceStore, PairingService, pairingLimitsFromSettings } from "./security/pairing.js";
 import { ImageProxy, type ImageProxyOptions } from "./services/image-proxy.js";
+import { PhotoLibrary } from "./services/photos/photo-library.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
 
@@ -304,6 +305,8 @@ export interface CreateDaemonOptions {
   /** Jellyfin REST / WebSocket transports (tests). Simulate mode contacts no server unless a fetch is injected. */
   jellyfinFetch?: typeof fetch;
   jellyfinWebSocket?: JellyfinSocketConstructor | null;
+  /** HTTP client for Immich. Default: none in simulate mode, else the global `fetch`. */
+  immichFetch?: typeof fetch;
   /** Jellyfin Media Player remote play: profile argument, polling clock (tests). */
   jellyfinJmp?: Pick<JellyfinPlayerRouterOptions, "profileArgs" | "setTimeout" | "now">;
   /**
@@ -971,6 +974,19 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     log,
   });
 
+  const immichFetch = options.immichFetch ?? (simulate ? null : globalThis.fetch);
+  const photos = new PhotoLibrary({
+    settings,
+    secrets,
+    imageProxy,
+    signer: mediaSigner,
+    fetch: immichFetch,
+    cacheDir: memoryOnly ? null : installContext.dirs.cacheImmich,
+    env,
+    ...(hasRedaction(log) ? { onKey: (key: string) => log.addRedactedValues([key]) } : {}),
+    log,
+  });
+
   // Simulate mode neither loads tools nor trailers.
   const trailers: TrailerIntegration | null = native
     ? createTrailerIntegration({
@@ -1037,6 +1053,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       updates,
       // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
       ...(trailers ? { trailers: trailers.api } : {}),
+      ...(immichFetch ? { photos } : {}),
       integrations: { mqtt_discovery: config.mqtt.enabled },
       wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
     },
@@ -1211,6 +1228,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       // Reports the end of a running playback while the Jellyfin accounts are still there.
       await step("playback", () => jellyfin.player?.dispose());
       await step("trailers", () => trailers?.stop());
+      await step("photos", () => photos.stop());
       await step("jellyfin", () => jellyfin.stop());
       await step("steam", () => steam.stop());
       await step("media", () => media.dispose());
@@ -1291,6 +1309,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         // After the settings were loaded: accounts, catalog provider and sockets.
         jellyfin.start();
         await steam.start();
+        photos.start();
         const info = await api.start();
         await tls?.start();
         logApiToken();

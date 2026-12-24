@@ -196,8 +196,10 @@ export interface ImageProvider {
   allowedHosts: readonly string[] | (() => readonly string[]);
   /** Allow private/LAN addresses (local Jellyfin/Immich servers). Default `false`. */
   allowPrivateNetwork?: boolean;
-  /** Keep fetched images in the disk cache (default `true`). */
-  cache?: boolean;
+  /** Asked before the disk cache as well: `false` → 404 even for an image that was fetched earlier. */
+  accepts?(ref: string): boolean;
+  /** Keep fetched images in the disk cache (default `true`), or in one of the provider's own. */
+  cache?: boolean | DiskImageCache;
 }
 
 /** Provider of files on this machine: no URLs, no network, nothing outside `allowedLocalDirs`. */
@@ -434,11 +436,10 @@ export class ImageProxy {
 
   private async load(key: string, provider: ImageProvider | LocalImageProvider, ref: string): Promise<ProxiedImage> {
     if (isLocalProvider(provider)) return this.loadLocal(provider, ref);
-    const useCache = this.cache !== null && provider.cache !== false;
-    if (useCache) {
-      const hit = await this.cache?.get(key);
-      if (hit) return { ...hit, fromCache: true };
-    }
+    if (provider.accepts?.(ref) === false) throw new ImageProxyError("not_found", "Image not found");
+    const cache = provider.cache === false ? null : typeof provider.cache === "object" ? provider.cache : this.cache;
+    const hit = await cache?.get(key);
+    if (hit) return { ...hit, fromCache: true };
     let target: ImageProviderTarget | null;
     try {
       target = await provider.resolve(ref);
@@ -447,12 +448,10 @@ export class ImageProxy {
     }
     if (!target) throw new ImageProxyError("not_found", "Image not found");
     const image = await this.fetchUpstream(provider, target);
-    if (useCache) {
-      try {
-        await this.cache?.put(key, image.contentType, image.body);
-      } catch {
-        /* caching is best effort */
-      }
+    try {
+      await cache?.put(key, image.contentType, image.body);
+    } catch {
+      /* caching is best effort */
     }
     return { ...image, fromCache: false };
   }
@@ -732,8 +731,14 @@ export class DiskImageCache {
     await this.evict();
   }
 
-  private async evict(): Promise<void> {
-    while (this.total > this.maxBytes) {
+  /** Deletes every image. */
+  async clear(): Promise<void> {
+    await this.init();
+    await this.evict(-1);
+  }
+
+  private async evict(maxBytes = this.maxBytes): Promise<void> {
+    while (this.total > maxBytes) {
       const oldest = this.index.keys().next();
       if (oldest.done) break;
       const entry = this.index.get(oldest.value) as CacheEntry;

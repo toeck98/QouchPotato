@@ -39,6 +39,8 @@ export * from "./security/trusted-proxies.js";
 export * from "./platform/tool-runner.js";
 export * from "./core/openpgp.js";
 export * from "./core/zip.js";
+export * from "./services/photos/immich-client.js";
+export * from "./services/photos/photo-library.js";
 export * from "./services/trailers/steam-trailers.js";
 export * from "./services/trailers/tool-installer.js";
 export * from "./services/trailers/tools-lock.js";

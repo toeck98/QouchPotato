@@ -76,6 +76,13 @@ import {
   vpnConnectBodySchema,
   WS_TOPICS,
   type WsTopic,
+  immichConnectRequestSchema,
+  type ImmichStatus,
+  type ImmichStatusResponse,
+  type PhotoAlbumsResponse,
+  type PhotoPlaylistResponse,
+  photoPlaylistQuerySchema,
+  photoSelectionRequestSchema,
 } from "@qouchpotato/protocol";
 import Fastify, {
   type FastifyInstance,
@@ -115,6 +122,8 @@ import { sendFile } from "./file-range.js";
 import { CatalogError, CatalogService } from "../services/catalog/catalog-service.js";
 import { type JellyfinAccountManager, PIN_PATTERN } from "../services/catalog/jellyfin-account-manager.js";
 import { JellyfinError } from "../services/catalog/jellyfin-client.js";
+import { ImmichError } from "../services/photos/immich-client.js";
+import type { PhotoLibrary } from "../services/photos/photo-library.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { ImageProxy, ImageProxyError, MAX_IMAGE_REF_LENGTH, PROVIDER_NAME_PATTERN } from "../services/image-proxy.js";
 import { UpdateServiceError } from "../services/update-service.js";
@@ -390,11 +399,15 @@ export interface DaemonApiDeps {
   steam?: { switchTo(steamId: string): Promise<void>; cancel(): boolean };
   /** `/api/v1/trailers/*` and `/video/v1/trailer/:key` (absent: every trailer is `disabled`). */
   trailers?: ApiTrailers;
+  /** `/api/v1/immich/*` and `/api/v1/photos/playlist` (absent: 503 `photos_unavailable`). */
+  photos?: ApiPhotos;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
   wolMac?: (localAddress?: string) => string | null;
 }
+
+export type ApiPhotos = Pick<PhotoLibrary, "status" | "connect" | "disconnect" | "albums" | "select" | "playlist">;
 
 /** What the API needs from the `CapabilityProbe`. */
 export interface ApiCapabilityProbe {
@@ -685,6 +698,7 @@ export function mapError(err: unknown): MappedError {
   if (err instanceof PlayerError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof CatalogError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof JellyfinError) return { status: err.status, code: err.code, message: err.message };
+  if (err instanceof ImmichError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
   const message = err instanceof Error ? err.message : String(err);
@@ -1002,6 +1016,7 @@ export class DaemonApiServer {
         ...defaultFeatureFlags(),
         pairing: true,
         trailers: deps.trailers !== undefined,
+        immich: deps.photos !== undefined,
         ...deps.identity?.features,
       } as FeatureFlags,
     };
@@ -1829,6 +1844,7 @@ export class DaemonApiServer {
     this.registerPairingRoutes(app, limited);
     this.registerImageRoute(app, limited);
     this.registerTrailerRoutes(app, limited);
+    this.registerPhotoRoutes(app, limited);
     this.registerUpdateRoutes(app, limiters?.updatesCheck ?? null);
     this.registerCatalogRoutes(app);
   }
@@ -2122,6 +2138,36 @@ export class DaemonApiServer {
         const etag = `"${file.sha256.slice(0, 32)}"`;
         return sendFile(req, reply, { ...file, contentType: "video/mp4", etag }, maxAge);
       },
+    });
+  }
+
+  private registerPhotoRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {
+    const photos = (): ApiPhotos => {
+      if (!this.deps.photos) throw new ApiError(503, "photos_unavailable", "Photos are not available");
+      return this.deps.photos;
+    };
+    const status = (immich: ImmichStatus): ImmichStatusResponse => ({ ok: true, immich });
+
+    app.get("/api/v1/immich/status", async () => status(photos().status()));
+
+    app.post("/api/v1/immich/connect", limited("settings"), async (req) =>
+      status(await photos().connect(parse(immichConnectRequestSchema, req.body))),
+    );
+
+    app.delete("/api/v1/immich/connect", limited("settings"), async () => status(await photos().disconnect()));
+
+    app.get(
+      "/api/v1/immich/albums",
+      async (): Promise<PhotoAlbumsResponse> => ({ ok: true, albums: await photos().albums() }),
+    );
+
+    app.post("/api/v1/immich/selection", limited("settings"), async (req) =>
+      status(await photos().select(parse(photoSelectionRequestSchema, req.body))),
+    );
+
+    app.get("/api/v1/photos/playlist", async (req): Promise<PhotoPlaylistResponse> => {
+      const query = parse(photoPlaylistQuerySchema, req.query, "query");
+      return { ok: true, ...photos().playlist(query) };
     });
   }
 
