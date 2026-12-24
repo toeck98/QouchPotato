@@ -386,6 +386,11 @@ class QouchPotatoRuntime:
         with translated_errors():
             return await self.client.async_get_catalog(section, profile)
 
+    async def async_get_music_library(self) -> JsonObject:
+        """Return the favourites and what was played recently."""
+        with translated_errors():
+            return await self.client.async_get_music_library()
+
     async def async_play(self, request: JsonObject) -> JsonObject:
         """Start a catalog item."""
         with translated_errors():

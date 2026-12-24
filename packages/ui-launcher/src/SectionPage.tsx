@@ -22,8 +22,8 @@ import type { AppId } from "./types";
 /** Distance between two rows (rem). */
 const ROW_GAP = 0.6;
 
-/** Photos have a page of their own. */
-export type RowSection = Exclude<CatalogSection, "photos">;
+/** Music and photos have pages of their own. */
+export type RowSection = Exclude<CatalogSection, "music" | "photos">;
 
 /** What an empty section will show and where its source is connected. */
 const EMPTY_STATES: Readonly<Record<Exclude<RowSection, "home">, { title: string; text: string; tab: SettingsTab }>> = {
@@ -45,11 +45,6 @@ const EMPTY_STATES: Readonly<Record<Exclude<RowSection, "home">, { title: string
   live: {
     title: "Noch keine Live-Streams",
     text: "Hier erscheinen Live-Streams deiner Twitch-Kanäle. Die Twitch-Anbindung folgt mit einem kommenden Update in den Einstellungen.",
-    tab: "display",
-  },
-  music: {
-    title: "Noch keine Musik",
-    text: "Hier erscheinen Playlists aus YouTube Music. Die Anbindung folgt mit einem kommenden Update in den Einstellungen.",
     tab: "display",
   },
 };

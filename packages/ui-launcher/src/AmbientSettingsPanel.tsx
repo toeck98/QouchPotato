@@ -2,13 +2,15 @@ import type { AmbientSettings, DaemonClient, UseSettings } from "@qouchpotato/ui
 import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
 import { StartAmbientButton } from "./StartAmbientButton";
 
-const OVERLAYS: readonly { id: "clock" | "date" | "location" | "taken_at" | "album"; label: string }[] = [
-  { id: "clock", label: "Uhrzeit" },
-  { id: "date", label: "Datum" },
-  { id: "location", label: "Ort" },
-  { id: "taken_at", label: "Aufnahmedatum" },
-  { id: "album", label: "Album" },
-];
+const OVERLAYS: readonly { id: "clock" | "date" | "location" | "taken_at" | "album" | "now_playing"; label: string }[] =
+  [
+    { id: "clock", label: "Uhrzeit" },
+    { id: "date", label: "Datum" },
+    { id: "location", label: "Ort" },
+    { id: "taken_at", label: "Aufnahmedatum" },
+    { id: "album", label: "Album" },
+    { id: "now_playing", label: "Musik" },
+  ];
 
 /** „Bildschirmschoner“ tab of the settings. */
 export function AmbientSettingsPanel({ client, store }: { client: DaemonClient; store: UseSettings }) {

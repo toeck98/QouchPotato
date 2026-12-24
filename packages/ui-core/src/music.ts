@@ -1,0 +1,201 @@
+import {
+  type MusicCommand,
+  type MusicEntry,
+  type MusicItem,
+  type MusicLibraryResponse,
+  type MusicModeRequest,
+  type MusicSearchResponse,
+  type MusicState,
+  type MusicVolumeRequest,
+  parseMusicLink,
+} from "@qouchpotato/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DaemonClient } from "./client.js";
+import { daemonErrorMessage } from "./http.js";
+
+/** Background music: what launcher and phone share. */
+
+const MUSIC = "/api/v1/music";
+
+/** Seconds into the song: the daemon only reports changes, clients count on by themselves. */
+export function musicPosition(music: MusicState, nowMs: number): number {
+  const at = music.state === "playing" && music.position_at ? Date.parse(music.position_at) : Number.NaN;
+  const passed = Number.isFinite(at) ? Math.max(0, (nowMs - at) / 1000) : 0;
+  const position = music.position_sec + passed;
+  return music.duration_sec > 0 ? Math.min(position, music.duration_sec) : position;
+}
+
+/** {@link musicPosition}, up to date every second. */
+export function useMusicPosition(music: MusicState): number {
+  const [now, setNow] = useState(() => Date.now());
+  const playing = music.state === "playing";
+  useEffect(() => {
+    setNow(Date.now());
+    if (!playing) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [playing, music.position_at, music.position_sec]);
+  return musicPosition(music, now);
+}
+
+/** What to do before music can play; `null` = nothing. */
+export function musicNotice(music: MusicState): { title: string; text: string; action: string | null } | null {
+  switch (music.status) {
+    case "off":
+      return {
+        title: "Musik ist ausgeschaltet",
+        text: "QouchPotato spielt YouTube Music im Hintergrund, während du im Launcher bist. Dazu braucht es die App „YouTube Music“ von pear-devs auf dem HTPC.",
+        action: "Einschalten",
+      };
+    case "not_installed":
+      return {
+        title: "Die Musik-App fehlt",
+        text: "Installiere „YouTube Music“ (Pear Desktop, github.com/pear-devs/pear-desktop) auf dem HTPC, starte sie und melde dich einmal bei Google an.",
+        action: "Erneut versuchen",
+      };
+    case "setup":
+      return {
+        title: "Musik-App verbinden",
+        text: "Hast du dich in der App bei Google angemeldet? QouchPotato richtet sie dann ein und startet sie dabei neu.",
+        action: "Verbinden",
+      };
+    case "starting":
+      return { title: "Die Musik-App startet …", text: "Das dauert einen Moment.", action: null };
+    default:
+      return null;
+  }
+}
+
+const same = (a: Pick<MusicEntry, "id">, b: Pick<MusicEntry, "id">): boolean => a.id === b.id;
+
+export interface UseMusic {
+  favorites: readonly MusicEntry[];
+  recent: readonly MusicEntry[];
+  /** `null`: nothing was searched for. */
+  results: readonly MusicItem[] | null;
+  searching: boolean;
+  /** Last refused command. */
+  error: string | null;
+  setup: () => void;
+  transport: (command: Exclude<MusicCommand, "seek">) => void;
+  seek: (positionSec: number) => void;
+  volume: (change: MusicVolumeRequest) => void;
+  mode: (change: MusicModeRequest) => void;
+  play: (entry: MusicEntry) => void;
+  /** A link to YouTube Music is played right away. An empty text closes the results. */
+  search: (text: string) => void;
+  isFavorite: (entry: Pick<MusicEntry, "id">) => boolean;
+  toggleFavorite: (entry: MusicEntry) => void;
+}
+
+const entryOf = ({ kind, id, title, subtitle }: MusicEntry | MusicItem): MusicEntry => ({ kind, id, title, subtitle });
+
+export function useMusic(client: DaemonClient): UseMusic {
+  const [library, setLibrary] = useState<{ favorites: readonly MusicEntry[]; recent: readonly MusicEntry[] }>({
+    favorites: [],
+    recent: [],
+  });
+  const [results, setResults] = useState<readonly MusicItem[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const live = useRef({ favorites: library.favorites, mounted: true, query: 0 });
+  live.current.favorites = library.favorites;
+  useEffect(() => {
+    const current = live.current;
+    current.mounted = true;
+    return () => {
+      current.mounted = false;
+    };
+  }, []);
+
+  const read = useCallback(
+    () =>
+      client.http.get<MusicLibraryResponse>(`${MUSIC}/library`).then(
+        ({ favorites, recent }) =>
+          live.current.mounted && setLibrary({ favorites: favorites ?? [], recent: recent ?? [] }),
+        () => {},
+      ),
+    [client],
+  );
+  useEffect(() => void read(), [read]);
+
+  /** Resolves with `true` if the daemon accepted it. */
+  const post = useCallback(
+    (command: string, body: object): Promise<boolean> =>
+      client.http.post(`${MUSIC}/${command}`, body).then(
+        () => {
+          if (live.current.mounted) setError(null);
+          return true;
+        },
+        (e: unknown) => {
+          if (live.current.mounted) setError(daemonErrorMessage(e));
+          return false;
+        },
+      ),
+    [client],
+  );
+
+  return useMemo(() => {
+    const play = (entry: MusicEntry): void => {
+      void post("play", entryOf(entry)).then((ok) => ok && read());
+    };
+    const find = (text: string): void => {
+      const query = ++live.current.query;
+      setError(null);
+      setSearching(true);
+      client.http
+        .get<MusicSearchResponse>(`${MUSIC}/search?${new URLSearchParams({ q: text })}`)
+        .then(
+          ({ items }) => live.current.mounted && query === live.current.query && setResults(items ?? []),
+          (e: unknown) => live.current.mounted && query === live.current.query && setError(daemonErrorMessage(e)),
+        )
+        .finally(() => live.current.mounted && query === live.current.query && setSearching(false));
+    };
+    return {
+      ...library,
+      results,
+      searching,
+      error,
+      setup: () => void post("setup", {}),
+      transport: (command) => void post("transport", { command }),
+      seek: (positionSec) => void post("transport", { command: "seek", position_sec: Math.max(0, positionSec) }),
+      volume: (change) => void post("volume", change),
+      mode: (change) => void post("mode", change),
+      play,
+      search: (text) => {
+        const wanted = text.trim();
+        const link = parseMusicLink(wanted);
+        if (link) void post("play", link);
+        if (wanted !== "" && !link) return find(wanted);
+        live.current.query++;
+        setSearching(false);
+        setResults(null);
+      },
+      isFavorite: (entry) => library.favorites.some((f) => same(f, entry)),
+      toggleFavorite: (entry) => {
+        const before = live.current.favorites;
+        const favorites = before.some((f) => same(f, entry))
+          ? before.filter((f) => !same(f, entry))
+          : [entryOf(entry), ...before];
+        // The next press may come before the next render.
+        live.current.favorites = favorites;
+        setLibrary((l) => ({ ...l, favorites }));
+        client.http.request("PUT", `${MUSIC}/favorites`, { body: { favorites } }).then(
+          () => live.current.mounted && setError(null),
+          (e: unknown) => {
+            if (!live.current.mounted) return;
+            setError(daemonErrorMessage(e));
+            void read();
+          },
+        );
+      },
+    } satisfies UseMusic;
+  }, [client, library, results, searching, error, post, read]);
+}
+
+/** The song that is playing, to be kept as a favourite. */
+export function currentSong(music: MusicState): MusicEntry | null {
+  return music.song_id && music.title
+    ? { kind: "song", id: music.song_id, title: music.title, subtitle: music.artist }
+    : null;
+}

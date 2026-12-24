@@ -752,6 +752,16 @@ async def test_catalog(daemon: FakeDaemon, client: QouchPotatoClient) -> None:
     assert await client.async_play({"id": "jf:e1"}) == {}
 
 
+async def test_music_library(daemon: FakeDaemon, client: QouchPotatoClient) -> None:
+    daemon.answer = (200, {"ok": True, "favorites": [], "recent": []})
+    assert (await client.async_get_music_library())["favorites"] == []
+    daemon.answer = (200, [])
+    assert await client.async_get_music_library() == {}
+    daemon.answer = (403, {"error": "forbidden", "message": "No access"})
+    with pytest.raises(RequestError, match="No access"):
+        await client.async_get_music_library()
+
+
 async def test_catalog_errors(daemon: FakeDaemon, client: QouchPotatoClient) -> None:
     daemon.answer = (503, {"error": "provider_unavailable", "message": "No server"})
     with pytest.raises(RequestError, match="No server"):

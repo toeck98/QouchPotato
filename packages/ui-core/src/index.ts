@@ -29,6 +29,7 @@ export * from "./react.js";
 export * from "./updates.js";
 export * from "./trailers.js";
 export * from "./photos.js";
+export * from "./music.js";
 export * from "./input-gate.js";
 export * from "./settings.js";
 export * from "./catalog.js";

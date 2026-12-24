@@ -259,6 +259,7 @@ class FakeClient:
         self.async_patch_settings = AsyncMock(return_value=settings_doc())
         self.async_request = AsyncMock(return_value={})
         self.async_get_catalog = AsyncMock(return_value=[])
+        self.async_get_music_library = AsyncMock(return_value={})
         self.async_play = AsyncMock(return_value={"ok": True, "started": True})
         self.on_start: Callable[[FakeClient], None] = FakeClient.connect
 

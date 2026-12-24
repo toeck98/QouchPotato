@@ -235,6 +235,22 @@ beendet ihn, ohne sonst etwas auszulösen. Ein laufender Trailer darf vorher zu 
 - **Anpassen:** Startzeit, Fotowechsel, Hochformat, Einblendungen, Ambilight und das Ausschalten des Fernsehers stehen
   unter „Einstellungen → Bildschirmschoner“.
 
+### Musik
+
+QouchPotato spielt YouTube Music im Hintergrund, auch während du im Launcher blätterst oder der Bildschirmschoner läuft.
+Den Ton erzeugt die freie Desktop-App [Pear Desktop](https://github.com/pear-devs/pear-desktop) (MIT); sie gehört nicht
+zum Lieferumfang. Bei Google meldest du dich nur dort an.
+
+1. _Installieren:_ Pear Desktop auf dem HTPC installieren, einmal starten und bei YouTube Music anmelden.
+2. _Verbinden:_ Im Launcher „Musik“ öffnen und „Verbinden“ wählen. QouchPotato schaltet dafür das Plugin „API Server“ der
+   App ein, macht es nur auf dem HTPC selbst erreichbar und startet die App neu.
+
+- **Steuern:** auf der Seite „Musik“ im Launcher, in der PWA oder in Home Assistant. Der laufende Titel steht oben in der
+  Navigation. Playlists und Alben lassen sich suchen oder als Link einfügen; sie starten erst nach einigen Sekunden,
+  weil die App dafür neu startet.
+- **Zusammen mit Apps:** Filme, YouTube und Trailer mit Ton halten die Musik an. Wie es danach weitergeht und ob sie in
+  Spielen weiterläuft, steht unter „Einstellungen → Musik“.
+
 ## Bedienung
 
 **LG SIMPLINK (Farbtasten der TV-Fernbedienung)** – Standardbelegung:
@@ -266,6 +282,7 @@ beendet ihn, ohne sonst etwas auszulösen. Ein laufender Trailer darf vorher zu 
 | Plattform       | Entitäten                                                                                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `media_player`  | Wiedergabe, Lautstärke, App-Auswahl (Quelle), Medienbrowser, Ein/Aus. Ist der HTPC aus, bleibt die Entität `off` und lässt sich einschalten |
+| `media_player`  | Musik im Hintergrund: Titel, Lautstärke, Zufall, Wiederholen, Favoriten; erscheint, sobald die Musik eingerichtet ist                       |
 | `remote`        | `remote.send_command` mit `up`, `down`, `left`, `right`, `ok`, `back`, `home`, `red`, `green`, `yellow`, `blue`, Medientasten               |
 | `light`         | Ambilight: an/aus, Helligkeit, Effekte                                                                                                      |
 | `select`        | VPN-Land, Ambilight-Modus, Ambilight-Effekt                                                                                                 |
@@ -294,6 +311,7 @@ Steam-Konto. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
 _Medienbrowser:_ Er zeigt jedes Jellyfin- und Steam-Konto als eigenen Ordner; ein Eintrag startet mit dem Konto, unter dem
 er gefunden wurde. Bei Steam-Spielen meldet QouchPotato dafür bei Bedarf das andere Konto an und startet Steam neu.
 `media_player.play_media` nimmt auch eine reine Eintrags-ID (`jf:…`, `steam:…`) an, dann wählt der HTPC das Konto.
+Die Entität für die Musik zeigt Favoriten und zuletzt Gehörtes und spielt auch Links von YouTube Music.
 
 **Home Assistant (MQTT, eingefroren)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem
 Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine neuen Funktionen und enthält keinen

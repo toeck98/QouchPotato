@@ -25,6 +25,8 @@ import { type NavTarget, primaryAction } from "./catalog-ui";
 import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
 import type { PlayHandler } from "./HeroInfo";
+import { MiniPlayer } from "./MiniPlayer";
+import { MusicPage } from "./MusicPage";
 import { PhotosPage } from "./PhotosPage";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
 import { ProfilePickerOverlay } from "./ProfilePickerOverlay";
@@ -418,6 +420,22 @@ export default function App() {
     },
     [navigate],
   );
+  const openMusic = useCallback(() => {
+    navigate({ name: "music" });
+    focusLater("MUSIC_TOGGLE", navKeyOf("music"));
+  }, [navigate]);
+  const controlMusic = useCallback(
+    (command: "toggle" | "play") =>
+      void client.http
+        .post("/api/v1/music/transport", { command })
+        .catch((e: unknown) => setMessage({ kind: "error", text: daemonErrorMessage(e) })),
+    [client],
+  );
+  const music = state?.music;
+  const miniPlayer = useMemo(
+    () => <MiniPlayer music={music} onOpen={openMusic} onResume={() => controlMusic("play")} />,
+    [music, openMusic, controlMusic],
+  );
   const launchApp = useCallback((app: LaunchableApp) => live.current.daemon.launchApp(app), []);
   /** The Jellyfin tile asks who is watching when there is a choice (the F3 / green key: the daemon decides). */
   const launchTile = useCallback((app: LaunchableApp) => {
@@ -426,7 +444,14 @@ export default function App() {
     else live.current.daemon.launchApp(app);
   }, []);
 
-  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent, openPicker, toggleSound };
+  /** Play/pause of a keyboard; the daemon does the same with the keys of remote and phone. */
+  const playPause = (): boolean => {
+    if (trailerOn || !music || music.state === "idle") return playCurrent();
+    controlMusic("toggle");
+    return true;
+  };
+
+  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent, playPause, openPicker, toggleSound };
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const toggleQuickSettings = useCallback(() => handlersRef.current.togglePanel("quick"), []);
@@ -458,6 +483,10 @@ export default function App() {
           if (!e.repeat && h.toggleSound()) e.preventDefault();
           break;
         case "MediaPlayPause":
+          if (!e.repeat && h.playPause()) e.preventDefault();
+          break;
+        // X on the gamepad: always the title on screen.
+        case "MediaPlay":
           if (!e.repeat && h.playCurrent()) e.preventDefault();
           break;
         case "Escape":
@@ -493,7 +522,12 @@ export default function App() {
     <FocusContext.Provider value={focusKey}>
       <OledProtection ui={ui} />
       <div ref={ref} className="qp-page-y relative flex h-screen w-screen flex-col gap-[1rem] overflow-clip">
-        <TopNav active={page.name} onNavigate={handleNavigate} onQuickSettings={toggleQuickSettings} />
+        <TopNav
+          active={page.name}
+          onNavigate={handleNavigate}
+          onQuickSettings={toggleQuickSettings}
+          player={miniPlayer}
+        />
 
         {/* Update banner: only while a newer release is available; never steals the focus */}
         <Hud>
@@ -509,6 +543,8 @@ export default function App() {
           />
         ) : page.name === "photos" ? (
           <PhotosPage client={client} onOpenSettings={openSettings} />
+        ) : page.name === "music" ? (
+          <MusicPage client={client} music={state?.music} onOpenSettings={openSettings} />
         ) : (
           <SectionPage
             key={page.name}
@@ -614,7 +650,7 @@ export default function App() {
 
         {trailers.cinema.active && <CinemaHint />}
         {ambient.active && settings.settings?.ambient && (
-          <AmbientScreen client={client} settings={settings.settings.ambient} />
+          <AmbientScreen client={client} settings={settings.settings.ambient} music={music} />
         )}
         {/* REST/WebSocket errors and answers of the daemon to „Abspielen“ */}
         {banner && <Banner message={banner} />}

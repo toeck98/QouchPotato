@@ -19,6 +19,7 @@ from .runtime import QouchPotatoConfigEntry
 TO_REDACT: Final = {CONF_HOST, CONF_TOKEN, CONF_PAIRED_DEVICE_ID, CONF_WOL_MAC}
 STATE_FIELDS: Final = {
     "media": ("state", "source"),
+    "music": ("status", "state"),
     "vpn": ("connected", "mode"),
     "ambilight": ("reachable", "enabled", "mode"),
     "bluetooth": ("available", "powered", "scanning"),
