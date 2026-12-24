@@ -575,6 +575,49 @@
               ],
               "type": "object"
             },
+            "steam_switch": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "message": {
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    "persona": {
+                      "maxLength": 128,
+                      "type": "string"
+                    },
+                    "phase": {
+                      "enum": [
+                        "shutting_down",
+                        "starting",
+                        "waiting_for_login",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "started_at": {
+                      "type": "string"
+                    },
+                    "steam_id": {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "phase",
+                    "steam_id",
+                    "persona",
+                    "started_at"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tv_cec_connected": {
               "type": "boolean"
             },
@@ -1524,6 +1567,49 @@
                 "jellyfin_accounts"
               ],
               "type": "object"
+            },
+            "steam_switch": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "message": {
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    "persona": {
+                      "maxLength": 128,
+                      "type": "string"
+                    },
+                    "phase": {
+                      "enum": [
+                        "shutting_down",
+                        "starting",
+                        "waiting_for_login",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "started_at": {
+                      "type": "string"
+                    },
+                    "steam_id": {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "phase",
+                    "steam_id",
+                    "persona",
+                    "started_at"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "tv_cec_connected": {
               "type": "boolean"

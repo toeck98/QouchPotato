@@ -108,6 +108,7 @@ import { createJellyfinIntegration } from "./services/catalog/jellyfin-integrati
 import type { JellyfinPlayerRouterOptions } from "./services/catalog/jellyfin-player-router.js";
 import { CEC_KEY_PREFIX, CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
+import { createWindowsSteamControl, type SteamControl } from "./services/catalog/steam-account-switcher.js";
 import { createSteamIntegration, type SteamIntegration } from "./services/catalog/steam-integration.js";
 import { createWindowsSteamRegistry, type SteamRegistry } from "./services/catalog/steam-local.js";
 import { HyperionAmbilightService, type HyperionTransport } from "./services/hyperion-ambilight.js";
@@ -266,6 +267,8 @@ export interface CreateDaemonOptions {
   winHelper?: DaemonWinHelper | null;
   /** Steam's registry values. Default: the Windows registry in native mode, else none. */
   steamRegistry?: SteamRegistry | null;
+  /** Quits and starts Steam for an account switch. Default: Windows in native mode, else none. */
+  steamControl?: SteamControl | null;
   /** Built-in player overrides (process, IPC socket, platform, timers), mainly for tests. */
   playerOptions?: Partial<
     Pick<
@@ -947,6 +950,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     helper: winHelper,
     registry:
       options.steamRegistry !== undefined ? options.steamRegistry : native ? createWindowsSteamRegistry() : null,
+    control: options.steamControl !== undefined ? options.steamControl : native ? createWindowsSteamControl() : null,
     online: {
       fetch: options.steamFetch ?? (simulate ? null : globalThis.fetch),
       cacheDir: memoryOnly ? null : installContext.dirs.cacheSteam,
@@ -974,6 +978,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       state,
       apps: { launch: openApp },
       ...(jellyfin.router ? { jellyfinApp: jellyfin.router } : {}),
+      steam: steam.switcher,
       input: inputRouter,
       vpn,
       ambilight: hyperion,

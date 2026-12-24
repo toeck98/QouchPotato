@@ -16,6 +16,7 @@ export * from "./services/simulated-mpv.js";
 export * from "./services/catalog/qp-jellyfin-player.js";
 export * from "./services/ha-mqtt.js";
 export * from "./services/catalog/catalog-service.js";
+export * from "./services/catalog/steam-account-switcher.js";
 export * from "./services/catalog/steam-integration.js";
 export * from "./services/catalog/steam-local.js";
 export * from "./services/catalog/steam-online.js";

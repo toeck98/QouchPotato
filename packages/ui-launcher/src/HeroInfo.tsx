@@ -10,6 +10,8 @@ export interface PlayOptions {
   resume?: boolean;
   /** Account to play as; absent: the daemon decides. */
   profile?: string;
+  /** The user agreed to switch the Steam account. */
+  confirm?: boolean;
 }
 export type PlayHandler = (item: CatalogItem, options?: PlayOptions) => void;
 

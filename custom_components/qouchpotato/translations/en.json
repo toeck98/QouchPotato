@@ -321,6 +321,9 @@
     },
     "entry_not_loaded": {
       "message": "{name} is not set up at the moment."
+    },
+    "unknown_steam_account": {
+      "message": "There is no single Steam account \"{account}\". Known accounts: {accounts}"
     }
   },
   "issues": {
@@ -359,6 +362,20 @@
         "app": {
           "name": "App",
           "description": "The app to launch."
+        },
+        "config_entry_id": {
+          "name": "Appliance",
+          "description": "Only needed if there is more than one appliance."
+        }
+      }
+    },
+    "switch_steam_account": {
+      "name": "Switch Steam account",
+      "description": "Restarts Steam with another account that is signed in on the appliance. Not possible while a game runs.",
+      "fields": {
+        "account": {
+          "name": "Account",
+          "description": "Profile name or SteamID64 of the account."
         },
         "config_entry_id": {
           "name": "Appliance",

@@ -32,9 +32,14 @@ verwenden, ohne dass Passwörter durch QouchPotato verarbeitet oder gespeichert 
 2. **Geführter Wechsel per `AutoLoginUser`:** Ein Wechsel erfolgt kontrolliert in dieser Reihenfolge:
    1. laufendes Steam sauber beenden (`steam.exe -shutdown`) und auf Prozessende warten,
    2. Registry-Wert `HKCU\Software\Valve\Steam\AutoLoginUser` auf den Ziel-Account setzen,
-   3. Steam neu starten (Big Picture).
-      Kein Eingriff in Steam-Dateien, keine Passwörter, kein Erzwingen eines Prozess-Kills.
-3. Ein Wechsel ist nur bei geschlossenem Spiel zulässig; der Launcher warnt vor ungesicherten Spielständen.
+   3. in `loginusers.vdf` `MostRecent` auf das Zielkonto setzen (vorher Sicherung als `loginusers.vdf.qp-backup`),
+   4. Steam neu starten (`-silent`) und auf die Anmeldung warten; nach 60 s wird das Steam-Fenster für eine Anmeldung
+      von Hand (Steam Guard, abgelaufenes Token) nach vorn geholt, höchstens 5 min.
+      Keine Passwörter, kein Erzwingen eines Prozess-Kills: Beendet sich Steam nicht in 30 s, bleibt alles unverändert.
+3. Ein Wechsel ist nur bei geschlossenem Spiel zulässig; läuft ein Spiel, lehnt der Daemon ihn ab.
+4. **Umsetzung:** `SteamAccountSwitcher` im Daemon. `apps.steam.library.account_switch`: `guided` (Rückfrage im Launcher,
+   Standard), `auto` oder `off`. Fortschritt in `state.steam_switch`; Auslöser sind Spiele eines anderen Kontos,
+   `POST /api/v1/steam/switch-account` und die Home-Assistant-Aktion `qouchpotato.switch_steam_account`.
 
 ## Konsequenzen
 

@@ -34,7 +34,7 @@ export interface CatalogProvider {
   readonly sections?: readonly CatalogSection[];
   rows(ctx: CatalogProviderContext): Promise<DashboardRow[]>;
   detail(itemId: string, ctx: { profileId?: string }): Promise<CatalogItemDetail | null>;
-  play(itemId: string, opts: { resume?: boolean; profileId?: string }): Promise<CatalogPlayResult>;
+  play(itemId: string, opts: { resume?: boolean; profileId?: string; confirm?: boolean }): Promise<CatalogPlayResult>;
 }
 
 /** Item id prefix → owning provider. */
@@ -209,6 +209,7 @@ export class CatalogService extends EventEmitter<CatalogServiceEvents> {
     return provider.play(req.id, {
       ...(req.resume !== undefined ? { resume: req.resume } : {}),
       ...(req.profile !== undefined ? { profileId: req.profile } : {}),
+      ...(req.confirm !== undefined ? { confirm: req.confirm } : {}),
     });
   }
 

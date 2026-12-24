@@ -20,6 +20,7 @@ import {
   type SteamSnapshot,
   type SteamUser,
 } from "./steam-local.js";
+import { type SteamAccountSwitcher, STEAM_SWITCH_ETA_S } from "./steam-account-switcher.js";
 import type { SteamOnline, SteamOnlineTarget } from "./steam-online.js";
 import { shortcutGameId } from "./vdf.js";
 
@@ -65,6 +66,8 @@ const TEXT = {
     shortcut: "Nicht-Steam-Spiel",
     library: (persona: string) => `Bibliothek ${persona}`,
     install: (title: string) => `Bitte die Installation von „${title}“ in Steam bestätigen.`,
+    switch: (persona: string) =>
+      `Dafür muss Steam zu „${persona}“ wechseln. Das dauert etwa ${STEAM_SWITCH_ETA_S} Sekunden.`,
   },
   en: {
     rows: {
@@ -78,6 +81,8 @@ const TEXT = {
     shortcut: "Non-Steam game",
     library: (persona: string) => `Library of ${persona}`,
     install: (title: string) => `Please confirm the installation of “${title}” in Steam.`,
+    switch: (persona: string) =>
+      `Steam has to switch to “${persona}” for this. That takes about ${STEAM_SWITCH_ETA_S} seconds.`,
   },
 };
 
@@ -85,6 +90,8 @@ export interface SteamProviderOptions {
   library: SteamLibrary;
   /** Owned games, store metadata and artwork; the local library works without it. */
   online?: SteamOnline;
+  /** Signs in the owner of a game; without it games start in the signed-in account. */
+  switcher?: Pick<SteamAccountSwitcher, "mode" | "switchTo">;
   signer: MediaUrlSigner;
   imageProxy: ImageProxy;
   language: () => "de" | "en";
@@ -256,17 +263,46 @@ export class SteamProvider implements CatalogProvider {
     };
   }
 
-  /** Account switching follows later: the game starts in whatever account Steam is signed in with. */
-  async play(itemId: string): Promise<CatalogPlayResult> {
+  /** `profileId`: the Steam account to play with; otherwise an account that has the game. */
+  async play(
+    itemId: string,
+    { profileId, confirm }: { profileId?: string; confirm?: boolean } = {},
+  ): Promise<CatalogPlayResult> {
     const snapshot = await this.snapshot();
     const game = this.find(snapshot, itemId);
     if (!game) throw new CatalogError("not_found", "Unknown catalog item");
-    if (!isPlayable(game)) {
-      if (!snapshot.users.some((user) => this.libraryOwns(user.steamId, game.appid))) {
-        throw new CatalogError("conflict", "The game is not installed");
+    const install = !isPlayable(game);
+    if (install && !snapshot.users.some((user) => this.libraryOwns(user.steamId, game.appid))) {
+      throw new CatalogError("conflict", "The game is not installed");
+    }
+    const gameId = game.shortcut ? shortcutGameId(game.appid) : String(game.appid);
+    // Before an installation Steam asks for the drive, nothing is downloaded before that.
+    const uri = install ? `steam://install/${game.appid}` : `steam://rungameid/${gameId}`;
+
+    const { switcher } = this.options;
+    const account = this.accountFor(snapshot, game, profileId);
+    if (switcher && switcher.mode !== "off" && account) {
+      if (switcher.mode === "guided" && !confirm) {
+        return {
+          ok: true,
+          started: false,
+          app_id: "steam",
+          confirmation_required: true,
+          confirmation: {
+            kind: "steam_account",
+            steam_id: account.steamId,
+            persona: account.personaName,
+            eta_s: STEAM_SWITCH_ETA_S,
+          },
+          message: TEXT[this.options.language()].switch(account.personaName),
+        };
       }
-      // Steam asks for the drive, nothing is downloaded before that.
-      await this.open(`steam://install/${game.appid}`);
+      await switcher.switchTo(account.steamId, () => this.open(uri));
+      return { ok: true, started: true, app_id: "steam" };
+    }
+
+    await this.open(uri);
+    if (install) {
       return {
         ok: true,
         started: false,
@@ -274,8 +310,6 @@ export class SteamProvider implements CatalogProvider {
         message: TEXT[this.options.language()].install(game.name.slice(0, 200)),
       };
     }
-    const gameId = game.shortcut ? shortcutGameId(game.appid) : String(game.appid);
-    await this.open(`steam://rungameid/${gameId}`);
     return { ok: true, started: true, app_id: "steam" };
   }
 
@@ -303,6 +337,19 @@ export class SteamProvider implements CatalogProvider {
   }
 
   // ---- internals -------------------------------------------------------------
+
+  /** The account that has to be signed in for the game, `null` if the current one will do. */
+  private accountFor(snapshot: SteamSnapshot, game: SteamGame, wanted: string | undefined): SteamUser | null {
+    const { users, activeUser } = snapshot;
+    const chosen = users.find((u) => u.steamId === wanted);
+    if (chosen) return chosen.steamId === activeUser ? null : chosen;
+    const owners = users.filter((u) => belongsTo(game, u.steamId));
+    if (owners.some((u) => u.steamId === activeUser)) return null;
+    // Whoever played it last; without any history the owner of the installation.
+    const rank = (u: SteamUser): number =>
+      game.players.get(u.steamId)?.lastPlayed || (u.steamId === game.lastOwner ? 0.5 : 0);
+    return owners.sort((a, b) => rank(b) - rank(a))[0] ?? null;
+  }
 
   private async open(uri: string): Promise<void> {
     try {

@@ -351,6 +351,8 @@ export interface DaemonApiDeps {
   jellyfin?: ApiJellyfin;
   /** `POST /api/v1/jellyfin/app-launch`: PIN check, then JMP for that account (absent: 503). */
   jellyfinApp?: { launchApp(accountId: string, pin?: string): Promise<AppLaunchResult> };
+  /** `/api/v1/steam/switch-account*` and `steam.switch_account` (absent: 503 `steam_unavailable`). */
+  steam?: { switchTo(steamId: string): Promise<void>; cancel(): boolean };
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
@@ -531,6 +533,7 @@ const jellyfinActiveBodySchema = z
 const jellyfinAppLaunchBodySchema = z
   .object({ account_id: z.string().min(1).max(128), pin: z.string().max(16).optional() })
   .strict();
+const steamSwitchBodySchema = z.object({ steam_id: z.string().regex(/^\d{17}$/, "expected a SteamID64") }).strict();
 const jellyfinIdParamsSchema = z.object({ id: z.string().min(1).max(128) });
 const jellyfinSessionParamsSchema = z.object({ sessionId: z.string().min(1).max(64) });
 
@@ -808,6 +811,7 @@ const REQUEST_METHOD_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Obje
   "updates.install": "updates",
   "updates.cancel": "updates",
   "jellyfin.set_active_profile": "apps",
+  "steam.switch_account": "apps",
 });
 
 /**
@@ -1703,6 +1707,7 @@ export class DaemonApiServer {
     });
 
     this.registerJellyfinRoutes(app, limited);
+    this.registerSteamRoutes(app, limited);
 
     app.get("/api/v1/diagnostics", async () => {
       if (!this.deps.diagnostics) {
@@ -1843,6 +1848,28 @@ export class DaemonApiServer {
       const jellyfinApp = this.deps.jellyfinApp;
       if (!jellyfinApp) throw new ApiError(503, "jellyfin_unavailable", "Jellyfin is not available");
       return { ok: true, result: await jellyfinApp.launchApp(account_id, pin) };
+    });
+  }
+
+  // ---- Steam accounts -----------------------------------------------------------
+
+  /** Asking for it is the confirmation. Returns when the switch is under way (`state.steam_switch`). */
+  private async switchSteamAccount(body: unknown, where?: string): Promise<void> {
+    const { steam_id } = parse(steamSwitchBodySchema, body, where);
+    if (!this.deps.steam) throw new ApiError(503, "steam_unavailable", "Steam is not available");
+    await this.deps.steam.switchTo(steam_id);
+  }
+
+  private registerSteamRoutes(
+    app: FastifyInstance,
+    limited: (group: "settings" | "input") => RouteShorthandOptions,
+  ): void {
+    app.post("/api/v1/steam/switch-account", limited("input"), async (req) => {
+      await this.switchSteamAccount(req.body);
+      return { ok: true };
+    });
+    app.post("/api/v1/steam/switch-account/cancel", limited("input"), async () => {
+      return { ok: true, cancelled: this.deps.steam?.cancel() ?? false };
     });
   }
 
@@ -2317,6 +2344,8 @@ export class DaemonApiServer {
         const { id, pin } = parse(jellyfinActiveBodySchema, p, "params");
         return this.requireJellyfin().setActiveProfile(id, pin);
       }
+      case "steam.switch_account":
+        return this.switchSteamAccount(p, "params");
       default:
         throw new ApiError(400, "unknown_method", `Unknown method "${req.method}"`);
     }

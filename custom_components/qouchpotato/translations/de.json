@@ -321,6 +321,9 @@
     },
     "entry_not_loaded": {
       "message": "{name} ist im Moment nicht eingerichtet."
+    },
+    "unknown_steam_account": {
+      "message": "Es gibt kein eindeutiges Steam-Konto „{account}“. Bekannte Konten: {accounts}"
     }
   },
   "issues": {
@@ -359,6 +362,20 @@
         "app": {
           "name": "App",
           "description": "Die App, die gestartet wird."
+        },
+        "config_entry_id": {
+          "name": "Gerät",
+          "description": "Nur nötig, wenn es mehr als ein Gerät gibt."
+        }
+      }
+    },
+    "switch_steam_account": {
+      "name": "Steam-Konto wechseln",
+      "description": "Startet Steam mit einem anderen Konto neu, das auf dem Gerät angemeldet ist. Nicht möglich, solange ein Spiel läuft.",
+      "fields": {
+        "account": {
+          "name": "Konto",
+          "description": "Profilname oder SteamID64 des Kontos."
         },
         "config_entry_id": {
           "name": "Gerät",

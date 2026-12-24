@@ -256,7 +256,8 @@ _Optionen_ (_Geräte & Dienste → QouchPotato → Konfigurieren_):
   und in Windows aktiviert sein; Home Assistant muss im selben Netz stehen.
 
 _Aktionen:_ `qouchpotato.send_text` (`text`, optional `submit`) tippt einen Text, `qouchpotato.launch_app` (`app`: `launcher`,
-`youtube`, `jellyfin`, `steam`, `emulationstation`) startet eine App. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
+`youtube`, `jellyfin`, `steam`, `emulationstation`) startet eine App, `qouchpotato.switch_steam_account` (`account`: Profilname oder SteamID64) wechselt das
+Steam-Konto. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
 
 **Home Assistant (MQTT, eingefroren)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem
 Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine neuen Funktionen und enthält keinen
@@ -360,7 +361,8 @@ Home Assistant. The appliance is discovered through mDNS, or add the integration
 services_, remove QouchPotato from HACS, restart Home Assistant and revoke the paired device in QouchPotato.
 _Options:_ turn off action (TV standby, suspend the appliance, both, shut down), volume control (appliance, TV/receiver through
 HDMI-CEC, none) and the MAC address for Wake-on-LAN (empty: the address the appliance reports).
-_Actions:_ `qouchpotato.send_text` (`text`, optional `submit`) and `qouchpotato.launch_app` (`app`); add `config_entry_id` if
+_Actions:_ `qouchpotato.send_text` (`text`, optional `submit`) and `qouchpotato.launch_app` (`app`),
+`qouchpotato.switch_steam_account` (`account`: profile name or SteamID64); add `config_entry_id` if
 there is more than one appliance. Changing daemon settings (automatic updates, numbers) needs a full-access API token; a
 paired Home Assistant can only read them. MQTT discovery is frozen: it keeps working, but gets no new features and no longer
 contains a media player.

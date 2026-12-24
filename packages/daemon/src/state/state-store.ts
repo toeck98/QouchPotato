@@ -3,6 +3,7 @@ import type {
   GamingState,
   ProfilesState,
   SteamAccountSummary,
+  SteamSwitchState,
   UpdateStatusDto,
 } from "@qouchpotato/protocol";
 import type {
@@ -249,7 +250,12 @@ export class StateStore {
     return this.setOptionalBlock("gaming", gaming);
   }
 
-  private setOptionalBlock<K extends "updates" | "activity" | "profiles" | "gaming">(
+  /** Replaces the running Steam account switch (`state.steam_switch`, `null` once it ended). */
+  setSteamSwitch(value: SteamSwitchState | null): StateDiff | null {
+    return this.setOptionalBlock("steam_switch", value);
+  }
+
+  private setOptionalBlock<K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch">(
     key: K,
     value: Exclude<SystemState[K], undefined>,
   ): StateDiff | null {

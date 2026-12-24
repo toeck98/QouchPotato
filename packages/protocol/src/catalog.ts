@@ -96,6 +96,17 @@ export interface CatalogPlayRequest {
   id: string;
   resume?: boolean;
   profile?: string;
+  /** The user agreed to what `confirmation_required` asked. */
+  confirm?: boolean;
+}
+
+/** Starting the item needs another Steam account to be signed in. */
+export interface CatalogPlayConfirmation {
+  kind: "steam_account";
+  steam_id: string;
+  persona: string;
+  /** Usual duration of the switch in seconds. */
+  eta_s: number;
 }
 
 export interface CatalogPlayResult {
@@ -105,6 +116,8 @@ export interface CatalogPlayResult {
   player?: string;
   /** Nothing was started yet: the user has to confirm first (`message` explains what). */
   confirmation_required?: boolean;
+  /** What to confirm; repeat the request with `confirm: true` and `profile`. */
+  confirmation?: CatalogPlayConfirmation;
   message?: string;
 }
 
@@ -192,7 +205,12 @@ export const catalogResponseSchema = z.object({
 });
 
 export const catalogPlayRequestSchema = z
-  .object({ id: itemId, resume: z.boolean().optional(), profile: catalogProfileIdSchema.optional() })
+  .object({
+    id: itemId,
+    resume: z.boolean().optional(),
+    profile: catalogProfileIdSchema.optional(),
+    confirm: z.boolean().optional(),
+  })
   .strict();
 
 export const catalogPlayResultSchema = z.object({
@@ -201,6 +219,14 @@ export const catalogPlayResultSchema = z.object({
   app_id: z.string().max(128).optional(),
   player: z.string().max(128).optional(),
   confirmation_required: z.boolean().optional(),
+  confirmation: z
+    .object({
+      kind: z.literal("steam_account"),
+      steam_id: z.string().min(1).max(32),
+      persona: z.string().max(128),
+      eta_s: count,
+    })
+    .optional(),
   message: z.string().max(2048).optional(),
 });
 
