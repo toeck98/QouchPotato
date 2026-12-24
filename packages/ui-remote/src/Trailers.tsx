@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Clapperboard, Pause, Play, RefreshCw, Trash2 } from "lucide-react";
 import {
+  type CatalogItem,
   controlTrailers,
   type DaemonClient,
   daemonErrorMessage,
@@ -35,7 +36,8 @@ function describe({ choice, status, source }: TrailerItemResponse): string {
 }
 
 /** Trailer of an item and „Falscher Trailer?“. Shows nothing with a daemon that has no trailers. */
-export function TrailerChoice({ client, itemId }: { client: DaemonClient; itemId: string }) {
+export function TrailerChoice({ client, item }: { client: DaemonClient; item: CatalogItem }) {
+  const itemId = item.id;
   const [info, setInfo] = useState<TrailerItemResponse | null>(null);
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState("");
@@ -129,7 +131,7 @@ export function TrailerChoice({ client, itemId }: { client: DaemonClient; itemId
               </Btn>
             )}
           </div>
-          <p className="text-xs text-slate-400">Gilt für alle Folgen derselben Staffel.</p>
+          {item.kind === "episode" && <p className="text-xs text-slate-400">Gilt für alle Folgen derselben Staffel.</p>}
         </form>
       )}
       {error && (

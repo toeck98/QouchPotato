@@ -216,7 +216,7 @@ function DetailSheet({
             ))}
           </fieldset>
         )}
-        <TrailerChoice client={client} itemId={item.id} />
+        <TrailerChoice client={client} item={item} />
         {shown.overview && <p className="whitespace-pre-line text-sm text-slate-300">{shown.overview}</p>}
       </div>
     </dialog>
