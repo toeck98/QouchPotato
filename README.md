@@ -273,6 +273,7 @@ Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine n
 - **HTTPS ist optional**, mit eigenen Zertifikatsdateien oder über einen Reverse-Proxy: [`docs/user/https.md`](docs/user/https.md).
 - **Authentifizierung ist immer aktiv** (siehe Migrationshinweis unten). `/health` und die UIs bleiben ohne Token erreichbar.
 - **Härtung:** Same-Origin-CORS, `Host`-Allowlist gegen DNS-Rebinding, Rate-Limits auf Power/Input/Bluetooth (HTTP 429), WebSocket-Limits (64 KiB pro Nachricht, 30-s-Heartbeat, max. `max_ws_per_ip` Verbindungen pro IP), Security-Header und eine Content-Security-Policy für die UIs.
+- **Trailer-Suche ist aus**, bis du sie unter `metadata:` einschaltest. TMDB, KinoCheck und IGDB erfahren dann, welche Titel gesucht werden (IDs, bei Spielen ohne Steam-Seite der Name). This product uses the TMDB API but is not endorsed or certified by TMDB.
 - **Keine Secrets im Repo** – Token, API-Keys, Passwörter und VPN-Profile nur per Umgebungsvariable oder lokaler Override-Datei.
 - **Keine GPL-Binaries** (`ffmpeg`, `mpv`) im Release-Bundle; siehe [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - Sicherheitslücken bitte privat melden: [`SECURITY.md`](SECURITY.md).

@@ -212,6 +212,16 @@ function DisplaySettings({ store }: { store: UseSettings }) {
   );
 }
 
+/** Notices the providers of the trailer search ask for; the TMDB sentence has to be shown word for word. */
+function DataSources() {
+  return (
+    <section aria-label="Datenquellen" className="px-[1.8rem] py-[0.6rem] text-[1.2rem] text-slate-400">
+      <p>Trailer-Suche, wenn eingeschaltet: TMDB, KinoCheck und IGDB.</p>
+      <p lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+    </section>
+  );
+}
+
 function ComingSoon({ name, text }: { name: string; text: string }) {
   return (
     <div className="flex flex-col gap-[1rem] rounded-[1.8rem] bg-white/5 p-[2.4rem] ring-1 ring-white/10">
@@ -243,7 +253,12 @@ export function SettingsPage({ client, store, initialTab = "display" }: Settings
           )}
           <Panel key={tab}>
             {tab === "display" && <DisplaySettings store={store} />}
-            {tab === "system" && <SystemContent client={client} />}
+            {tab === "system" && (
+              <>
+                <SystemContent client={client} />
+                <DataSources />
+              </>
+            )}
             {tab === "jellyfin" && <JellyfinSettings client={client} store={store} />}
             {tab === "steam" && (
               <ComingSoon

@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { SteamLibraryConfig } from "../../config/schema.js";
 import { atomicWriteFile } from "../../core/atomic-write.js";
 import type { ImageProvider } from "../image-proxy.js";
+import { readLimited } from "../metadata/json-client.js";
 import { ARTWORK_KINDS, type ArtworkKind } from "./steam-local.js";
 
 /**
@@ -454,7 +455,7 @@ export class SteamOnline {
         redirect: "error",
         signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(timeoutMs)]),
       });
-      if (response.ok) return JSON.parse(await readLimited(response));
+      if (response.ok) return JSON.parse(await readLimited(response, MAX_JSON_BYTES));
       await response.body?.cancel().catch(() => {});
       const { status } = response;
       if (status === 404) return null;
@@ -539,15 +540,4 @@ export class SteamOnline {
       this.options.log?.warn(`[steam] saving the metadata cache failed: ${errMsg(e)}`);
     }
   }
-}
-
-async function readLimited(response: Response): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of response.body ?? []) {
-    size += chunk.byteLength;
-    if (size > MAX_JSON_BYTES) throw new Error("answer is too large");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
 }

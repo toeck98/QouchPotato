@@ -246,6 +246,16 @@ player:
     extra_args: [] # nur "--option" / "--option=wert"; Skripte, IPC, Header u. a. sind gesperrt
 
 # ---------------------------------------------------------------------------
+# Trailer-Suche im Internet (alles standardmäßig aus). Übertragen werden nur die IDs der Titel, bei Spielen
+# ohne Steam-Seite der Name. Schlüssel gehören nie in diese Datei, nur in Umgebungsvariablen:
+# QOUCHPOTATO_TMDB_READ_ACCESS_TOKEN, QOUCHPOTATO_KINOCHECK_API_KEY (optional), QOUCHPOTATO_IGDB_CLIENT_SECRET
+# ---------------------------------------------------------------------------
+metadata:
+  tmdb: { enabled: false } # Filme und Serien; eigenes „API Read Access Token“ von themoviedb.org
+  kinocheck: { enabled: false } # deutsche Trailer; funktioniert auch ohne Schlüssel (kleines Kontingent)
+  igdb: { enabled: false, client_id: "" } # Spiele; eigene Twitch-Anwendung vom Typ „Vertraulich“
+
+# ---------------------------------------------------------------------------
 # Launcher-Oberfläche: Startwerte für „Einstellungen → Anzeige & OLED-Schutz“.
 # Sobald dort etwas geändert wird, gelten die im Launcher gespeicherten Werte.
 # ---------------------------------------------------------------------------

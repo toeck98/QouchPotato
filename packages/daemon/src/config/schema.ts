@@ -373,6 +373,34 @@ export const steamLibrarySchema = z
   .strict();
 export type SteamLibraryConfig = z.output<typeof steamLibrarySchema>;
 
+/** `metadata`: services that know the trailers of a title. All of them are opt-in; keys are secrets, never config. */
+export const metadataSchema = z
+  .object({
+    /** Token: `QOUCHPOTATO_TMDB_READ_ACCESS_TOKEN`. */
+    tmdb: z
+      .object({ enabled: z.boolean().default(false) })
+      .strict()
+      .prefault({}),
+    /** Works without a key; `QOUCHPOTATO_KINOCHECK_API_KEY` raises the quota. */
+    kinocheck: z
+      .object({ enabled: z.boolean().default(false) })
+      .strict()
+      .prefault({}),
+    /** Client secret of an own confidential Twitch application: `QOUCHPOTATO_IGDB_CLIENT_SECRET`. */
+    igdb: z
+      .object({
+        enabled: z.boolean().default(false),
+        client_id: z
+          .string()
+          .regex(/^[a-z0-9]{0,64}$/, "expected a Twitch client id")
+          .default(""),
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict();
+export type MetadataConfig = z.output<typeof metadataSchema>;
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -478,6 +506,7 @@ export const configSchema = z
     media: mediaSchema.prefault({}),
     jellyfin: jellyfinConfigSchema.prefault({}),
     player: playerSchema.prefault({}),
+    metadata: metadataSchema.prefault({}),
     updates: updatesConfigSchema.prefault({}),
     network: networkSchema.prefault({}),
     ui: uiConfigSchema.prefault({}),
@@ -519,10 +548,12 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  */
 export type QouchPotatoConfigInput = Omit<
   QouchPotatoConfig,
-  "server" | "apps" | "media" | "jellyfin" | "player" | "updates" | "network" | "ui"
+  "server" | "apps" | "media" | "jellyfin" | "player" | "metadata" | "updates" | "network" | "ui"
 > & {
   /** Optional: a missing `player` section falls back to the mpv defaults. */
   player?: z.input<typeof playerSchema>;
+  /** Optional: a missing `metadata` section means no online trailer search. */
+  metadata?: z.input<typeof metadataSchema>;
   /** Optional: a missing `jellyfin` section falls back to the schema defaults (disabled). */
   jellyfin?: z.input<typeof jellyfinConfigSchema>;
   server: ServerConfigInput;
@@ -552,6 +583,7 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     network: { wol_mac: config.network?.wol_mac ?? "" },
     ui: uiConfigSchema.parse(config.ui ?? {}),
     jellyfin: jellyfinConfigSchema.parse(config.jellyfin ?? {}),
+    metadata: metadataSchema.parse(config.metadata ?? {}),
     // Security relevant (argv of a spawned process): always validated, even for configs built in code.
     player: playerSchema.parse(config.player ?? {}),
     media: {
