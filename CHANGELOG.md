@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.10](https://github.com/toeck98/QouchPotato/compare/v0.2.9...v0.2.10) (2026-12-24)
+
+
+### Features
+
+* **ha:** HACS integration – config flow, pairing, update entity ([11cbb42](https://github.com/toeck98/QouchPotato/commit/11cbb42908d9cd4792e0785c570f243d48adce19))
+* **jellyfin:** app-start profile picker and JMP remote play ([#73](https://github.com/toeck98/QouchPotato/issues/73)) ([b750342](https://github.com/toeck98/QouchPotato/commit/b750342f1dcddddbe1ed60cff54792a2b006e52b))
+* **jellyfin:** multi-account dashboard and account resolver ([#71](https://github.com/toeck98/QouchPotato/issues/71)) ([81d143d](https://github.com/toeck98/QouchPotato/commit/81d143d851569fae02a4947a6f0e98c911c48253))
+* **launcher:** 10-foot shell v2 with OLED protection ([#70](https://github.com/toeck98/QouchPotato/issues/70)) ([27a6410](https://github.com/toeck98/QouchPotato/commit/27a6410c0e71ad896389553c62f24492848adca5))
+* **media:** transport API and HA platforms ([0bbb21e](https://github.com/toeck98/QouchPotato/commit/0bbb21e26b2465272b88e2261e0c799208b00262))
+* **player:** mpv host and QP jellyfin player (dual-GPU) ([#72](https://github.com/toeck98/QouchPotato/issues/72)) ([7e5cf47](https://github.com/toeck98/QouchPotato/commit/7e5cf47db21c0cf9ff489cc4528b79271c4c3c57))
+* **steam:** multi-account local library ([#74](https://github.com/toeck98/QouchPotato/issues/74)) ([e7921f6](https://github.com/toeck98/QouchPotato/commit/e7921f6ca6e35aeb5dcea4439a69b85802671444))
+
 ## [0.2.9](https://github.com/toeck98/QouchPotato/compare/v0.2.8...v0.2.9) (2026-12-23)
 
 
