@@ -135,6 +135,8 @@ describe("config defaults for the new fields", () => {
       cors_origins: [],
       allowed_hosts: [],
       max_ws_per_ip: 20,
+      tls: { enabled: false, port: 8443, cert_file: "", key_file: "", hostnames: [], reload: "watch" },
+      trusted_proxies: [],
     });
     expect(filled.apps.launcher.auto_launch).toBe(true);
     const explicit = applyConfigDefaults({

@@ -104,6 +104,9 @@
       },
       "jellyfin_account": {
         "default": "mdi:account"
+      },
+      "certificate_expiry": {
+        "default": "mdi:certificate-outline"
       }
     },
     "switch": {

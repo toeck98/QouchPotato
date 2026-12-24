@@ -15,24 +15,40 @@ from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 
 
 @callback
-def async_add_with_accounts(
+def async_add_when(
     entry: QouchPotatoConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
     create: Callable[[QouchPotatoRuntime], Entity],
+    condition: Callable[[QouchPotatoRuntime], bool],
 ) -> None:
-    """Add an entity as soon as the daemon reports a Jellyfin account."""
+    """Add an entity as soon as the daemon reports what it is about."""
     runtime = entry.runtime_data
     added = False
 
     @callback
     def add() -> None:
         nonlocal added
-        if not added and runtime.profiles.jellyfin_accounts:
+        if not added and condition(runtime):
             added = True
             async_add_entities([create(runtime)])
 
     entry.async_on_unload(runtime.async_add_listener(add))
     add()
+
+
+@callback
+def async_add_with_accounts(
+    entry: QouchPotatoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    create: Callable[[QouchPotatoRuntime], Entity],
+) -> None:
+    """Add an entity as soon as the daemon reports a Jellyfin account."""
+    async_add_when(
+        entry,
+        async_add_entities,
+        create,
+        lambda runtime: bool(runtime.profiles.jellyfin_accounts),
+    )
 
 
 class QouchPotatoEntity(Entity):

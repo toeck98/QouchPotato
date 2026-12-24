@@ -29,6 +29,8 @@ export * from "./security/api-token.js";
 export * from "./security/host-allowlist.js";
 export * from "./security/media-signer.js";
 export * from "./security/pairing.js";
+export * from "./security/trusted-proxies.js";
+export * from "./services/tls-listener.js";
 export * from "./api/server.js";
 export * from "./bootstrap.js";
 export * from "./services/activity-tracker.js";

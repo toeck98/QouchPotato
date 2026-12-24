@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import { promises as dns } from "node:dns";
 import * as nodeFs from "node:fs/promises";
-import net from "node:net";
+import http from "node:http";
+import https from "node:https";
+import net, { type LookupFunction } from "node:net";
 import path from "node:path";
+import { Readable } from "node:stream";
+import type { ReadableStream } from "node:stream/web";
 import { atomicWriteFile } from "../core/atomic-write.js";
 
 /**
@@ -13,7 +17,8 @@ import { atomicWriteFile } from "../core/atomic-write.js";
  *   way to proxy an arbitrary URL.
  * - SSRF guard: `http(s)` only, no userinfo, the host must be on the provider's allow-list, and IP literals as
  *   well as DNS results in loopback / private / link-local / metadata / multicast ranges are refused unless the
- *   provider was registered with `allowPrivateNetwork: true` (LAN servers such as Jellyfin or Immich). Redirects
+ *   provider was registered with `allowPrivateNetwork: true` (LAN servers such as Jellyfin or Immich). The request
+ *   then connects to exactly the addresses that were checked (a second lookup could answer differently). Redirects
  *   are followed manually (max 2 hops) and every hop is checked again; provider headers (API keys) are only sent
  *   to the original origin.
  * - Only raster images are served (`image/jpeg|png|webp|avif|gif`, verified by magic bytes – never SVG or HTML),
@@ -208,6 +213,46 @@ const isLocalProvider = (p: ImageProvider | LocalImageProvider): p is LocalImage
 export type LookupFn = (hostname: string) => Promise<readonly { address: string; family: number }[]>;
 
 const defaultLookup: LookupFn = (hostname) => dns.lookup(hostname, { all: true, verbatim: true });
+
+type CheckedAddress = { address: string; family: number };
+
+/** GET that connects to one of `addresses` whatever the DNS says by now; `Host` and TLS still use the URL's name. */
+export function pinnedGet(
+  url: URL,
+  init: { headers: Record<string, string>; signal: AbortSignal },
+  addresses: readonly CheckedAddress[],
+): Promise<Response> {
+  const lookup: LookupFunction = (_hostname, options, callback) => {
+    const wanted = addresses.filter((a) => !options.family || a.family === Number(options.family));
+    const [first] = wanted;
+    if (!first) callback(Object.assign(new Error("no address of this family"), { code: "ENOTFOUND" }), "");
+    else if (options.all)
+      callback(
+        null,
+        wanted.map(({ address, family }) => ({ address, family })),
+      );
+    else callback(null, first.address, first.family);
+  };
+  return new Promise((resolve, reject) => {
+    // `agent: false`: a pooled connection might belong to an earlier lookup.
+    const request = (url.protocol === "https:" ? https : http).get(url, { ...init, lookup, agent: false }, (res) => {
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+      }
+      const status = res.statusCode ?? 502;
+      const empty = status === 204 || status === 205 || status === 304;
+      if (empty) res.resume();
+      resolve(
+        new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array<ArrayBuffer>>), {
+          status,
+          headers,
+        }),
+      );
+    });
+    request.on("error", reject);
+  });
+}
 
 export interface ImageProxyOptions {
   /** `<dataDir>/cache/images`; `null` = no disk cache (memory-only runs). */
@@ -412,8 +457,11 @@ export class ImageProxy {
     return { ...image, fromCache: false };
   }
 
-  /** Throws `upstream_blocked` unless `url` is an allowed http(s) URL of the provider (incl. DNS check). */
-  async assertAllowedUrl(provider: ImageProvider, url: URL): Promise<void> {
+  /**
+   * Throws `upstream_blocked` unless `url` is an allowed http(s) URL of the provider (incl. DNS check). Returns the
+   * checked addresses the request must use, `null` if no lookup was needed.
+   */
+  async assertAllowedUrl(provider: ImageProvider, url: URL): Promise<readonly CheckedAddress[] | null> {
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new ImageProxyError("upstream_blocked", "Only http(s) upstream URLs are allowed");
     }
@@ -425,16 +473,16 @@ export class ImageProxy {
     if (!hostMatches(host, allowed)) {
       throw new ImageProxyError("upstream_blocked", "Upstream host is not allowed for this provider");
     }
-    if (provider.allowPrivateNetwork === true) return;
+    if (provider.allowPrivateNetwork === true) return null;
     if (net.isIP(host) !== 0) {
       if (isPrivateAddress(host)) throw new ImageProxyError("upstream_blocked", "Upstream address is not public");
-      return;
+      return null;
     }
     const lower = host.toLowerCase();
     if (lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".local")) {
       throw new ImageProxyError("upstream_blocked", "Upstream address is not public");
     }
-    let addresses: readonly { address: string }[];
+    let addresses: readonly CheckedAddress[];
     try {
       addresses = await this.lookup(host);
     } catch {
@@ -443,6 +491,7 @@ export class ImageProxy {
     if (addresses.length === 0 || addresses.some((a) => isPrivateAddress(a.address))) {
       throw new ImageProxyError("upstream_blocked", "Upstream address is not public");
     }
+    return addresses;
   }
 
   private async fetchUpstream(
@@ -459,10 +508,9 @@ export class ImageProxy {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     timer.unref?.();
-    const f = this.fetchImpl ?? globalThis.fetch;
     try {
       for (let hop = 0; ; hop++) {
-        await this.assertAllowedUrl(provider, url);
+        const addresses = await this.assertAllowedUrl(provider, url);
         this.upstreamRequests++;
         const headers: Record<string, string> = {
           Accept: ALLOWED_IMAGE_TYPES.join(", "),
@@ -470,7 +518,11 @@ export class ImageProxy {
         };
         let res: Response;
         try {
-          res = await f(url.toString(), { redirect: "manual", signal: controller.signal, headers });
+          const init = { signal: controller.signal, headers };
+          res =
+            addresses && !this.fetchImpl
+              ? await pinnedGet(url, init, addresses)
+              : await (this.fetchImpl ?? globalThis.fetch)(url.toString(), { ...init, redirect: "manual" });
         } catch {
           if (controller.signal.aborted) throw new ImageProxyError("upstream_timeout", "Upstream timed out");
           throw new ImageProxyError("upstream_error", "Upstream request failed");

@@ -108,6 +108,8 @@ class QouchPotatoRuntime:
     update_status: UpdateStatus | None = None
     #: Native components that are configured on the appliance.
     services: dict[str, ServiceHealth] = field(default_factory=dict)
+    #: HTTPS listener with its certificate, None unless it is switched on.
+    tls: JsonObject | None = None
     #: Runtime settings of the daemon, None while unknown.
     settings: JsonObject | None = None
     connected: bool = False
@@ -364,8 +366,12 @@ class QouchPotatoRuntime:
                 reachable=reachable if isinstance(reachable, bool) else None,
                 version=version if isinstance(version, str) else None,
             )
-        if services != self.services:
+        tls = reported.get("tls")
+        if not isinstance(tls, dict):
+            tls = None
+        if services != self.services or tls != self.tls:
             self.services = services
+            self.tls = tls
             self._notify()
 
     # ---- commands ------------------------------------------------------------

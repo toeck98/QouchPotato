@@ -1,5 +1,6 @@
 import { APP_IDS, type Settings, uiSettingsSchema, VPN_MODES } from "@qouchpotato/protocol";
 import { z } from "zod";
+import { isProxyRange } from "../security/trusted-proxies.js";
 
 // Single source of truth: the wire protocol (shared with the UIs).
 export { APP_IDS, VPN_MODES };
@@ -19,6 +20,30 @@ const allowedHost = z
   .string()
   .trim()
   .regex(/^(\*|\[[0-9a-z:.%]+\](:\d{1,5})?|[^\s/\\?#@[\]]+)$/i, 'must be "*" or a host name / IP (optional :port)');
+
+/** Host name or IP without a port. */
+const hostname = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[0-9a-z_:.-]+$/, "must be a host name or IP without a port");
+
+/** HTTPS in addition to HTTP, with certificate files that are renewed elsewhere (docs/user/https.md). */
+const tlsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    port: port.default(8443),
+    /** PEM certificate including the intermediate certificates (`fullchain.pem`). */
+    cert_file: z.string().trim().default(""),
+    /** Unencrypted PEM key (`privkey.pem`). */
+    key_file: z.string().trim().default(""),
+    /** Names the certificate has to cover; they are allowed `Host` values as well. */
+    hostnames: z.array(hostname).default([]),
+    /** `watch`: use a renewed certificate without a restart. */
+    reload: z.enum(["watch", "off"]).default("watch"),
+  })
+  .strict()
+  .refine((t) => !t.enabled || (t.cert_file !== "" && t.key_file !== ""), "needs cert_file and key_file");
 
 export const serverSchema = z
   .object({
@@ -40,8 +65,14 @@ export const serverSchema = z
     allowed_hosts: z.array(allowedHost).default([]),
     /** Maximum concurrent WebSocket connections per client IP. */
     max_ws_per_ip: z.number().int().min(1).max(1000).default(20),
+    tls: tlsSchema.prefault({}),
+    /** Reverse proxies (IP or CIDR) whose `X-Forwarded-For` tells the client's address. */
+    trusted_proxies: z
+      .array(z.string().trim().refine(isProxyRange, "must be an IP address or a CIDR range"))
+      .default([]),
   })
-  .strict();
+  .strict()
+  .refine((s) => !s.tls.enabled || s.tls.port !== s.port, { path: ["tls", "port"], error: "must differ from port" });
 
 export const launcherSchema = z
   .object({
@@ -541,6 +572,8 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
       cors_origins: config.server.cors_origins ?? [],
       allowed_hosts: config.server.allowed_hosts ?? [],
       max_ws_per_ip: config.server.max_ws_per_ip ?? 20,
+      tls: tlsSchema.parse(config.server.tls ?? {}),
+      trusted_proxies: config.server.trusted_proxies ?? [],
     },
     apps: {
       ...config.apps,

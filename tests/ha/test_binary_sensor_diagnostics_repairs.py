@@ -45,6 +45,7 @@ from .common import (
     update_doc,
 )
 
+CERTIFICATE = "sensor.qouchpotato_certificate_expiry"
 CONNECTION = "binary_sensor.qouchpotato_connection"
 BROKER = "binary_sensor.qouchpotato_broker_service"
 HELPER = "binary_sensor.qouchpotato_windows_helper"
@@ -142,6 +143,31 @@ async def test_state_sensors(
     assert state_of(hass, entity_id) == expected
     client.disconnect()
     assert state_of(hass, entity_id) == STATE_UNAVAILABLE
+
+
+async def test_certificate_sensor(
+    hass: HomeAssistant, setup_integration: Setup
+) -> None:
+    client = await setup_integration()
+    assert hass.states.get(CERTIFICATE) is None
+
+    report = diagnostics_doc()
+    report["services"]["tls"] = {
+        "listening": True,
+        "not_after": "2026-03-01T12:00:00.000Z",
+        "error": None,
+    }
+    client.async_get_diagnostics.return_value = report
+    await reconnect(hass, client)
+    assert state_of(hass, CERTIFICATE) == "2026-03-01T12:00:00+00:00"
+
+    tls = {"listening": False, "not_after": None, "error": "cert_file cannot be read"}
+    client.async_get_diagnostics.return_value = {"services": {"tls": tls}}
+    await reconnect(hass, client)
+    state = hass.states.get(CERTIFICATE)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["error"] == "cert_file cannot be read"
 
 
 # ---- diagnostics -------------------------------------------------------------

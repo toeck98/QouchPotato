@@ -239,7 +239,7 @@ media:
 | `select`        | VPN-Land, Ambilight-Modus, Ambilight-Effekt                                                                                                 |
 | `switch`        | VPN, Ambient-Sperre, automatische Updates¹                                                                                                  |
 | `number`        | Leerlaufzeit bis zum Ambient-Modus¹ ², Speicherplatz für Trailer¹ ²                                                                         |
-| `sensor`        | Aktive App, Installationsart², öffentliche IP-Adresse²                                                                                      |
+| `sensor`        | Aktive App, Installationsart², öffentliche IP-Adresse², Ablauf des HTTPS-Zertifikats                                                        |
 | `binary_sensor` | Verbindung, Broker-Dienst, Windows-Helper, Fernseher (CEC), Gaming, Ambient-Modus                                                           |
 | `button`        | Nach Updates suchen, Fernseher in Standby, Ambient-Modus starten³, Daemon neu starten³                                                      |
 | `event`         | Tasten der TV-Fernbedienung (HDMI-CEC)²                                                                                                     |
@@ -270,6 +270,7 @@ Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine n
 ## Sicherheit & Hinweise
 
 - **Nur im LAN betreiben**, niemals ins Internet exponieren. Der Daemon lauscht standardmäßig auf `0.0.0.0:8080`.
+- **HTTPS ist optional**, mit eigenen Zertifikatsdateien oder über einen Reverse-Proxy: [`docs/user/https.md`](docs/user/https.md).
 - **Authentifizierung ist immer aktiv** (siehe Migrationshinweis unten). `/health` und die UIs bleiben ohne Token erreichbar.
 - **Härtung:** Same-Origin-CORS, `Host`-Allowlist gegen DNS-Rebinding, Rate-Limits auf Power/Input/Bluetooth (HTTP 429), WebSocket-Limits (64 KiB pro Nachricht, 30-s-Heartbeat, max. `max_ws_per_ip` Verbindungen pro IP), Security-Header und eine Content-Security-Policy für die UIs.
 - **Keine Secrets im Repo** – Token, API-Keys, Passwörter und VPN-Profile nur per Umgebungsvariable oder lokaler Override-Datei.
@@ -296,17 +297,17 @@ Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine n
 
 ## Troubleshooting
 
-| Problem                                                  | Lösung                                                                                                                                                                                                   |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Optional dependency "koffi" could not be loaded`        | Unter Windows `pnpm --filter @qouchpotato/daemon add koffi` ausführen (oder `setup-appliance.ps1 -InstallWin32Koffi`) und neu bauen.                                                                     |
-| `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                  |
-| CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                  |
-| HDR/Dolby Vision fehlt                                   | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); Jellyfin-/mpv-Konfiguration aus `config/` prüfen.                           |
-| Kein Atmos / Bitstream                                   | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen.                                                  |
-| PWA lässt sich nicht installieren                        | Installierbare PWAs und Service Worker brauchen **HTTPS** (außer `localhost`). Im LAN reicht `http://<ip>:8080/remote/` als Web-App; für Installation einen HTTPS-Reverse-Proxy im Heimnetz vorschalten. |
-| Home Assistant/Jellyfin bei aktivem VPN nicht erreichbar | `vpn.lan_bypass_subnets` prüfen – das Heimnetz muss enthalten sein.                                                                                                                                      |
-| `400 invalid_host`                                       | Der HTPC wurde über einen unbekannten Hostnamen aufgerufen (DNS-Rebinding-Schutz). Den Namen unter `server.allowed_hosts` eintragen.                                                                     |
-| `401` / PWA meldet „Nicht gekoppelt“                     | Im Launcher „Handy koppeln“ wählen und den QR-Code scannen; für Skripte/Home Assistant den Token aus der Token-Datei (siehe Migrationshinweis) verwenden.                                                |
+| Problem                                                  | Lösung                                                                                                                                                                                                                  |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Optional dependency "koffi" could not be loaded`        | Unter Windows `pnpm --filter @qouchpotato/daemon add koffi` ausführen (oder `setup-appliance.ps1 -InstallWin32Koffi`) und neu bauen.                                                                                    |
+| `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                                 |
+| CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                                 |
+| HDR/Dolby Vision fehlt                                   | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); Jellyfin-/mpv-Konfiguration aus `config/` prüfen.                                          |
+| Kein Atmos / Bitstream                                   | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen.                                                                 |
+| PWA lässt sich nicht installieren                        | Installierbare PWAs und Service Worker brauchen **HTTPS** (außer `localhost`). Im LAN reicht `http://<ip>:8080/remote/` als Web-App; für die Installation HTTPS einrichten: [`docs/user/https.md`](docs/user/https.md). |
+| Home Assistant/Jellyfin bei aktivem VPN nicht erreichbar | `vpn.lan_bypass_subnets` prüfen – das Heimnetz muss enthalten sein.                                                                                                                                                     |
+| `400 invalid_host`                                       | Der HTPC wurde über einen unbekannten Hostnamen aufgerufen (DNS-Rebinding-Schutz). Den Namen unter `server.allowed_hosts` eintragen.                                                                                    |
+| `401` / PWA meldet „Nicht gekoppelt“                     | Im Launcher „Handy koppeln“ wählen und den QR-Code scannen; für Skripte/Home Assistant den Token aus der Token-Datei (siehe Migrationshinweis) verwenden.                                                               |
 
 ## Roadmap & weiterführende Dokumente
 
