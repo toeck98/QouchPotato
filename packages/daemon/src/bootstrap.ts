@@ -78,7 +78,7 @@ import {
   SimulatedBrokerClient,
   type BrokerClient,
 } from "./platform/broker-client.js";
-import type { WinHelperClient } from "./platform/win-helper-client.js";
+import { ProcessWinHelperClient, type WinHelperClient } from "./platform/win-helper-client.js";
 import {
   FocusGuard,
   SimulatedWindowController,
@@ -115,6 +115,8 @@ import {
 } from "./services/media-bridge.js";
 import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
 import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
+import { connectIpcSocket, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
+import { createSimulatedMpv } from "./services/simulated-mpv.js";
 import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
 import {
   API_TOKEN_ENV,
@@ -252,10 +254,25 @@ export interface CreateDaemonOptions {
    */
   mediaSigningKey?: string;
   /**
-   * Windows helper (anything with `getIdleMs()`) for OS input idle polling; default: none (API/UI/CEC activity
-   * only). A full `WinHelperClient` (with `getCapabilities()`) also feeds the capability probe.
+   * Windows helper (anything with `getIdleMs()`) for OS input idle polling. A full `WinHelperClient` also feeds
+   * the capability probe and the player's GPU / audio selection. Default: `bin\\qp-winhelper.exe` of the install on
+   * native Windows (if present), else none. `null` disables it. An injected helper is not stopped by `stop()`.
    */
-  winHelper?: (IdleSource & Partial<Pick<WinHelperClient, "getCapabilities" | "launchBreakaway">>) | null;
+  winHelper?: DaemonWinHelper | null;
+  /** Built-in player overrides (process, IPC socket, platform, timers), mainly for tests. */
+  playerOptions?: Partial<
+    Pick<
+      PlayerHostOptions,
+      | "processSpawner"
+      | "socketConnector"
+      | "ipcFiles"
+      | "platform"
+      | "now"
+      | "setTimeout"
+      | "clearTimeout"
+      | "quitGraceMs"
+    >
+  >;
   /**
    * Privileged QouchPotatoBroker client. Default: `SimulatedBrokerClient` in simulate mode, the named pipe client
    * (`install.json` `broker_pipe` or `\\.\pipe\QouchPotato.Broker`) for native `system` installs, none otherwise.
@@ -299,7 +316,47 @@ export interface CreateDaemonOptions {
   onUpdateShutdown?: () => void;
 }
 
+export type DaemonWinHelper = IdleSource &
+  Partial<
+    Pick<WinHelperClient, "getCapabilities" | "launchBreakaway" | "getDisplayTopology" | "getAudioEndpoints" | "stop">
+  >;
+
+/**
+ * The install's native helper (`<installDir>\\bin\\qp-winhelper.exe`) on native Windows, else `null`. The process is
+ * only spawned on first use; a missing or broken helper just turns its features off.
+ */
+export function createDefaultWinHelper(options: {
+  installDir: string;
+  platform: NodeJS.Platform;
+  simulate: boolean;
+  log: Pick<DaemonLogger, "warn">;
+  exists?: (file: string) => boolean;
+  create?: (command: string) => DaemonWinHelper;
+}): DaemonWinHelper | null {
+  if (options.platform !== "win32" || options.simulate) return null;
+  const command = path.win32.join(options.installDir, "bin", "qp-winhelper.exe");
+  try {
+    if (!(options.exists ?? existsSync)(command)) {
+      options.log.warn(`[winhelper] ${command} not found: GPU/audio detection and idle polling are off`);
+      return null;
+    }
+    const create =
+      options.create ??
+      ((file: string) =>
+        new ProcessWinHelperClient({
+          command: file,
+          onDiagnostic: (m) => options.log.warn(`[winhelper] ${m}`),
+        }));
+    return create(command);
+  } catch (e) {
+    options.log.warn(`[winhelper] cannot be used: ${errMsg(e)}`);
+    return null;
+  }
+}
+
 export interface QouchPotatoDaemon {
+  /** Built-in mpv player (tracks, OLED pause guard); idle unless Jellyfin plays through it. */
+  readonly player: PlayerHost;
   readonly config: QouchPotatoConfig;
   readonly simulate: boolean;
   readonly state: StateStore;
@@ -600,11 +657,29 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ]);
   }
 
+  // ---- native Windows helper ----------------------------------------------------------
+  const ownsWinHelper = options.winHelper === undefined;
+  const winHelper =
+    options.winHelper !== undefined
+      ? options.winHelper
+      : createDefaultWinHelper({
+          installDir: installContext.installDir,
+          platform: installContext.platform,
+          simulate,
+          log,
+        });
+
   // ---- activity tracker (idle time + inhibitors) ------------------------------------
+  let lastActivityWarning = "";
   const activity = new ActivityTracker({
-    onWarning: (m) => log.warn(m),
+    // A helper that stays broken fails every poll: say it once.
+    onWarning: (m) => {
+      if (m === lastActivityWarning) return;
+      lastActivityWarning = m;
+      log.warn(m);
+    },
     ...options.activityOptions,
-    idleSource: options.winHelper ?? null,
+    idleSource: winHelper,
     hardSources: {
       pairing: () => pairing.hasActiveSession,
       active_app_not_launcher: () => state.getState().active_app !== "launcher",
@@ -684,8 +759,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
 
   // ---- runtime capabilities ----------------------------------------------------------
   const helperForProbe =
-    options.winHelper && typeof options.winHelper.getCapabilities === "function"
-      ? (options.winHelper as Pick<WinHelperClient, "getCapabilities">)
+    winHelper && typeof winHelper.getCapabilities === "function"
+      ? (winHelper as Pick<WinHelperClient, "getCapabilities">)
       : null;
   const capabilities = new CapabilityProbe({
     installMode: installContext.mode,
@@ -701,8 +776,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   // The shutdown hook is bound further down (it needs the API server and stop()).
   let shutdownForUpdate: () => Promise<void> = async () => {};
   const helperForUpdates =
-    options.winHelper && typeof options.winHelper.launchBreakaway === "function"
-      ? (options.winHelper as Pick<WinHelperClient, "launchBreakaway">)
+    winHelper && typeof winHelper.launchBreakaway === "function"
+      ? (winHelper as Pick<WinHelperClient, "launchBreakaway">)
       : null;
   const updates = new UpdateService({
     currentVersion: DAEMON_VERSION,
@@ -742,8 +817,25 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     options.bluetoothAdapter ?? (native ? new WindowsBluetoothAdapter() : new SimulatedBluetoothAdapter());
   const bluetooth = new BluetoothService(config, { state, adapter: bluetoothAdapter });
 
-  const mediaAdapters: MediaTelemetryAdapter[] = options.mediaAdapters ?? defaultMediaAdapters(config, native);
+  // ---- built-in player -----------------------------------------------------------------
+  // Simulate mode talks to an in-memory mpv; an injected spawner / connector replaces it (tests).
+  const simulatedMpv = simulate && !options.playerOptions?.processSpawner ? createSimulatedMpv() : null;
+  const player = new PlayerHost({
+    config: config.player.mpv,
+    stateDir: installContext.dirs.state,
+    winHelper,
+    activity,
+    log,
+    ...(simulatedMpv ?? { socketConnector: connectIpcSocket }),
+    ...options.playerOptions,
+  });
+
+  const mediaAdapters: MediaTelemetryAdapter[] = [
+    player,
+    ...(options.mediaAdapters ?? defaultMediaAdapters(config, native)),
+  ];
   const media = new MediaBridgeService(config, { state, adapters: mediaAdapters });
+  player.on("changed", () => void media.pollNow());
 
   const mqtt = new HomeAssistantMqttService(config, {
     state,
@@ -785,6 +877,12 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     instanceId,
     version: DAEMON_VERSION,
     simulate,
+    player: {
+      host: player,
+      apps: appManager,
+      ...(options.playerOptions?.setTimeout ? { setTimeout: options.playerOptions.setTimeout } : {}),
+      ...(options.playerOptions?.clearTimeout ? { clearTimeout: options.playerOptions.clearTimeout } : {}),
+    },
     ...(options.jellyfinFetch ? { fetch: options.jellyfinFetch } : {}),
     ...(options.jellyfinWebSocket !== undefined ? { webSocket: options.jellyfinWebSocket } : {}),
     onSessions: () => void media.pollNow(),
@@ -812,6 +910,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       cec,
       bluetooth,
       media,
+      player,
       power,
       settings,
       diagnostics: () => diagnostics(),
@@ -991,6 +1090,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("api", () => api.stop());
       await step("pairing", () => pairing.close());
       await step("mqtt", () => mqtt.dispose());
+      // Reports the end of a running playback while the Jellyfin accounts are still there.
+      await step("playback", () => jellyfin.player?.dispose());
       await step("jellyfin", () => jellyfin.stop());
       await step("media", () => media.dispose());
       await step("bluetooth", () => bluetooth.dispose());
@@ -1003,6 +1104,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       });
       await step("apps", () => appManager.dispose());
       if (ownsBroker) await step("broker", () => broker?.close());
+      if (ownsWinHelper) await step("winhelper", () => winHelper?.stop?.());
       // Pending (debounced) settings changes must reach the disk before the process exits.
       await step("settings", () => settings.close());
       if (closeLogger) await step("logger", () => (log as Partial<StructuredLogger>).close?.());
@@ -1164,6 +1266,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     hyperion,
     bluetooth,
     media,
+    player,
     mqtt,
     mdns,
     api,

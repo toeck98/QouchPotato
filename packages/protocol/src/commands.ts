@@ -19,7 +19,25 @@ import { appIdSchema, rgbColorSchema } from "./state.js";
  * All of them are strict: unknown fields are a validation error.
  */
 
-export const launchBodySchema = z.object({ app: appIdSchema }).strict();
+/** Longest accepted launch `url` / `deep_link`. */
+export const MAX_LAUNCH_URL_LENGTH = 2048;
+export const MAX_LAUNCH_EXTRA_ARGS = 16;
+
+/**
+ * Optional parameters of an app launch. This is only the shape: which of them an app accepts (hosts, URI schemes,
+ * forbidden flags) is decided by the daemon's `AppManager`.
+ */
+export const launchParamsSchema = z
+  .object({
+    url: z.string().min(1).max(MAX_LAUNCH_URL_LENGTH).optional(),
+    deep_link: z.string().min(1).max(MAX_LAUNCH_URL_LENGTH).optional(),
+    extra_args: z.array(z.string().min(1).max(256)).max(MAX_LAUNCH_EXTRA_ARGS).optional(),
+    return_to: appIdSchema.optional(),
+  })
+  .strict();
+export type LaunchParams = z.output<typeof launchParamsSchema>;
+
+export const launchBodySchema = z.object({ app: appIdSchema, params: launchParamsSchema.optional() }).strict();
 /** `target: "cec"` sends a volume key to the TV / AV receiver instead of injecting it on the appliance. */
 export const keyBodySchema = z
   .object({ key: z.enum(REMOTE_KEYS), target: z.enum(KEY_TARGETS).optional() })
@@ -95,7 +113,7 @@ export interface AmbilightPatch {
 export type CommandMessage =
   | { type: "INPUT_KEY"; payload: { key: RemoteKey; target?: KeyTarget } }
   | { type: "INPUT_TEXT"; payload: { text: string; submit?: boolean } }
-  | { type: "LAUNCH_APP"; payload: { app: AppId } }
+  | { type: "LAUNCH_APP"; payload: { app: AppId; params?: LaunchParams } }
   | { type: "VPN_ACTION"; payload: { action: "connect" | "disconnect"; country?: string } }
   | { type: "AMBILIGHT_ACTION"; payload: AmbilightPatch };
 

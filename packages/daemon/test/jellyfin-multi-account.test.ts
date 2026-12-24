@@ -542,7 +542,7 @@ describe("catalog", () => {
     expect(movie.media_streams).toHaveLength(2);
 
     const play = await call("POST", "/api/v1/catalog/play", { id: "jf:e1", profile: ids.alice });
-    expect(play.json()).toMatchObject({ ok: true, started: false });
+    expect(play.json()).toMatchObject({ ok: true, started: true, app_id: "jellyfin", player: "qp_mpv" });
     const denied = await call("POST", "/api/v1/catalog/play", { id: "jf:e1", profile: ids.carol });
     expect(denied.statusCode).toBe(409);
     expect((await call("POST", "/api/v1/catalog/play", { id: "jf:nope" })).statusCode).toBe(404);

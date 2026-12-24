@@ -209,6 +209,107 @@ export const jellyfinConfigSchema = z
   .strict();
 export type JellyfinConfig = z.infer<typeof jellyfinConfigSchema>;
 
+/** Plain option value: one argv element without whitespace, quotes or shell metacharacters. */
+const mpvToken = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.,-]*$/, "may only contain letters, digits and _ . , -");
+
+/** Device names as Windows reports them (spaces and brackets are fine: there is no shell). */
+const mpvDeviceName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .regex(/^[^\p{Cc}]+$/u, "must not contain control characters");
+
+/**
+ * mpv options `extra_args` must never set: they execute code (scripts, input commands, config includes), open a
+ * control channel, leak or override the request headers, weaken TLS, write files, or override what the daemon
+ * sets itself. A name also covers every `name-*` option (including `-append` / `-add`), with or without `no-`.
+ */
+export const MPV_FORBIDDEN_OPTIONS = [
+  "input-ipc-server",
+  "input-ipc-client",
+  "input-conf",
+  "input-test",
+  "input-file",
+  "input-commands",
+  "script",
+  "scripts",
+  "load-scripts",
+  "include",
+  "config-dir",
+  "http-header-fields",
+  "http-proxy",
+  "cookies",
+  "tls",
+  "stream-lavf-o",
+  "demuxer-lavf-o",
+  "ytdl",
+  "log-file",
+  "dump-stats",
+  "stream-dump",
+  "stream-record",
+  "o",
+  "of",
+  "ofopts",
+  "ovc",
+  "ovcopts",
+  "oac",
+  "oacopts",
+  "playlist",
+  "sub-file",
+  "sub-files",
+  "audio-file",
+  "audio-files",
+  "external-file",
+  "external-files",
+  "cover-art-file",
+  "cover-art-files",
+  "terminal",
+  "idle",
+  "keep-open",
+] as const;
+
+const mpvExtraArg = z
+  .string()
+  .max(256)
+  .regex(
+    /^--[a-z0-9][a-z0-9-]*(=[A-Za-z0-9_+.,:=/@%-]*)?$/,
+    "must look like --option or --option=value without spaces, quotes or shell metacharacters",
+  )
+  .refine((v) => !v.includes("://"), "must not contain URLs")
+  .refine((v) => {
+    const name = v.slice(2).split("=")[0]!.replace(/^no-/, "");
+    return !MPV_FORBIDDEN_OPTIONS.some((f) => name === f || name.startsWith(`${f}-`));
+  }, "this mpv option is not allowed");
+
+/** Built-in mpv player for Jellyfin (`player.mpv`). */
+export const mpvConfigSchema = z
+  .object({
+    executable: nonEmpty.default("mpv"),
+    /** `auto` = the GPU that drives the TV (Windows), else an adapter name (prefix). */
+    d3d11_adapter: mpvDeviceName.default("auto"),
+    hwdec: mpvToken.default("d3d11va"),
+    vo: mpvToken.default("gpu-next"),
+    target_colorspace_hint: z.boolean().default(true),
+    audio_exclusive: z.boolean().default(true),
+    /** Codecs passed through to the TV / receiver; empty = decode everything. */
+    audio_spdif: z
+      .string()
+      .regex(/^([a-z0-9-]+(,[a-z0-9-]+)*)?$/, "must be a comma separated codec list")
+      .default("ac3,eac3,dts,dts-hd,truehd"),
+    /** `auto` = the TV / HDMI output if it can be identified, else an mpv `--audio-device` value. */
+    audio_device: mpvDeviceName.default("auto"),
+    /** OLED guard: paused playback is stopped after this many minutes. */
+    paused_timeout_min: z.number().int().min(1).max(240).default(20),
+    /** Reserved: switching the display refresh rate is not implemented yet. */
+    refresh_matching: z.boolean().default(false),
+    extra_args: z.array(mpvExtraArg).max(32).default([]),
+  })
+  .strict();
+export type MpvConfig = z.infer<typeof mpvConfigSchema>;
+
+export const playerSchema = z.object({ mpv: mpvConfigSchema.prefault({}) }).strict();
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -312,6 +413,7 @@ export const configSchema = z
       .strict(),
     media: mediaSchema.prefault({}),
     jellyfin: jellyfinConfigSchema.prefault({}),
+    player: playerSchema.prefault({}),
     updates: updatesConfigSchema.prefault({}),
     network: networkSchema.prefault({}),
     ui: uiConfigSchema.prefault({}),
@@ -353,8 +455,10 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  */
 export type QouchPotatoConfigInput = Omit<
   QouchPotatoConfig,
-  "server" | "apps" | "media" | "jellyfin" | "updates" | "network" | "ui"
+  "server" | "apps" | "media" | "jellyfin" | "player" | "updates" | "network" | "ui"
 > & {
+  /** Optional: a missing `player` section falls back to the mpv defaults. */
+  player?: z.input<typeof playerSchema>;
   /** Optional: a missing `jellyfin` section falls back to the schema defaults (disabled). */
   jellyfin?: z.input<typeof jellyfinConfigSchema>;
   server: ServerConfigInput;
@@ -380,6 +484,8 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     network: { wol_mac: config.network?.wol_mac ?? "" },
     ui: uiConfigSchema.parse(config.ui ?? {}),
     jellyfin: jellyfinConfigSchema.parse(config.jellyfin ?? {}),
+    // Security relevant (argv of a spawned process): always validated, even for configs built in code.
+    player: playerSchema.parse(config.player ?? {}),
     media: {
       enabled: media?.enabled ?? true,
       poll_interval_ms: media?.poll_interval_ms ?? 2000,

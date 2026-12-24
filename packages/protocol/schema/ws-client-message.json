@@ -247,6 +247,41 @@
                     "emulationstation"
                   ],
                   "type": "string"
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "deep_link": {
+                      "maxLength": 2048,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "extra_args": {
+                      "items": {
+                        "maxLength": 256,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 16,
+                      "type": "array"
+                    },
+                    "return_to": {
+                      "enum": [
+                        "launcher",
+                        "youtube",
+                        "jellyfin",
+                        "steam",
+                        "emulationstation"
+                      ],
+                      "type": "string"
+                    },
+                    "url": {
+                      "maxLength": 2048,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
                 }
               },
               "required": [
