@@ -1,0 +1,127 @@
+# Installieren und einrichten
+
+> 🇩🇪 Deutsch zuerst – [English below](#english).
+
+## Deutsch
+
+### Installationsart wählen
+
+`QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden. Der Installer
+bringt Node.js mit und fragt nach der Art:
+
+|                     | Nur für mich                          | Für alle Benutzer                          |
+| ------------------- | ------------------------------------- | ------------------------------------------ |
+| Adminrechte         | nein                                  | ja, bei Installation und Deinstallation    |
+| Programm            | `%LOCALAPPDATA%\Programs\QouchPotato` | `%ProgramFiles%\QouchPotato`               |
+| Daten               | `%LOCALAPPDATA%\QouchPotato`          | `%ProgramData%\QouchPotato`                |
+| Start               | bei deiner Anmeldung                  | bei jeder Anmeldung                        |
+| Handy und HA im LAN | Windows-Firewall selbst freigeben     | Regeln werden angelegt (nur Privat/Domäne) |
+| VPN über WireGuard  | nein, nur über die NordVPN-App        | ja, über den Dienst `QouchPotatoBroker`    |
+| Schalter            | `/CURRENTUSER`                        | `/ALLUSERS`                                |
+
+**Empfehlung:** „Für alle Benutzer“ für einen PC, der nur am Fernseher hängt. „Nur für mich“ zum Ausprobieren.
+
+Der Daemon läuft in beiden Fällen ohne Adminrechte. Was auf deinem PC funktioniert und was fehlt, steht im Launcher unter
+„System → Funktionen“.
+
+**Firewall bei „Nur für mich“:** einmalig in einer PowerShell als Administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName "QouchPotato" -Direction Inbound -Protocol TCP -LocalPort 8080 `
+  -Profile Private -RemoteAddress LocalSubnet -Action Allow
+New-NetFirewallRule -DisplayName "QouchPotato mDNS" -Direction Inbound -Protocol UDP -LocalPort 5353 `
+  -Profile Private -RemoteAddress LocalSubnet -Action Allow
+```
+
+Die zweite Regel ist nur nötig, damit Home Assistant den PC von selbst findet.
+
+**VPN über WireGuard:** [WireGuard für Windows](https://www.wireguard.com/install/) installieren und die Profile als Administrator
+in den Ordner `vpn` im Datenverzeichnis legen, z. B. `nordlynx-germany.conf`. Andere WireGuard-Tunnel auf dem PC bleiben unberührt.
+
+**Download prüfen:** Die Prüfsumme steht in `SHA256SUMS.txt`, die Herkunft bestätigt
+`gh attestation verify QouchPotato-Setup-X.Y.Z-x64.exe --repo toeck98/QouchPotato`. Der Installer ist derzeit nicht signiert;
+Windows SmartScreen warnt deshalb beim Start.
+
+**Unbeaufsichtigt:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, dazu `/CURRENTUSER` oder `/ALLUSERS` und auf Wunsch
+`/DATADIR=<Pfad>`.
+
+### Danach
+
+1. **Launcher:** öffnet sich nach der Anmeldung am TV. Sonst `http://127.0.0.1:8080/` öffnen.
+2. **Handy:** „Handy koppeln“ wählen und den QR-Code scannen.
+3. **Apps:** Edge ist da. Jellyfin Media Player, Steam, ES-DE und Pear Desktop installierst du bei Bedarf selbst. Liegen sie
+   nicht am üblichen Ort, trage den Pfad in der Konfiguration ein.
+4. **mpv für den eingebauten Jellyfin-Player:** ebenfalls selbst installieren; Pfad unter `player.mpv`.
+5. **Konten:** Jellyfin, Immich, Musik und Twitch richtest du im Launcher ein, Jellyfin und Twitch auch am Handy.
+6. **Home Assistant:** siehe [Home Assistant](home-assistant.md).
+
+### Windows als Appliance
+
+Das Skript `deploy\windows\setup-appliance.ps1` stellt Windows für den Betrieb am Fernseher ein: automatische Anmeldung,
+Taskleiste, HDR, Vorlagen für Jellyfin und mpv. Es braucht Adminrechte; `-WhatIf` zeigt vorher, was es ändert.
+
+Nach dem Installer die Schritte auslassen, die er schon erledigt hat:
+
+```powershell
+.\deploy\windows\setup-appliance.ps1 -SkipTaskScheduler -SkipFirewall -WhatIf
+```
+
+Alle Schalter: [`deploy/windows/README.md`](../../deploy/windows/README.md).
+
+### Fernseher einstellen (LG OLED)
+
+Menünamen können je nach Modell abweichen.
+
+- **SIMPLINK (HDMI-CEC) einschalten**, damit die Fernbedienung den HTPC steuert.
+- **eARC einschalten**, wenn eine Soundbar oder ein Receiver Dolby TrueHD/Atmos bekommen soll.
+- **HDMI-Eingang als PC benennen**, wenn das Bild beschnitten ist oder Text unscharf wirkt.
+- **Schutz vor Einbrennen:** Pixel- bzw. Bildschirmverschiebung und die Anpassung der Logo-Helligkeit eingeschaltet lassen.
+  QouchPotato hilft mit: Feste Elemente wandern um wenige Pixel, das Menü blendet sich über Trailern aus, und nach zehn
+  Minuten startet der Bildschirmschoner.
+
+### Portables ZIP
+
+`QouchPotato-X.Y.Z-win-x64.zip` entpacken und `.\node.exe packages\daemon\dist\main.js` starten. Autostart und
+Dienst gibt es dabei nicht, neue Versionen entpackst du selbst.
+
+### Reparieren und entfernen
+
+- **Reparieren** (fehlende Ordner, defekte Einstellungen, Rechte), im Programmordner:
+
+  ```powershell
+  .\node.exe packages\daemon\dist\main.js repair
+  ```
+
+- **Entfernen:** über die Windows-Einstellungen. Programm, Dienst, Firewall-Regel und Aufgaben verschwinden, **deine Daten
+  bleiben**. Mit `unins000.exe /PURGEDATA` werden auch sie gelöscht.
+- **Installationsart wechseln:** erst deinstallieren, dann in der anderen Art installieren. Die Daten liegen je nach Art an
+  einem anderen Ort und ziehen nicht mit um.
+
+---
+
+## English
+
+Download `QouchPotato-Setup-X.Y.Z-x64.exe` from the [releases](https://github.com/toeck98/QouchPotato/releases); Node.js is
+included.
+
+|                   | Just me                                    | All users                                                 |
+| ----------------- | ------------------------------------------ | --------------------------------------------------------- |
+| Admin rights      | no                                         | yes, for installing and uninstalling                      |
+| Program           | `%LOCALAPPDATA%\Programs\QouchPotato`      | `%ProgramFiles%\QouchPotato`                              |
+| Data              | `%LOCALAPPDATA%\QouchPotato`               | `%ProgramData%\QouchPotato`                               |
+| Phone and HA      | open TCP 8080 (and UDP 5353 for discovery) | firewall rules are created (private/domain networks only) |
+| VPN via WireGuard | no, NordVPN app only                       | yes, through the `QouchPotatoBroker` service              |
+| Switch            | `/CURRENTUSER`                             | `/ALLUSERS`                                               |
+
+Choose "All users" for a PC that only drives the TV. The daemon itself never runs with admin rights; the launcher lists what
+works on your PC under "System → Funktionen".
+
+- **Verify the download:** `SHA256SUMS.txt` and `gh attestation verify <file> --repo toeck98/QouchPotato`. The installer is
+  currently unsigned, so Windows SmartScreen shows a warning.
+- **VPN via WireGuard:** install WireGuard for Windows and, as an administrator, put the profiles into the `vpn` folder of the
+  data directory, e.g. `nordlynx-germany.conf`.
+- **Unattended:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` plus `/CURRENTUSER` or `/ALLUSERS`, optionally `/DATADIR=<path>`.
+- **Apps** such as Jellyfin Media Player, mpv, Steam, ES-DE and Pear Desktop are not included.
+- **TV (LG OLED):** enable SIMPLINK and, for a soundbar, eARC. Keep screen shift and logo luminance adjustment switched on.
+- **Repair:** `.\node.exe packages\daemon\dist\main.js repair` in the program folder.
+- **Uninstall:** keeps your data; `unins000.exe /PURGEDATA` deletes it as well.

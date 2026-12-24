@@ -4,6 +4,12 @@
 
 ## Deutsch
 
+> ⚠️ **Derzeit nur von Hand:** Die Releases sind noch nicht signiert, und QouchPotato installiert ausschließlich signierte
+> Versionen. Neue Versionen werden gemeldet, die automatische Installation bricht aber mit „Authenticode check failed“ ab, ohne
+> etwas zu ändern. Lade so lange den neuen Installer von den
+> [Releases](https://github.com/toeck98/QouchPotato/releases) und starte ihn; Daten und Einstellungen bleiben erhalten. Stand:
+> [#103](https://github.com/toeck98/QouchPotato/issues/103).
+
 ### Wie QouchPotato nach Updates sucht
 
 - Etwa **2 Minuten nach dem Start** (± 30 s) und danach alle **`updates.check_interval_hours`** Stunden (Standard 24,
@@ -49,7 +55,7 @@ Eine laufende Wiedergabe wird **nie** unterbrochen. Mit `updates.deferred_versio
   Installer noch nicht gestartet wurde.
 
 Während der Installation trennt QouchPotato alle Verbindungen („BYE: update“), beendet sich sauber und wird vom
-Updater wieder gestartet. Die Installation selbst übernimmt das signierte Programm `qp-updater`:
+Updater wieder gestartet. Die Installation selbst übernimmt das Programm `qp-updater`:
 Download nur über HTTPS von GitHub, Prüfung gegen `SHA256SUMS.txt` und die Authenticode-Signatur, dann die stille
 Installation (System-Installationen bleiben System-Installationen, das Datenverzeichnis bleibt erhalten).
 
@@ -64,9 +70,14 @@ in den Einstellungen bzw. in Home Assistant angezeigt.
 Wenn etwas kaputt wirkt (fehlende Ordner, falsche Rechte, kaputte Einstellungen):
 
 ```powershell
-qouchpotato-daemon repair            # prüft und repariert das Datenverzeichnis
-qouchpotato-daemon repair --json     # Ergebnis als JSON für den Support
+# im Programmordner; --json gibt das Ergebnis für den Support aus
+.\node.exe packages\daemon\dist\main.js repair
 ```
+
+### Home Assistant
+
+Die Integration kommt über HACS und aktualisiert sich dort getrennt vom HTPC. Die Reihenfolge ist egal. Die
+`update`-Entität zeigt und startet Updates des HTPC, siehe [Home Assistant](home-assistant.md).
 
 ### Bitte nicht …
 
@@ -81,6 +92,11 @@ qouchpotato-daemon repair --json     # Ergebnis als JSON für den Support
 ---
 
 ## English
+
+> ⚠️ **Manual for now:** releases are not signed yet, and QouchPotato only installs signed versions. New versions are
+> reported, but the installation stops with "Authenticode check failed" and changes nothing. Until then download and run the
+> new installer from the [releases](https://github.com/toeck98/QouchPotato/releases); data and settings are kept. Status:
+> [#103](https://github.com/toeck98/QouchPotato/issues/103).
 
 ### How QouchPotato checks for updates
 
@@ -112,7 +128,7 @@ Otherwise the update is **"waiting for idle"** and re-evaluated every 5 minutes.
   A deferred or waiting update can be **cancelled** until the installer has been started.
 
 During the update QouchPotato closes all connections ("BYE: update"), stops cleanly and is restarted by the updater.
-The signed `qp-updater` downloads only over HTTPS from GitHub, verifies `SHA256SUMS.txt` and the Authenticode
+`qp-updater` downloads only over HTTPS from GitHub, verifies `SHA256SUMS.txt` and the Authenticode
 signature and runs the silent installer (system installs stay system installs, the data directory is kept).
 
 ### Rollback & blocklist
@@ -120,7 +136,7 @@ signature and runs the silent installer (system installs stay system installs, t
 If the installation fails, `qp-updater` reinstalls the last working version (`<dataDir>\updates\last-good\`). The
 failed version is added to `<dataDir>\updates\blocklist.json` and is **never installed automatically again** – no
 update loops. The outcome is stored in `updates\last-result.json` and shown after the restart. If something looks
-broken, run `qouchpotato-daemon repair` (add `--json` for support).
+broken, run `.\node.exe packages\daemon\dist\main.js repair` in the program folder (add `--json` for support).
 
 ### Please don't …
 

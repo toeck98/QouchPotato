@@ -5,6 +5,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -15,6 +16,7 @@ import {
   MemorySecretStore,
   PairingService,
   ROUTE_PERMISSIONS,
+  routePermission,
   StateStore,
   createDaemon,
   hashDeviceToken,
@@ -401,6 +403,20 @@ describe("role enforcement", () => {
     for (const key of Object.keys(ROUTE_PERMISSIONS)) {
       const [method, url] = key.split(" ") as [string, string];
       expect(api.app.hasRoute({ method: method as "GET", url }), key).toBe(true);
+    }
+    // docs/api.md lists the same routes and rights.
+    const doc = readFileSync(fileURLToPath(new URL("../../../docs/api.md", import.meta.url)), "utf8");
+    const rows = [...doc.matchAll(/^\| (GET|POST|PUT|PATCH|DELETE) +\| `([^`]+)` +\|.*\| +([✓–]) +\| +([✓–]) +\|$/gmu)];
+    const documented = rows.map(([, method, url]) => `${method} ${url}`);
+    expect(documented).toEqual(expect.arrayContaining(Object.keys(ROUTE_PERMISSIONS)));
+    expect(new Set(documented).size).toBe(documented.length);
+    for (const [, method, url, device, ha] of rows as unknown as [string, string, string, string, string][]) {
+      expect(api.app.hasRoute({ method: method as "GET", url }), `${method} ${url}`).toBe(true);
+      const permission = routePermission(method, url);
+      expect([device === "✓", ha === "✓"], `${method} ${url}`).toEqual([
+        roleAllows("device", permission),
+        roleAllows("ha", permission),
+      ]);
     }
     expect(roleAllows("master", null)).toBe(true);
     expect(roleAllows("device", null)).toBe(false);
