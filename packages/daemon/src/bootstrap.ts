@@ -119,6 +119,7 @@ import {
   WindowsSmtcAdapter,
   type MediaTelemetryAdapter,
 } from "./services/media-bridge.js";
+import { TlsListener } from "./services/tls-listener.js";
 import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
 import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { connectIpcSocket, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
@@ -965,12 +966,17 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
 
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
+  const tlsConfig = config.server.tls;
   const api = new DaemonApiServer(
     {
       server: {
         ...config.server,
         auth_token: apiToken,
-        allowed_hosts: [...config.server.allowed_hosts, ...(launcherHost ? [launcherHost] : [])],
+        allowed_hosts: [
+          ...config.server.allowed_hosts,
+          ...(launcherHost ? [launcherHost] : []),
+          ...(tlsConfig.enabled ? tlsConfig.hostnames : []),
+        ],
       },
     },
     {
@@ -1005,6 +1011,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     },
   );
   apiRef = api;
+  const tls = tlsConfig.enabled
+    ? new TlsListener({ config: tlsConfig, host: config.server.host, target: api.app.server, log })
+    : null;
 
   // ---- diagnostics (operational summary only: no tokens, IPs or URLs) ------------
   const activitySummary = (): Record<string, string | number | boolean | null> => {
@@ -1031,6 +1040,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       mqtt: { enabled: mqtt.enabled, status: mqtt.status },
       vpn: { mode: config.vpn.mode, connected: s.vpn.connected, backend: vpn.activeBackend },
       hotkeys: { native: hotkeyAdapter !== null },
+      ...(tls ? { tls: { ...tls.status() } } : {}),
       activity: activitySummary(),
       broker: {
         configured: broker !== null,
@@ -1163,6 +1173,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("mdns", () => mdns.stop());
       await step("api", () => api.stop());
+      await step("tls", () => tls?.stop());
       await step("pairing", () => pairing.close());
       await step("mqtt", () => mqtt.dispose());
       // Reports the end of a running playback while the Jellyfin accounts are still there.
@@ -1248,6 +1259,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         jellyfin.start();
         await steam.start();
         const info = await api.start();
+        await tls?.start();
         logApiToken();
         // Background: probing the service name takes about a second and must neither delay nor fail the start.
         mdns

@@ -74,6 +74,7 @@ import Fastify, {
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import type { ServerConfigInput } from "../config/index.js";
+import { TrustedProxies } from "../security/trusted-proxies.js";
 import { DAEMON_VERSION, type DiagnosticsReport } from "../core/diagnostics.js";
 import { SettingsValidationError } from "../core/settings-store.js";
 import type { RemoteKey } from "../platform/win32-input.js";
@@ -881,6 +882,7 @@ export class MissingApiTokenError extends Error {
 export class DaemonApiServer {
   readonly app: FastifyInstance;
   readonly wss: WebSocketServer;
+  private readonly proxies: TrustedProxies;
   private readonly server: ServerConfigInput;
   private readonly deps: DaemonApiDeps & { power: SystemPowerController };
   private readonly unsubscribe: () => void;
@@ -937,6 +939,7 @@ export class DaemonApiServer {
     if (this.authToken === "" && config.server.allow_insecure_no_auth !== true) throw new MissingApiTokenError();
     this.corsOrigins = normalizeCorsOrigins(config.server.cors_origins);
     this.hosts = new HostAllowlist({ ...deps.hostAllowlist, allowedHosts: config.server.allowed_hosts ?? [] });
+    this.proxies = new TrustedProxies(config.server.trusted_proxies);
     this.maxWsPerIp = config.server.max_ws_per_ip ?? DEFAULT_MAX_WS_PER_IP;
     this.rateLimits = deps.rateLimit === false ? null : { ...DEFAULT_RATE_LIMITS, ...deps.rateLimit };
     this.heartbeatMs = deps.wsHeartbeatMs ?? WS_HEARTBEAT_MS;
@@ -956,6 +959,8 @@ export class DaemonApiServer {
     this.app = Fastify({
       logger: deps.logger ?? false,
       routerOptions: { maxParamLength: MAX_ROUTE_PARAM_LENGTH },
+      // `req.ip` (rate limits) is the client's address, not the one of a trusted reverse proxy.
+      ...(this.proxies.isEmpty ? {} : { trustProxy: (address: string) => this.proxies.isTrusted(address) }),
     });
     this.wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
 
@@ -2033,7 +2038,7 @@ export class DaemonApiServer {
       this.upgradeAuth.set(req, auth);
       // Connection limit per client IP. Counted from the accepted upgrade until the TCP socket closes, so
       // parallel handshakes and failed upgrades are accounted for as well.
-      const ip = req.socket.remoteAddress ?? "unknown";
+      const ip = this.proxies.clientIp(req);
       const open = this.wsPerIp.get(ip) ?? 0;
       if (open >= this.maxWsPerIp) {
         reject(socket, "429 Too Many Requests", "Retry-After: 10\r\n");
@@ -2064,7 +2069,7 @@ export class DaemonApiServer {
       const localAddress = req?.socket.localAddress;
       this.wsClients.set(ws, {
         auth,
-        ip: req?.socket.remoteAddress ?? "unknown",
+        ip: req ? this.proxies.clientIp(req) : "unknown",
         ...(localAddress !== undefined ? { localAddress } : {}),
         protocol: 1,
         topics: new Set(),

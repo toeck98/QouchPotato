@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import https from "node:https";
+import { type AddressInfo, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTION_LAUNCH_JELLYFIN,
@@ -13,6 +18,7 @@ import {
   type CreateDaemonOptions,
   type QouchPotatoDaemon,
 } from "../src/index.js";
+import { testCertificate } from "./helpers/certificate.js";
 
 const quietLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
@@ -27,6 +33,15 @@ function testConfig() {
     mqtt: { ...config.mqtt, enabled: false },
     vpn: { ...config.vpn, mode: "nordvpn_cli" as const },
   };
+}
+
+/** The config does not accept port 0 here. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
 }
 
 describe("createDaemon (simulate mode)", () => {
@@ -101,6 +116,37 @@ describe("createDaemon (simulate mode)", () => {
     await expect(d.stop()).resolves.toBeUndefined();
     await expect(fetch(`${info.url}/api/v1/state`)).rejects.toThrow();
     await expect(d.start()).rejects.toThrow(/stopped/);
+  });
+
+  it("adds the HTTPS listener to the API and to the diagnostics", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "qp-boot-tls-"));
+    try {
+      const { cert, key } = testCertificate({ names: ["qp.home.example"] });
+      const files = { cert_file: path.join(dir, "cert.pem"), key_file: path.join(dir, "key.pem") };
+      writeFileSync(files.cert_file, cert);
+      writeFileSync(files.key_file, key);
+      const config = testConfig();
+      const tls = { enabled: true, port: await freePort(), hostnames: ["qp.home.example"], ...files };
+      const d = make({ config: { ...config, server: { ...config.server, tls } } });
+      const info = await d.start();
+      const status = (await d.diagnostics()).services["tls"];
+      expect(status).toMatchObject({ listening: true, error: null, days_left: 89 });
+      const headers = { Host: "qp.home.example" };
+      const answer = await new Promise<number | undefined>((resolve, reject) => {
+        https
+          .get({ host: "127.0.0.1", port: Number(status?.["port"]), path: "/health", headers, ca: cert }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          })
+          .on("error", reject);
+      });
+      expect(answer).toBe(200);
+      expect((await fetch(`${info.url}/health`)).status).toBe(200);
+      await d.stop();
+      expect((await d.diagnostics()).services["tls"]).toMatchObject({ listening: false });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("serves the built UIs by default when the dist folders exist", async () => {

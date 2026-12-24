@@ -1,5 +1,8 @@
 /** PR 10: signed image proxy – signature checks, provider registry, SSRF guard, MIME/size limits, disk LRU cache. */
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +11,7 @@ import {
   ImageProxy,
   ImageProxyError,
   isPrivateAddress,
+  pinnedGet,
   sniffImageType,
   StateStore,
   type DaemonApiDeps,
@@ -492,5 +496,56 @@ describe("disk LRU cache", () => {
     p2.registerProvider("nc", urlProvider(["img.example.com"], { cache: false }));
     await p2.get("nc", url(0));
     expect(existsSync(path.join(dir, "cache", "images"))).toBe(false);
+  });
+});
+
+describe("DNS pinning", () => {
+  it("connects to the checked address and keeps the name in the Host header", async () => {
+    const hosts: (string | undefined)[] = [];
+    const server = http.createServer((req, res) => {
+      hosts.push(req.headers.host);
+      if (req.url === "/moved") res.writeHead(302, { location: "/a.png" }).end();
+      else res.writeHead(200, { "content-type": "image/png", "x-key": String(req.headers["x-key"]) }).end(PNG);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    // `.invalid` never resolves: only the given address can work.
+    const load = (url: string, signal = new AbortController().signal) =>
+      pinnedGet(new URL(`http://images.invalid:${port}${url}`), { headers: { "x-key": "k" }, signal }, [
+        { address: "127.0.0.1", family: 4 },
+      ]);
+    try {
+      const res = await load("/a.png");
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-key")).toBe("k");
+      expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true);
+      const moved = await load("/moved");
+      expect([moved.status, moved.headers.get("location")]).toEqual([302, "/a.png"]);
+      await moved.body?.cancel();
+      expect(hosts).toEqual([`images.invalid:${port}`, `images.invalid:${port}`]);
+      await expect(load("/a.png", AbortSignal.abort())).rejects.toThrow();
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("looks a public host up once and hands exactly that answer to the request", async () => {
+    const lookups = vi.fn<LookupFn>(async () => [{ address: "93.184.216.34", family: 4 }]);
+    const get = vi.spyOn(https, "get").mockImplementation((() => {
+      throw new Error("stop here");
+    }) as never);
+    try {
+      const proxy = new ImageProxy({ cacheDir: null, lookup: lookups });
+      proxy.registerProvider("p", { allowedHosts: ["cdn.example"], resolve: () => ({ url: "https://cdn.example/a" }) });
+      await expect(proxy.get("p", "x")).rejects.toMatchObject({ code: "upstream_error" });
+      const options = get.mock.calls[0]?.[1] as unknown as https.RequestOptions;
+      const answer = vi.fn();
+      options.lookup?.("cdn.example", { all: true }, answer);
+      expect(answer).toHaveBeenCalledWith(null, [{ address: "93.184.216.34", family: 4 }]);
+      expect(lookups).toHaveBeenCalledTimes(1);
+    } finally {
+      get.mockRestore();
+    }
   });
 });

@@ -32,7 +32,7 @@ export interface MdnsTxtRecord {
   id: string;
   ver: string;
   proto: string;
-  /** `"1"` if the API speaks TLS. The daemon itself only serves plain HTTP. */
+  /** `"1"` if the API speaks TLS. The announced port is always the HTTP one. */
   tls: "0" | "1";
   port: string;
   path: string;

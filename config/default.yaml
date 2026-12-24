@@ -31,6 +31,18 @@ server:
   allowed_hosts: []
   # Maximale gleichzeitige WebSocket-Verbindungen pro Client-IP (darüber: HTTP 429).
   max_ws_per_ip: 20
+  # HTTPS zusätzlich zu HTTP, z.B. mit einem Let's-Encrypt-Zertifikat (Anleitung: docs/user/https.md).
+  tls:
+    enabled: false
+    port: 8443
+    cert_file: "" # fullchain.pem
+    key_file: "" # privkey.pem (unverschlüsselt)
+    # Namen, die das Zertifikat abdecken muss, z.B. ["qp.home.example.de"]; sie gelten zugleich als allowed_hosts.
+    hostnames: []
+    # watch = erneuerte Dateien ohne Neustart übernehmen, off = nur beim Start lesen
+    reload: watch
+  # Reverse-Proxys (IP oder CIDR), deren X-Forwarded-For geglaubt wird, z.B. ["192.168.1.10"].
+  trusted_proxies: []
 
 # ---------------------------------------------------------------------------
 # Netzwerk

@@ -1,7 +1,8 @@
-"""Sensors: active app, running game, installation, public IP, Jellyfin account."""
+"""Sensors: apps, games, installation, public IP, Jellyfin account, certificate."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, override
 
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
@@ -9,9 +10,10 @@ from homeassistant.components.sensor.const import SensorDeviceClass
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import APP_STATES, INSTALL_MODES
-from .entity import QouchPotatoEntity, async_add_with_accounts
+from .entity import QouchPotatoEntity, async_add_when, async_add_with_accounts
 from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 
 PARALLEL_UPDATES = 0
@@ -60,6 +62,36 @@ async def async_setup_entry(
     )
     async_add_entities([RunningGameSensor(entry.runtime_data)])
     async_add_with_accounts(entry, async_add_entities, JellyfinAccountSensor)
+    async_add_when(
+        entry,
+        async_add_entities,
+        CertificateSensor,
+        lambda runtime: runtime.tls is not None,
+    )
+
+
+class CertificateSensor(QouchPotatoEntity, SensorEntity):
+    """When the certificate of the HTTPS listener expires."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, runtime: QouchPotatoRuntime) -> None:
+        """Initialize the entity."""
+        super().__init__(runtime, "certificate_expiry")
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Return the end of validity, unknown without a usable certificate."""
+        not_after = (self.runtime.tls or {}).get("not_after")
+        return dt_util.parse_datetime(not_after) if isinstance(not_after, str) else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return why the certificate files are not used, if so."""
+        return {"error": (self.runtime.tls or {}).get("error")}
 
 
 class RunningGameSensor(QouchPotatoEntity, SensorEntity):

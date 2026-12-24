@@ -243,6 +243,9 @@
       },
       "jellyfin_account": {
         "name": "Jellyfin-Konto"
+      },
+      "certificate_expiry": {
+        "name": "Ablauf des Zertifikats"
       }
     },
     "switch": {
