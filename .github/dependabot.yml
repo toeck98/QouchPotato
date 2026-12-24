@@ -36,6 +36,7 @@ updates:
           - "vitest"
           - "@vitest/*"
           - "jsdom"
+          - "@playwright/*"
       minor-and-patch:
         update-types:
           - "minor"

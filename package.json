@@ -12,6 +12,8 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "start": "pnpm --filter @qouchpotato/daemon start",
+    "e2e": "pnpm --filter @qouchpotato/e2e run e2e",
+    "docs:screenshots": "pnpm --filter @qouchpotato/e2e run screenshots",
     "test": "pnpm --filter @qouchpotato/protocol --filter @qouchpotato/ui-core build && pnpm -r test",
     "typecheck": "pnpm --filter @qouchpotato/protocol --filter @qouchpotato/ui-core build && pnpm -r typecheck",
     "gen:protocol-schema": "pnpm --filter @qouchpotato/protocol build && node scripts/gen-protocol-schema.mjs"

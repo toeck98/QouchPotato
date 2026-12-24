@@ -30,6 +30,18 @@ NordVPN, Ambilight und Home-Assistant-Anbindung – bedienbar per TV-Fernbedienu
 - 🎶 **MediaBridgeService** – Mediatelemetrie (Titel, Position, Play/Pause) aus Windows **SMTC** und **Jellyfin Sessions** für UIs, MQTT und Ambilight.
 - 🏠 **Home Assistant** – eigene Integration (HACS), REST-API (`/api/v1/*`), WebSocket (`/ws`) und MQTT-Auto-Discovery (eingefroren).
 
+## So sieht es aus
+
+| Launcher                                              | Live-Streams                                             |
+| ----------------------------------------------------- | -------------------------------------------------------- |
+| ![Startseite des Launchers](docs/images/launcher.jpg) | ![Twitch-Streams gefolgter Kanäle](docs/images/live.jpg) |
+| **Bildschirmschoner**                                 | **Details**                                              |
+| ![Foto mit Uhr und Ort](docs/images/ambient.jpg)      | ![Detailseite eines Films](docs/images/details.jpg)      |
+
+<img src="docs/images/remote.jpg" alt="Fernbedienung auf dem Handy" width="240"> <img src="docs/images/remote-library.jpg" alt="Mediathek auf dem Handy" width="240">
+
+Filme, Kanäle und Fotos auf den Bildern sind erfunden; `pnpm docs:screenshots` nimmt sie neu auf.
+
 ## Architektur
 
 ```mermaid

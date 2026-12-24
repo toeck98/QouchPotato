@@ -171,6 +171,8 @@ foreach ($pkg in @('daemon', 'protocol', 'ui-core', 'ui-launcher', 'ui-remote'))
     Copy-RepoDir "packages\$pkg\dist" $Stage
 }
 Copy-RepoDir 'packages\protocol\schema' $Stage
+# Only development dependencies, nothing of it is installed.
+Copy-RepoFile 'e2e\package.json' $Stage
 
 Push-Location -LiteralPath $Stage
 try {

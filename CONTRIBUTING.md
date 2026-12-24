@@ -29,6 +29,16 @@ pnpm test
 pnpm build
 ```
 
+Die Browsertests in `e2e/` bedienen Launcher, Handy-App und Twitch-Seite in Chromium gegen einen simulierten Daemon.
+Sie brauchen einen aktuellen Build und einmalig den Browser:
+
+```bash
+pnpm --filter @qouchpotato/e2e exec playwright install --with-deps chromium-headless-shell
+pnpm build && pnpm e2e
+```
+
+Hat sich die Oberfläche sichtbar geändert, nimmt `pnpm docs:screenshots` die Bilder für das README neu auf.
+
 ## Commits & Pull Requests
 
 - **[Conventional Commits](https://www.conventionalcommits.org/)** – z. B. `feat(cec): add colour-key mapping`,
