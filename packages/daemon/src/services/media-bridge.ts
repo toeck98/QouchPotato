@@ -51,6 +51,10 @@ export interface MediaTelemetrySnapshot {
   duration_sec: number;
   /** Adapter that produced the snapshot (`"smtc"`, `"jellyfin"`, …). */
   source?: string;
+  /** Catalog item id, artwork URL and account of what is playing (players that know them). */
+  item_id?: string | null;
+  artwork_url?: string | null;
+  account_id?: string | null;
 }
 
 export interface MediaTelemetryAdapter {
@@ -527,7 +531,10 @@ function sameMeta(a: MediaTelemetrySnapshot, b: MediaTelemetrySnapshot): boolean
     a.title === b.title &&
     a.artist_or_series === b.artist_or_series &&
     a.duration_sec === b.duration_sec &&
-    (a.source ?? null) === (b.source ?? null)
+    (a.source ?? null) === (b.source ?? null) &&
+    (a.item_id ?? null) === (b.item_id ?? null) &&
+    (a.artwork_url ?? null) === (b.artwork_url ?? null) &&
+    (a.account_id ?? null) === (b.account_id ?? null)
   );
 }
 
@@ -673,12 +680,13 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
     );
     if (this.disposed) return { ...this.last };
 
-    // Jellyfin (richest metadata, incl. series/artist) wins over the generic adapters; otherwise the first
-    // adapter with an active (playing/paused) snapshot in configuration order.
+    // The built-in player (`mpv`, the daemon's own playback) wins, then Jellyfin (richest metadata, incl.
+    // series/artist); otherwise the first adapter with an active (playing/paused) snapshot in configuration order.
     const active = results.filter((r): r is { adapter: MediaTelemetryAdapter; snapshot: MediaTelemetrySnapshot } =>
       isActive(r.snapshot),
     );
-    const winner = active.find((r) => r.adapter.name === "jellyfin") ?? active[0];
+    const winner =
+      active.find((r) => r.adapter.name === "mpv") ?? active.find((r) => r.adapter.name === "jellyfin") ?? active[0];
     this.activeAdapter = winner?.adapter ?? null;
     const next: MediaTelemetrySnapshot = winner
       ? { ...winner.snapshot, source: winner.snapshot.source ?? winner.adapter.name }
@@ -695,6 +703,9 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
       position_sec: secondsOf(next.position_sec),
       duration_sec: secondsOf(next.duration_sec),
       ...(next.source !== undefined ? { source: next.source } : {}),
+      ...(next.item_id ? { item_id: next.item_id } : {}),
+      ...(next.artwork_url ? { artwork_url: next.artwork_url } : {}),
+      ...(next.account_id ? { account_id: next.account_id } : {}),
     };
     const now = Date.now();
     this.last = normalized;
@@ -709,6 +720,10 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
       position_at: normalized.state === "idle" ? null : new Date(now).toISOString(),
       playback_rate: normalized.state === "playing" ? 1 : 0,
       source: mediaSourceOf(normalized),
+      // Absent fields of a previous item are reset to `null` by the store.
+      ...(normalized.item_id ? { item_id: normalized.item_id } : {}),
+      ...(normalized.artwork_url ? { artwork_url: normalized.artwork_url } : {}),
+      ...(normalized.account_id ? { account_id: normalized.account_id } : {}),
     });
     this.emit("updated", { ...normalized });
   }
@@ -762,10 +777,9 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
 
   private async dispatch(send: (adapter: MediaTelemetryAdapter) => Promise<boolean> | undefined): Promise<boolean> {
     if (this.disposed || !this.cfg.enabled) return false;
-    const ordered = [
-      ...(this.activeAdapter ? [this.activeAdapter] : []),
-      ...this.adapters.filter((a) => a !== this.activeAdapter),
-    ];
+    // The built-in player first (it declines while idle), even before the first poll saw its playback.
+    const first = [this.adapters.find((a) => a.name === "mpv"), this.activeAdapter].filter((a) => !!a);
+    const ordered = [...new Set([...first, ...this.adapters])];
     for (const adapter of ordered) {
       try {
         if ((await send(adapter)) === true) return true;

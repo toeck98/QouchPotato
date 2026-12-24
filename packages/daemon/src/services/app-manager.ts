@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { APP_IDS } from "@qouchpotato/protocol";
-import { z } from "zod";
+import { launchParamsSchema } from "@qouchpotato/protocol";
 import type { QouchPotatoConfig } from "../config/index.js";
 import { defaultDataDir } from "../core/install-context.js";
 import { FocusGuard, type WindowController, type WindowHandle } from "../platform/win32-window.js";
@@ -78,8 +77,6 @@ export interface AppLaunchParams {
   return_to?: AppId;
 }
 
-const MAX_URL_LENGTH = 2048;
-const MAX_EXTRA_ARGS = 16;
 /** Plain argv tokens only: no whitespace, quotes or shell metacharacters (defence in depth – there is no shell). */
 const SAFE_ARG = /^[A-Za-z0-9_\-+.,:=/@]+$/;
 /** Flags that could take over the browser/player (remote debugging, extensions, sandbox, profile, launcher URL). */
@@ -113,14 +110,7 @@ const FORBIDDEN_ARG_PREFIXES = [
 /** Whitespace, control characters (`\p{Cc}`), quotes and characters that never belong into a launch URL. */
 const UNSAFE_URL_CHARS = /[\s\p{Cc}"'`<>\\^{|}]/u;
 
-export const appLaunchParamsSchema = z
-  .object({
-    url: z.string().min(1).max(MAX_URL_LENGTH).optional(),
-    deep_link: z.string().min(1).max(MAX_URL_LENGTH).optional(),
-    extra_args: z.array(z.string().min(1).max(256)).max(MAX_EXTRA_ARGS).optional(),
-    return_to: z.enum(APP_IDS).optional(),
-  })
-  .strict();
+export const appLaunchParamsSchema = launchParamsSchema;
 
 export type AppLaunchErrorCode = "invalid_params" | "unsupported";
 
@@ -216,6 +206,21 @@ export interface AppLifecycleHooks {
   audioArbiter?: AudioArbiterHook;
   /** Called after a tracked process exited (cleanly, crashed, or stopped). Errors are reported, never thrown. */
   afterExit?: (info: AppAfterExitInfo) => Promise<void> | void;
+}
+
+/** A player process the daemon runs itself (built-in mpv) that takes the screen as `app`. */
+export interface ForegroundClaim {
+  /** `false` once it was released or something else took the screen. */
+  readonly active: boolean;
+  /** Keeps the window of `pid` in front (FocusGuard). */
+  focus(pid: number | undefined): void;
+  /** Returns to the launcher – unless something else took the screen meanwhile. */
+  release(): Promise<void>;
+}
+
+export interface ForegroundClaimOptions {
+  /** The user switched to another app (or relaunched `app`): the owner stops or pauses. */
+  onLeave: () => Promise<void> | void;
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +358,8 @@ export interface AppManagerOptions {
   previewReleaseTimeoutMs?: number;
   /** Max wait for other lifecycle hooks (audio arbiter). Default 1000 ms. */
   hookTimeoutMs?: number;
+  /** Max wait for a claimed player to stop when another app takes the screen. Default 5000 ms. */
+  claimLeaveTimeoutMs?: number;
   /** Creates profile directories before a kiosk app starts (default: `mkdir -p`; errors are ignored). */
   ensureDir?: (dir: string) => void;
   /** Fallback window lookup if the PID has no window (e.g. Chromium process hand-off). */
@@ -608,6 +615,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private readonly launcherRestarts: number[] = [];
   private queue: Promise<unknown> = Promise.resolve();
   private disposed = false;
+  private claim: { app: AppId; type: AppType; pid: number | undefined; onLeave: () => Promise<void> | void } | null =
+    null;
 
   constructor(deps: AppManagerDeps) {
     super();
@@ -634,6 +643,60 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       return Promise.reject(err);
     }
     return this.enqueue(() => this.doLaunch(app, validated));
+  }
+
+  /**
+   * Hands the screen to an externally managed player: same preparation as a launch (PREVIEW_RELEASE, audio
+   * arbiter), `app` becomes the active app. A previous claim is replaced without calling its `onLeave`.
+   */
+  claimForeground(app: AppId, options: ForegroundClaimOptions): Promise<ForegroundClaim> {
+    return this.enqueue(async () => {
+      const type: AppType = "mpv";
+      await this.beforeLaunch(app, type);
+      if (this.disposed) throw new Error("AppManager is disposed");
+      const claim = { app, type, pid: undefined as number | undefined, onLeave: options.onLeave };
+      this.claim = claim;
+      this.focusGuard.setTarget(null);
+      this.state.setActiveApp(app);
+      const isCurrent = (): boolean => this.claim === claim;
+      return {
+        get active() {
+          return isCurrent();
+        },
+        focus: (pid) => {
+          if (!isCurrent()) return;
+          claim.pid = pid;
+          this.focusGuard.setTarget(() => this.claimWindow());
+          if (this.opts.autoStartFocusGuard !== false) this.focusGuard.start();
+        },
+        release: () => (this.disposed ? Promise.resolve() : this.enqueue(() => this.releaseClaim(claim))),
+      };
+    });
+  }
+
+  private claimWindow(): WindowHandle | null {
+    return this.claim?.pid === undefined ? null : this.windows.findWindowByPid(this.claim.pid);
+  }
+
+  private async releaseClaim(claim: NonNullable<AppManager["claim"]>): Promise<void> {
+    if (this.claim !== claim) return;
+    this.claim = null;
+    this.focusGuard.setTarget(null);
+    this.claimEnded(claim);
+    if (this.getActiveApp() !== claim.app) return;
+    try {
+      await this.doLaunch("launcher");
+    } catch (err) {
+      this.state.setActiveApp("launcher");
+      this.emit("launch-error", { app: "launcher", error: toError(err) });
+    }
+  }
+
+  private claimEnded(claim: NonNullable<AppManager["claim"]>): void {
+    const arbiter = this.hooks.audioArbiter;
+    if (arbiter?.afterExit) {
+      void this.runHook(claim.app, "audio_arbiter", () => arbiter.afterExit?.(claim.app, claim.type));
+    }
   }
 
   /** Type of an app (built-in default or the configured override). */
@@ -671,6 +734,10 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   restoreFocus(): Promise<boolean> {
     return this.enqueue(async () => {
       const active = this.getActiveApp();
+      if (this.claim?.app === active) {
+        const handle = this.claimWindow();
+        return handle !== null && this.windows.setForegroundWindow(handle);
+      }
       if (!this.running.has(active)) {
         return (await this.doLaunch(active === "launcher" || this.running.has("launcher") ? active : "launcher"))
           .focused;
@@ -688,6 +755,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.claim = null;
     this.focusGuard.stop();
     this.focusGuard.setTarget(null);
     await this.queue.catch(() => undefined);
@@ -950,6 +1018,20 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private async doLaunch(app: AppId, params: AppLaunchParams = {}): Promise<AppLaunchResult> {
     const resolved = this.resolveApp(app);
     const returnTo = params.return_to !== undefined && params.return_to !== app ? params.return_to : resolved.returnTo;
+    const claim = this.claim;
+    if (claim && resolved.type !== "background") {
+      this.claim = null;
+      this.focusGuard.setTarget(null);
+      // Never lets a hanging player block the queue.
+      await withTimeout(
+        Promise.resolve()
+          .then(claim.onLeave)
+          .catch((err: unknown) => this.emit("launch-error", { app: claim.app, error: toError(err) })),
+        this.opts.claimLeaveTimeoutMs ?? 5000,
+        () => undefined,
+      );
+      this.claimEnded(claim);
+    }
     await this.beforeLaunch(app, resolved.type);
     if (this.disposed) throw new Error("AppManager is disposed");
 
@@ -1086,7 +1168,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       clean: false,
       returnTo: entry.returnTo,
     });
-    if (this.getActiveApp() === app && app !== "launcher" && !this.disposed) {
+    if (this.getActiveApp() === app && this.claim?.app !== app && app !== "launcher" && !this.disposed) {
       await this.returnAfterExit(entry.returnTo);
     }
   }
@@ -1137,7 +1219,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     }
     if (!unexpected || this.disposed) return;
     this.emit("crashed", info);
-    if (this.getActiveApp() !== app) return;
+    // The screen belongs to a claimed player, not to the process that just died.
+    if (this.getActiveApp() !== app || this.claim?.app === app) return;
     void this.enqueue(() => this.recover(app, entry.returnTo)).catch((err) => {
       this.emit("launch-error", { app: "launcher", error: toError(err) });
     });

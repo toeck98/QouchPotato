@@ -1,0 +1,830 @@
+import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { connect } from "node:net";
+import path from "node:path";
+import type { Duplex } from "node:stream";
+import type { MpvConfig } from "../config/index.js";
+import type {
+  WinHelperAudioEndpoint,
+  WinHelperClient,
+  WinHelperDisplayOutput,
+  WinHelperDisplayTopology,
+} from "../platform/win-helper-client.js";
+import type { ActivityTracker } from "./activity-tracker.js";
+import { ChildProcessRunner, type ManagedProcess, type ProcessRunner } from "./app-manager.js";
+import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "./media-bridge.js";
+
+/**
+ * Built-in mpv player: one mpv process per playback, controlled over its private JSON-IPC socket.
+ *
+ * Secrets: request headers (the Jellyfin access token) are sent as the `http-header-fields` property over that
+ * socket before `loadfile`. They are never part of the command line, an error message or a log line.
+ */
+
+// ---------------------------------------------------------------------------
+// JSON-IPC client
+// ---------------------------------------------------------------------------
+
+export type SocketConnector = (ipcPath: string) => Promise<Duplex>;
+
+export const connectIpcSocket: SocketConnector = (ipcPath) =>
+  new Promise((resolve, reject) => {
+    const socket = connect({ path: ipcPath });
+    socket.once("error", reject);
+    socket.once("connect", () => {
+      socket.off("error", reject);
+      resolve(socket);
+    });
+  });
+
+export interface MpvEvent {
+  event: string;
+  name?: string;
+  data?: unknown;
+  reason?: string;
+}
+
+export interface MpvIpcClientOptions {
+  requestTimeoutMs?: number;
+  onEvent?: (event: MpvEvent) => void;
+  /** The connection ended without {@link MpvIpcClient.close}. */
+  onClose?: () => void;
+}
+
+const MAX_LINE_LENGTH = 4 * 1024 * 1024;
+
+/** Line-based JSON-IPC: requests are correlated by `request_id`, everything with `event` is an event. */
+export class MpvIpcClient {
+  private nextId = 1;
+  private buffer = "";
+  private closed = false;
+  private readonly pending = new Map<
+    number,
+    { resolve: (data: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+  >();
+
+  constructor(
+    private readonly stream: Duplex,
+    private readonly options: MpvIpcClientOptions = {},
+  ) {
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk: string) => this.onData(chunk));
+    stream.on("error", () => this.drop());
+    stream.on("end", () => this.drop());
+    stream.on("close", () => this.drop());
+  }
+
+  command(command: readonly unknown[], timeoutMs = this.options.requestTimeoutMs ?? 5000): Promise<unknown> {
+    if (this.closed) return Promise.reject(new Error("mpv connection is closed"));
+    const id = this.nextId++;
+    // Only the command name goes into errors: arguments may carry secrets.
+    const name = String(command[0]);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`mpv ${name} timed out`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      this.stream.write(`${JSON.stringify({ command, request_id: id })}\n`);
+    });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.rejectAll();
+    this.stream.destroy();
+  }
+
+  private drop(): void {
+    if (this.closed) return;
+    this.close();
+    this.options.onClose?.();
+  }
+
+  private rejectAll(): void {
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error("mpv connection is closed"));
+    }
+    this.pending.clear();
+  }
+
+  private onData(chunk: string): void {
+    this.buffer += chunk;
+    for (let nl = this.buffer.indexOf("\n"); nl !== -1; nl = this.buffer.indexOf("\n")) {
+      const line = this.buffer.slice(0, nl);
+      this.buffer = this.buffer.slice(nl + 1);
+      this.onLine(line);
+    }
+    if (this.buffer.length > MAX_LINE_LENGTH) this.buffer = "";
+  }
+
+  private onLine(line: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (typeof msg !== "object" || msg === null) return;
+    if (typeof msg["event"] === "string") {
+      this.options.onEvent?.(msg as unknown as MpvEvent);
+      return;
+    }
+    const id = msg["request_id"];
+    const p = typeof id === "number" ? this.pending.get(id) : undefined;
+    if (!p) return;
+    this.pending.delete(id as number);
+    clearTimeout(p.timer);
+    if (msg["error"] === "success") p.resolve(msg["data"]);
+    else p.reject(new Error(`mpv refused the command: ${String(msg["error"])}`));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Dual-GPU / HDMI device selection
+// ---------------------------------------------------------------------------
+
+const TV_NAME = /\btv\b|oled|webos/i;
+const HDMI_AUDIO = /hdmi|display audio|nvidia high definition/i;
+
+/** The display the TV is connected to: one that names itself a TV, else the primary one. */
+export function pickTvDisplay(topology: WinHelperDisplayTopology): WinHelperDisplayOutput | null {
+  if (!topology.supported) return null;
+  const software = new Set(topology.adapters.filter((a) => a.software).map((a) => a.name));
+  const usable = topology.displays.filter((d) => d.attachedToDesktop && d.adapterName && !software.has(d.adapterName));
+  const tvs = usable.filter((d) => TV_NAME.test(d.monitorName ?? ""));
+  const candidates = tvs.length > 0 ? tvs : usable;
+  return candidates.find((d) => d.primary) ?? candidates[0] ?? null;
+}
+
+/** The render endpoint that leads to the TV, `null` if none can be identified. */
+export function pickTvAudioEndpoint(
+  endpoints: readonly WinHelperAudioEndpoint[],
+  monitorName?: string | null,
+): WinHelperAudioEndpoint | null {
+  const render = endpoints
+    .filter((e) => e.flow === "render")
+    .sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
+  const monitor = monitorName?.trim().toLowerCase() ?? "";
+  const named = monitor !== "" && !monitor.startsWith("generic") ? monitor : null;
+  return (
+    (named ? render.find((e) => e.name.toLowerCase().includes(named)) : undefined) ??
+    render.find((e) => TV_NAME.test(e.name)) ??
+    render.find((e) => HDMI_AUDIO.test(e.name)) ??
+    null
+  );
+}
+
+/**
+ * Entry of mpv's `audio-device-list` for a helper endpoint. The helper's ids are not mpv ids, so it matches by
+ * the endpoint GUID where the id carries one, else by name (`winmm` names are cut off after 31 characters).
+ */
+export function matchMpvAudioDevice(list: unknown, endpoint: WinHelperAudioEndpoint): string | null {
+  if (!Array.isArray(list)) return null;
+  const devices = list.filter(
+    (d): d is { name: string; description: string } =>
+      typeof d?.name === "string" && typeof d?.description === "string" && d.name.startsWith("wasapi/"),
+  );
+  const guid = endpoint.id.match(/\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$/i)?.[0].toLowerCase();
+  const name = endpoint.name.trim().toLowerCase();
+  const match =
+    (guid ? devices.find((d) => d.name.toLowerCase().endsWith(guid)) : undefined) ??
+    (name ? devices.find((d) => d.description.toLowerCase().startsWith(name)) : undefined);
+  return match?.name ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Command line
+// ---------------------------------------------------------------------------
+
+/** mpv command line. Never carries URLs, headers or tokens. */
+export function buildMpvArgs(
+  config: MpvConfig,
+  options: { ipcPath: string; platform: NodeJS.Platform; d3d11Adapter?: string | null },
+): string[] {
+  const windows = options.platform === "win32";
+  return [
+    "--fs",
+    "--idle=yes",
+    "--keep-open=no",
+    "--no-terminal",
+    // yt-dlp would receive the request headers on its command line.
+    "--ytdl=no",
+    `--input-ipc-server=${options.ipcPath}`,
+    `--hwdec=${config.hwdec}`,
+    `--vo=${config.vo}`,
+    ...(windows ? ["--gpu-api=d3d11"] : []),
+    ...(windows && options.d3d11Adapter ? [`--d3d11-adapter=${options.d3d11Adapter}`] : []),
+    ...(config.target_colorspace_hint ? ["--target-colorspace-hint=yes"] : []),
+    ...(config.audio_exclusive ? ["--audio-exclusive=yes"] : []),
+    ...(config.audio_spdif ? [`--audio-spdif=${config.audio_spdif}`] : []),
+    ...(config.audio_device !== "auto" ? [`--audio-device=${config.audio_device}`] : []),
+    ...config.extra_args,
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Player host
+// ---------------------------------------------------------------------------
+
+export type PlayerErrorCode = "player_unavailable" | "not_active" | "invalid_track";
+
+export class PlayerError extends Error {
+  readonly status: number;
+
+  constructor(
+    readonly code: PlayerErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PlayerError";
+    this.status = code === "not_active" ? 409 : code === "invalid_track" ? 400 : 503;
+  }
+}
+
+export type PlayerEndReason = "eof" | "stopped" | "pause_timeout" | "error" | "replaced" | "preempted";
+
+export interface PlayerEndInfo {
+  reason: PlayerEndReason;
+  positionSec: number;
+  durationSec: number;
+}
+
+export interface PlayerStatus {
+  paused: boolean;
+  positionSec: number;
+  durationSec: number;
+}
+
+/** Callbacks of one playback. */
+export interface PlayerListener {
+  onStatus?(status: PlayerStatus, cause: "pause" | "resume" | "seek"): void;
+  onEnded?(info: PlayerEndInfo): void;
+}
+
+export interface PlayRequest {
+  url: string;
+  /** `Name: value` lines, sent over IPC only. */
+  httpHeaders?: readonly string[];
+  startSec?: number;
+  title?: string | null;
+  artistOrSeries?: string | null;
+  durationSec?: number;
+  itemId?: string | null;
+  artworkUrl?: string | null;
+  accountId?: string | null;
+  listener?: PlayerListener;
+}
+
+export interface PlayerTrack {
+  id: number;
+  kind: "audio" | "sub";
+  title: string | null;
+  lang: string | null;
+  codec: string | null;
+  channels: number | null;
+  selected: boolean;
+  default: boolean;
+  forced: boolean;
+  external: boolean;
+}
+
+export interface TrackSelection {
+  kind: "audio" | "sub";
+  id: number | "no";
+}
+
+export interface PlayerHostOptions {
+  config: MpvConfig;
+  /** `<dataDir>/state`: home of the IPC socket on POSIX. */
+  stateDir: string;
+  platform?: NodeJS.Platform;
+  winHelper?: Partial<Pick<WinHelperClient, "getDisplayTopology" | "getAudioEndpoints">> | null;
+  activity?: Pick<ActivityTracker, "setInhibitor">;
+  processSpawner?: ProcessRunner;
+  socketConnector?: SocketConnector;
+  /** `false`: the connector is in-memory, no socket files are touched. */
+  ipcFiles?: boolean;
+  now?: () => number;
+  /** Timers of the pause guard (I/O timeouts always use real ones). */
+  setTimeout?: (callback: () => void, ms: number) => unknown;
+  clearTimeout?: (handle: unknown) => void;
+  connectTimeoutMs?: number;
+  requestTimeoutMs?: number;
+  /** How long mpv gets to quit before it is killed (default 2 s). */
+  quitGraceMs?: number;
+  log?: { warn(message: string): void };
+}
+
+export interface PlayerHostEvents {
+  /** Playback started, paused, sought, ended or its tracks changed. */
+  changed: [];
+  pause_timeout: [info: { position_sec: number; item_id: string | null }];
+  ended: [info: PlayerEndInfo];
+}
+
+interface Session {
+  request: PlayRequest;
+  ipcPath: string;
+  proc: ManagedProcess;
+  exited: Promise<void>;
+  hasExited: boolean;
+  exitError: string | null;
+  client: MpvIpcClient | null;
+  /** `loadfile` was accepted: the session is visible and its listener will hear about the end. */
+  started: boolean;
+  earlyEnd: PlayerEndReason | null;
+  ending: Promise<void> | null;
+  paused: boolean;
+  pausedSince: number | null;
+  pauseTimer: unknown;
+  seeking: boolean;
+  positionSec: number;
+  durationSec: number;
+  mediaTitle: string | null;
+  tracks: PlayerTrack[];
+  reconnects: number;
+}
+
+const OBSERVED = ["pause", "time-pos", "duration", "track-list", "aid", "sid", "eof-reached", "media-title"] as const;
+const SOCKET_FILE = /^mpv-[0-9a-f]+\.sock$/;
+const MAX_RECONNECTS = 3;
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+const seconds = (v: number): number => Math.max(0, Math.floor(v));
+
+function parseTracks(list: unknown): PlayerTrack[] {
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((t): PlayerTrack[] => {
+    if (typeof t?.id !== "number" || (t.type !== "audio" && t.type !== "sub")) return [];
+    const channels = t["demux-channel-count"];
+    return [
+      {
+        id: t.id,
+        kind: t.type,
+        title: text(t.title),
+        lang: text(t.lang),
+        codec: text(t.codec),
+        channels: typeof channels === "number" ? channels : null,
+        selected: t.selected === true,
+        default: t.default === true,
+        forced: t.forced === true,
+        external: t.external === true,
+      },
+    ];
+  });
+}
+
+export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaTelemetryAdapter {
+  readonly name = "mpv";
+  private readonly platform: NodeJS.Platform;
+  private readonly spawner: ProcessRunner;
+  private readonly connector: SocketConnector;
+  private readonly now: () => number;
+  private readonly setTimer: (callback: () => void, ms: number) => unknown;
+  private readonly clearTimer: (handle: unknown) => void;
+  private session: Session | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly endings = new Set<Promise<void>>();
+  private disposed = false;
+
+  constructor(private readonly options: PlayerHostOptions) {
+    super();
+    this.platform = options.platform ?? process.platform;
+    this.spawner = options.processSpawner ?? new ChildProcessRunner();
+    this.connector = options.socketConnector ?? connectIpcSocket;
+    this.now = options.now ?? Date.now;
+    this.setTimer =
+      options.setTimeout ??
+      ((callback, ms) => {
+        const timer = setTimeout(callback, ms);
+        timer.unref?.();
+        return timer;
+      });
+    this.clearTimer = options.clearTimeout ?? ((handle) => clearTimeout(handle as NodeJS.Timeout));
+  }
+
+  get active(): boolean {
+    return this.current() !== null;
+  }
+
+  /** Process id of the running player. */
+  get pid(): number | undefined {
+    return this.current()?.proc.pid;
+  }
+
+  status(): (PlayerStatus & { pausedForSec: number }) | null {
+    const s = this.current();
+    if (!s) return null;
+    return {
+      ...this.statusOf(s),
+      pausedForSec: s.pausedSince === null ? 0 : seconds((this.now() - s.pausedSince) / 1000),
+    };
+  }
+
+  /** Starts a new playback (a running one ends as `replaced`). Rejects if mpv cannot be started or loaded. */
+  play(request: PlayRequest): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.disposed) throw new PlayerError("player_unavailable", "The player is shut down");
+      if (request.httpHeaders?.some((h) => /[\r\n]/.test(h))) {
+        throw new PlayerError("player_unavailable", "Invalid request header");
+      }
+      if (this.session) await this.end(this.session, "replaced");
+      const ipcPath = this.createIpcPath();
+      const { adapter, audio } = await this.selectDevices();
+      const session = this.spawn(request, ipcPath, adapter);
+      this.session = session;
+      try {
+        await this.attach(session, this.options.connectTimeoutMs ?? 10_000);
+        await this.load(session, audio);
+        if (session.ending || session.hasExited) throw new Error("mpv exited during startup");
+      } catch (e) {
+        await this.end(session, "error");
+        throw new PlayerError(
+          "player_unavailable",
+          `mpv could not start the playback: ${session.exitError ?? errMsg(e)}`,
+        );
+      }
+      session.started = true;
+      this.options.activity?.setInhibitor("foreground_media", true, "mpv playback");
+      this.emit("changed");
+      if (session.earlyEnd) void this.end(session, session.earlyEnd);
+    });
+  }
+
+  /** Stops the playback and terminates mpv. Resolves once the process is gone. */
+  stop(reason: "stopped" | "preempted" = "stopped"): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.session) await this.end(this.session, reason);
+    });
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    await this.stop();
+    this.disposed = true;
+    await Promise.allSettled([...this.endings]);
+    this.removeAllListeners();
+  }
+
+  getTracks(): { active: boolean; tracks: PlayerTrack[] } {
+    const s = this.current();
+    return { active: s !== null, tracks: s ? s.tracks.map((t) => ({ ...t })) : [] };
+  }
+
+  async selectTrack({ kind, id }: TrackSelection): Promise<void> {
+    const s = this.current();
+    if (!s?.client) throw new PlayerError("not_active", "Nothing is playing");
+    if (id !== "no" && !s.tracks.some((t) => t.kind === kind && t.id === id)) {
+      throw new PlayerError("invalid_track", `There is no ${kind} track ${id}`);
+    }
+    await s.client.command(["set_property", kind === "audio" ? "aid" : "sid", id]);
+  }
+
+  // ---- MediaTelemetryAdapter -------------------------------------------------
+
+  async poll(): Promise<MediaTelemetrySnapshot | null> {
+    const s = this.current();
+    if (!s) return null;
+    const { request } = s;
+    return {
+      state: s.paused ? "paused" : "playing",
+      title: request.title ?? s.mediaTitle,
+      artist_or_series: request.artistOrSeries ?? null,
+      position_sec: seconds(s.positionSec),
+      duration_sec: seconds(s.durationSec),
+      source: "mpv",
+      item_id: request.itemId ?? null,
+      artwork_url: request.artworkUrl ?? null,
+      account_id: request.accountId ?? null,
+    };
+  }
+
+  async sendTransport(command: MediaTransportCommand): Promise<boolean> {
+    const s = this.current();
+    if (!s?.client) return false;
+    switch (command) {
+      case "play":
+      case "pause":
+        await s.client.command(["set_property", "pause", command === "pause"]);
+        break;
+      case "play_pause":
+        await s.client.command(["cycle", "pause"]);
+        break;
+      case "stop":
+        await this.stop();
+        break;
+      case "next":
+      case "prev":
+        // A file without chapters has nothing to skip to; still ours, so no other player reacts.
+        await s.client.command(["add", "chapter", command === "next" ? 1 : -1]).catch(() => undefined);
+        break;
+    }
+    return true;
+  }
+
+  async seek(positionSec: number): Promise<boolean> {
+    const s = this.current();
+    if (!s?.client) return false;
+    await s.client.command(["seek", Math.max(0, positionSec), "absolute"]);
+    return true;
+  }
+
+  // ---- internals -------------------------------------------------------------
+
+  private current(): Session | null {
+    const s = this.session;
+    return s?.started && !s.ending ? s : null;
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task, task);
+    this.queue = result.catch(() => undefined);
+    return result;
+  }
+
+  private statusOf(s: Session): PlayerStatus {
+    return { paused: s.paused, positionSec: s.positionSec, durationSec: s.durationSec };
+  }
+
+  private createIpcPath(): string {
+    const id = randomBytes(8).toString("hex");
+    if (this.platform === "win32") return `\\\\.\\pipe\\qp-mpv-${id}`;
+    const dir = this.options.stateDir;
+    if (this.options.ipcFiles !== false) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      // Sockets left behind by a crash.
+      for (const file of readdirSync(dir)) {
+        if (SOCKET_FILE.test(file)) rmSync(path.join(dir, file), { force: true });
+      }
+    }
+    return path.join(dir, `mpv-${id}.sock`);
+  }
+
+  private async selectDevices(): Promise<{ adapter: string | null; audio: WinHelperAudioEndpoint | null }> {
+    const { config, winHelper, log } = this.options;
+    let adapter = config.d3d11_adapter === "auto" ? null : config.d3d11_adapter;
+    let audio: WinHelperAudioEndpoint | null = null;
+    if (this.platform !== "win32" || !winHelper) return { adapter, audio };
+
+    let tv: WinHelperDisplayOutput | null = null;
+    if (winHelper.getDisplayTopology && (adapter === null || config.audio_device === "auto")) {
+      try {
+        tv = pickTvDisplay(await winHelper.getDisplayTopology());
+        if (config.d3d11_adapter === "auto") adapter = tv?.adapterName ?? null;
+      } catch (e) {
+        log?.warn(`[player] display topology unavailable: ${errMsg(e)}`);
+      }
+    }
+    if (config.audio_device === "auto" && winHelper.getAudioEndpoints) {
+      try {
+        const result = await winHelper.getAudioEndpoints();
+        if (result.supported) audio = pickTvAudioEndpoint(result.endpoints, tv?.monitorName);
+      } catch (e) {
+        log?.warn(`[player] audio endpoints unavailable: ${errMsg(e)}`);
+      }
+    }
+    return { adapter, audio };
+  }
+
+  private spawn(request: PlayRequest, ipcPath: string, adapter: string | null): Session {
+    const { config } = this.options;
+    const args = buildMpvArgs(config, { ipcPath, platform: this.platform, d3d11Adapter: adapter });
+    let proc: ManagedProcess;
+    try {
+      proc = this.spawner.spawn(config.executable, args);
+    } catch (e) {
+      throw new PlayerError("player_unavailable", `mpv could not be started: ${errMsg(e)}`);
+    }
+    let resolveExit = (): void => {};
+    const session: Session = {
+      request,
+      ipcPath,
+      proc,
+      exited: new Promise<void>((resolve) => {
+        resolveExit = resolve;
+      }),
+      hasExited: false,
+      exitError: null,
+      client: null,
+      started: false,
+      earlyEnd: null,
+      ending: null,
+      paused: false,
+      pausedSince: null,
+      pauseTimer: null,
+      seeking: false,
+      positionSec: request.startSec ?? 0,
+      durationSec: request.durationSec ?? 0,
+      mediaTitle: null,
+      tracks: [],
+      reconnects: 0,
+    };
+    proc.onExit((exit) => {
+      session.hasExited = true;
+      session.exitError = exit.error?.message ?? null;
+      resolveExit();
+      if (session.started) void this.end(session, exit.error || exit.code ? "error" : "stopped");
+    });
+    return session;
+  }
+
+  /** Connects (mpv needs a moment to create the socket) and observes the properties. */
+  private async attach(session: Session, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    let stream: Duplex;
+    for (;;) {
+      if (session.hasExited || session.ending) throw new Error("mpv exited");
+      try {
+        stream = await this.connector(session.ipcPath);
+        break;
+      } catch (e) {
+        if (Date.now() >= deadline) throw new Error(`no IPC connection: ${errMsg(e)}`);
+        await sleep(50);
+      }
+    }
+    const client = new MpvIpcClient(stream, {
+      ...(this.options.requestTimeoutMs !== undefined ? { requestTimeoutMs: this.options.requestTimeoutMs } : {}),
+      onEvent: (event) => this.onEvent(session, event),
+      onClose: () => void this.reconnect(session),
+    });
+    session.client = client;
+    for (const [index, property] of OBSERVED.entries()) {
+      await client.command(["observe_property", index + 1, property]);
+    }
+  }
+
+  private async reconnect(session: Session): Promise<void> {
+    const attempt = ++session.reconnects;
+    // A quitting mpv closes the socket just before it exits.
+    await sleep(100);
+    if (session.hasExited || session.ending || !session.started) return;
+    try {
+      if (attempt > MAX_RECONNECTS) throw new Error("connection lost repeatedly");
+      await this.attach(session, 2000);
+    } catch (e) {
+      if (session.hasExited || session.ending) return;
+      this.options.log?.warn(`[player] lost the mpv connection: ${errMsg(e)}`);
+      await this.end(session, "error");
+    }
+  }
+
+  private async load(session: Session, audio: WinHelperAudioEndpoint | null): Promise<void> {
+    const client = session.client!;
+    const { request } = session;
+    // Must precede `loadfile`: this is the only way the token reaches mpv.
+    if (request.httpHeaders?.length) {
+      await client.command(["set_property", "http-header-fields", [...request.httpHeaders]]);
+    }
+    if (audio) {
+      try {
+        const device = matchMpvAudioDevice(await client.command(["get_property", "audio-device-list"]), audio);
+        if (device) await client.command(["set_property", "audio-device", device]);
+      } catch (e) {
+        this.options.log?.warn(`[player] could not select the TV audio output: ${errMsg(e)}`);
+      }
+    }
+    if (request.startSec) await client.command(["set_property", "start", String(seconds(request.startSec))]);
+    if (request.title) await client.command(["set_property", "force-media-title", request.title]);
+    await client.command(["loadfile", request.url, "replace"]);
+  }
+
+  private onEvent(session: Session, event: MpvEvent): void {
+    if (session.ending) return;
+    switch (event.event) {
+      case "property-change":
+        this.onProperty(session, event.name, event.data);
+        break;
+      case "seek":
+        session.seeking = true;
+        break;
+      case "playback-restart":
+        if (!session.seeking) break;
+        session.seeking = false;
+        this.notify(session, "seek");
+        break;
+      case "end-file": {
+        const reason: PlayerEndReason | null =
+          event.reason === "eof"
+            ? "eof"
+            : event.reason === "error"
+              ? "error"
+              : event.reason === "quit" || event.reason === "stop"
+                ? "stopped"
+                : null;
+        if (!reason) break;
+        if (session.started) void this.end(session, reason);
+        else session.earlyEnd = reason;
+        break;
+      }
+    }
+  }
+
+  private onProperty(session: Session, name: string | undefined, data: unknown): void {
+    switch (name) {
+      case "time-pos":
+        // `null` while unloading: the last known position is the one to report.
+        if (typeof data === "number") session.positionSec = data;
+        break;
+      case "duration":
+        if (typeof data === "number" && data > 0) session.durationSec = data;
+        break;
+      case "media-title":
+        session.mediaTitle = text(data);
+        break;
+      case "track-list":
+        session.tracks = parseTracks(data);
+        if (session.started) this.emit("changed");
+        break;
+      case "pause":
+        if (typeof data === "boolean") this.setPaused(session, data);
+        break;
+    }
+  }
+
+  private setPaused(session: Session, paused: boolean): void {
+    if (session.paused === paused) return;
+    session.paused = paused;
+    this.clearTimer(session.pauseTimer);
+    session.pauseTimer = null;
+    session.pausedSince = paused ? this.now() : null;
+    if (paused) {
+      session.pauseTimer = this.setTimer(
+        () => this.onPauseTimeout(session),
+        this.options.config.paused_timeout_min * 60_000,
+      );
+    }
+    this.notify(session, paused ? "pause" : "resume");
+  }
+
+  private onPauseTimeout(session: Session): void {
+    if (session.ending || !session.paused) return;
+    this.emit("pause_timeout", {
+      position_sec: seconds(session.positionSec),
+      item_id: session.request.itemId ?? null,
+    });
+    void this.end(session, "pause_timeout");
+  }
+
+  private notify(session: Session, cause: "pause" | "resume" | "seek"): void {
+    if (!session.started) return;
+    this.guard(() => session.request.listener?.onStatus?.(this.statusOf(session), cause));
+    this.emit("changed");
+  }
+
+  private guard(callback: () => void): void {
+    try {
+      callback();
+    } catch (e) {
+      this.options.log?.warn(`[player] listener failed: ${errMsg(e)}`);
+    }
+  }
+
+  private end(session: Session, reason: PlayerEndReason): Promise<void> {
+    if (!session.ending) {
+      // Deferred, so `ending` is set before anything can call back in here.
+      const ending = Promise.resolve().then(() => this.teardown(session, reason));
+      session.ending = ending;
+      this.endings.add(ending);
+      void ending.finally(() => this.endings.delete(ending));
+    }
+    return session.ending;
+  }
+
+  private async teardown(session: Session, reason: PlayerEndReason): Promise<void> {
+    this.clearTimer(session.pauseTimer);
+    // The last observed position, also at `eof`: a stream that broke off ends the same way, and reporting the
+    // full duration would mark the item as watched.
+    const info: PlayerEndInfo = { reason, positionSec: session.positionSec, durationSec: session.durationSec };
+    if (this.session === session) {
+      this.session = null;
+      this.options.activity?.setInhibitor("foreground_media", false);
+    }
+    if (session.started) this.emit("changed");
+
+    const grace = this.options.quitGraceMs ?? 2000;
+    const exitWithin = (): Promise<unknown> => Promise.race([session.exited, sleep(grace)]);
+    if (!session.hasExited) {
+      if (session.client) {
+        void session.client.command(["quit"], grace).catch(() => undefined);
+        await exitWithin();
+      }
+      if (!session.hasExited) {
+        session.proc.kill();
+        await exitWithin();
+      }
+    }
+    session.client?.close();
+    if (this.platform !== "win32" && this.options.ipcFiles !== false) rmSync(session.ipcPath, { force: true });
+
+    if (session.started) {
+      this.guard(() => session.request.listener?.onEnded?.(info));
+      this.emit("ended", info);
+    }
+  }
+}

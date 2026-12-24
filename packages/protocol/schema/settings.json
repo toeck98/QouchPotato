@@ -94,6 +94,11 @@
                 ],
                 "default": null
               },
+              "server_origin": {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
               "trailers_enabled": {
                 "default": true,
                 "type": "boolean"

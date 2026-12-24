@@ -273,6 +273,8 @@ export class JellyfinProvider implements CatalogProvider {
         url.searchParams.set("maxWidth", String(widths[type]));
         url.searchParams.set("quality", String(config.images.quality));
         url.searchParams.set("format", config.images.format);
+        // The server URL may have changed since the credential was read.
+        if (url.origin !== accounts.accountOrigin(credential.account.id)) return null;
         return {
           url: url.toString(),
           headers: { Authorization: client.authorization(credential.deviceId, credential.token) },

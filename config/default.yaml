@@ -199,6 +199,24 @@ jellyfin:
     format: webp
 
 # ---------------------------------------------------------------------------
+# Eingebauter mpv-Player für Jellyfin (jellyfin.player: auto | qp_mpv). mpv ist
+# nicht im Paket enthalten; `executable` zeigt auf eine separate Installation.
+# ---------------------------------------------------------------------------
+player:
+  mpv:
+    executable: "mpv" # voller Pfad oder Name im PATH
+    d3d11_adapter: "auto" # auto = GPU am TV (Dual-GPU) | <Adaptername>
+    hwdec: "d3d11va"
+    vo: "gpu-next"
+    target_colorspace_hint: true # HDR-Metadaten an das Display weiterreichen
+    audio_exclusive: true # WASAPI Exclusive (nötig für TrueHD/Atmos)
+    audio_spdif: "ac3,eac3,dts,dts-hd,truehd" # Bitstreaming; "" = alles dekodieren
+    audio_device: "auto" # auto = TV/HDMI-Ausgang | mpv-Gerätename (wasapi/{…})
+    paused_timeout_min: 20 # OLED-Schutz: Pause länger als das beendet die Wiedergabe
+    refresh_matching: false # reserviert, noch ohne Funktion
+    extra_args: [] # nur "--option" / "--option=wert"; Skripte, IPC, Header u. a. sind gesperrt
+
+# ---------------------------------------------------------------------------
 # Launcher-Oberfläche: Startwerte für „Einstellungen → Anzeige & OLED-Schutz“.
 # Sobald dort etwas geändert wird, gelten die im Launcher gespeicherten Werte.
 # ---------------------------------------------------------------------------

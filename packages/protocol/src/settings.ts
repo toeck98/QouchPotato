@@ -85,6 +85,11 @@ export const jellyfinAccountSettingsSchema = z
       .regex(/^scrypt\$[0-9a-f]{16,128}\$[0-9a-f]{32,256}$/)
       .nullable()
       .default(null),
+    /**
+     * Origin (`scheme://host[:port]`) of the server that issued this account's access token. The daemon sends the
+     * token to no other origin.
+     */
+    server_origin: z.string().min(1).max(2048).optional(),
   })
   .strict();
 

@@ -92,7 +92,8 @@ import {
   roleAllows,
   routePermission,
 } from "../security/pairing.js";
-import { AppLaunchError, type AppLaunchResult } from "../services/app-manager.js";
+import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../services/app-manager.js";
+import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { CatalogError, CatalogService } from "../services/catalog/catalog-service.js";
 import { type JellyfinAccountManager, PIN_PATTERN } from "../services/catalog/jellyfin-account-manager.js";
@@ -116,8 +117,11 @@ import type { AmbilightState, AppId, BluetoothState, StateSnapshot, VpnState } f
 export { SYSTEM_POWER_ACTIONS, type SystemPowerAction };
 
 export interface ApiAppManager {
-  launch(app: AppId): Promise<AppLaunchResult>;
+  launch(app: AppId, params?: AppLaunchParams): Promise<AppLaunchResult>;
 }
+
+/** Built-in player (`PlayerHost`): `/api/v1/player/tracks`. */
+export type ApiPlayer = Pick<PlayerHost, "getTracks" | "selectTrack">;
 
 /**
  * Key/text sink. `InputRouter` (`routeKey`, so HOME/colour keys become actions) or any `InputInjector`
@@ -303,6 +307,8 @@ export interface DaemonApiDeps {
   bluetooth?: ApiBluetooth;
   /** `media.transport` (absent: every action falls back to the media keys). */
   media?: ApiMedia;
+  /** `/api/v1/player/tracks` (absent: empty list, selecting answers 409). */
+  player?: ApiPlayer;
   /** Default: `WindowsSystemPowerController`. */
   power?: SystemPowerController;
   /** `GET/PATCH /api/v1/settings` (absent: 503 `settings_unavailable`). */
@@ -535,6 +541,14 @@ const COMMAND_PERMISSIONS: Readonly<Record<CommandMessage["type"], ApiPermission
 /** v2 `REQUEST` params of `vpn.disconnect`, `state.get`, `capabilities.get` (nothing or an empty object). */
 const emptyParamsSchema = z.object({}).strict().optional();
 
+/** `POST /api/v1/player/tracks`. */
+const playerTrackBodySchema = z
+  .object({
+    kind: z.enum(["audio", "sub"]),
+    id: z.union([z.number().int().min(1).max(10_000), z.literal("no")]),
+  })
+  .strict();
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -611,6 +625,7 @@ export function mapError(err: unknown): MappedError {
             : 401;
     return { status, code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) };
   }
+  if (err instanceof PlayerError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof CatalogError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof JellyfinError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
@@ -1267,8 +1282,9 @@ export class DaemonApiServer {
 
   // ---- shared actions (REST + WebSocket) -----------------------------------
 
-  private launchApp(app: AppId): Promise<AppLaunchResult> {
-    return this.deps.apps.launch(app);
+  private launchApp({ app, params }: z.output<typeof launchBodySchema>): Promise<AppLaunchResult> {
+    // Without params the call stays exactly `launch(app)`.
+    return params ? this.deps.apps.launch(app, params as AppLaunchParams) : this.deps.apps.launch(app);
   }
 
   private keyAction(key: RemoteKey, target?: KeyTarget): void {
@@ -1607,8 +1623,19 @@ export class DaemonApiServer {
     app.get("/api/v1/capabilities", async (req) => this.resolveCapabilities(req.socket.localAddress));
 
     app.post("/api/v1/apps/launch", async (req) => {
-      const { app: target } = parse(launchBodySchema, req.body);
-      return { ok: true, result: await this.launchApp(target) };
+      return { ok: true, result: await this.launchApp(parse(launchBodySchema, req.body)) };
+    });
+
+    app.get("/api/v1/player/tracks", async () => ({
+      ok: true,
+      ...(this.deps.player?.getTracks() ?? { active: false, tracks: [] }),
+    }));
+
+    app.post("/api/v1/player/tracks", limited("input"), async (req) => {
+      const selection = parse(playerTrackBodySchema, req.body);
+      if (!this.deps.player) throw new ApiError(409, "not_active", "Nothing is playing");
+      await this.deps.player.selectTrack(selection);
+      return { ok: true };
     });
 
     app.post("/api/v1/input/key", limited("input"), async (req) => {
@@ -2084,7 +2111,7 @@ export class DaemonApiServer {
           this.sendText(msg.payload.text, msg.payload.submit ?? false);
           break;
         case "LAUNCH_APP":
-          await this.launchApp(msg.payload.app);
+          await this.launchApp(msg.payload);
           break;
         case "VPN_ACTION":
           await this.vpnAction(msg.payload.action, msg.payload.country);
@@ -2218,7 +2245,7 @@ export class DaemonApiServer {
         parse(emptyParamsSchema, p, "params");
         return this.resolveCapabilities(client.localAddress);
       case "apps.launch":
-        return this.launchApp(parse(launchBodySchema, p, "params").app);
+        return this.launchApp(parse(launchBodySchema, p, "params"));
       case "input.key": {
         const { key, target } = parse(keyBodySchema, p, "params");
         this.keyAction(key, target);

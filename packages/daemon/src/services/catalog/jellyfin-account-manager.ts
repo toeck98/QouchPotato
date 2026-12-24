@@ -13,7 +13,7 @@ import type { JellyfinTokenKey, SecretStore } from "../../core/secret-store.js";
 import type { SettingsStore } from "../../core/settings-store.js";
 import type { StateStore } from "../../state/state-store.js";
 import type { DeepReadonly } from "../../state/types.js";
-import { type JellyfinAuthResult, type JellyfinClient, JellyfinError } from "./jellyfin-client.js";
+import { type JellyfinAuthResult, type JellyfinClient, JellyfinError, serverOrigin } from "./jellyfin-client.js";
 
 /**
  * The connected Jellyfin accounts: metadata (and scrypt PIN hash) in the settings, access tokens in the
@@ -167,6 +167,11 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
   private readonly sessions = new Map<string, QuickConnectSession>();
   private readonly connections = new Map<string, Connection>();
   private readonly pinAttempts = new Map<string, { count: number; lockedUntil: number }>();
+  /** Loaded tokens → the only origin they may be sent to (checked again by the client for every request). */
+  private readonly tokenOrigins = new Map<string, string>();
+  /** Origin of accounts stored before `server_origin` existed, while the settings write is pending. */
+  private readonly legacyOrigins = new Map<string, string>();
+  private readonly refused = new Set<string>();
   private unsubscribe: (() => void) | null = null;
   private lastSettings = "";
   private running = false;
@@ -176,12 +181,17 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
     this.options = options;
     this.timers = options.timers ?? realTimers;
     this.now = options.now ?? Date.now;
+    options.client.restrictTokens((token, origin) => {
+      const own = this.tokenOrigins.get(token);
+      return own === undefined || own === origin;
+    });
   }
 
   /** Publishes the profiles and opens the sockets; call after the settings were loaded. */
   start(): void {
     if (this.running) return;
     this.running = true;
+    this.bindLegacyAccounts();
     this.lastSettings = this.settingsFingerprint();
     this.unsubscribe = this.options.settings.subscribe(() => this.onSettingsChanged());
     this.publish();
@@ -228,7 +238,13 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
     return { jellyfin_active: this.activeAccountId(), jellyfin_accounts: this.summaries() };
   }
 
-  /** Accounts that have a token, default account first. */
+  /** Origin that issued the account's token, `null` if unknown (the token is then never sent). */
+  accountOrigin(accountId: string): string | null {
+    const account = this.accounts().find((a) => a.id === accountId);
+    return account?.server_origin ?? this.legacyOrigins.get(accountId) ?? null;
+  }
+
+  /** Accounts that have a token for the configured server, default account first. */
   async credentials(): Promise<JellyfinCredentials[]> {
     const preferred = this.defaultAccountId();
     const ordered = [...this.accounts()].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
@@ -298,12 +314,15 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
   ): Promise<JellyfinAccountSummary> {
     const { client } = this.options;
     const accountId = randomUUID();
+    // Read in the same tick as the request is built: this is where the password goes and the token comes from.
+    const serverUrl = client.baseUrl();
     const auth = await client.authenticateByName(input.username, input.password, client.deviceId(accountId));
-    return this.saveAccount(accountId, auth, {
-      name: input.name,
-      color: input.color,
-      trailers_enabled: input.trailers_enabled,
-    });
+    return this.saveAccount(
+      accountId,
+      auth,
+      { name: input.name, color: input.color, trailers_enabled: input.trailers_enabled },
+      serverUrl,
+    );
   }
 
   // ---- management ------------------------------------------------------------
@@ -394,10 +413,48 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
     this.pinAttempts.delete(id);
   }
 
+  /**
+   * Accounts saved before `server_origin` existed are bound to the server that is configured when the daemon
+   * starts (before the API accepts requests, so no client can redirect them first).
+   */
+  private bindLegacyAccounts(): void {
+    const origin = serverOrigin(this.options.serverUrl());
+    const legacy = this.accounts().filter((a) => !a.server_origin);
+    if (!origin || legacy.length === 0) return;
+    for (const account of legacy) this.legacyOrigins.set(account.id, origin);
+    const accounts = this.accounts().map((a) => (a.server_origin ? a : { ...a, server_origin: origin }));
+    void this.patchSettings({ accounts }).catch((e) =>
+      this.options.log?.warn(`[jellyfin] binding accounts to ${origin} could not be saved: ${errMsg(e)}`),
+    );
+  }
+
+  /** The account's origin if it is the configured server, else `null` (warned once per account and server). */
+  private originAllowed(accountId: string): string | null {
+    const current = serverOrigin(this.options.serverUrl());
+    if (!current) return null;
+    const own = this.accountOrigin(accountId);
+    if (own === current) return own;
+    const key = `${accountId} ${current}`;
+    if (!this.refused.has(key)) {
+      this.refused.add(key);
+      this.options.log?.warn(
+        `[jellyfin] not using account ${accountId}: its token was issued by ${own ?? "an unknown server"}, ` +
+          `but the configured server is ${current}. Sign in again to use it there.`,
+      );
+    }
+    return null;
+  }
+
+  /** The token of an account – only while the configured server is the one that issued it. */
   private async token(accountId: string): Promise<string | null> {
+    if (!this.originAllowed(accountId)) return null;
     try {
       const token = await this.options.secrets.get(jellyfinTokenKey(accountId));
-      if (token) this.options.onToken?.(token);
+      // Checked again: the server URL may have changed while the secret was read.
+      const origin = token ? this.originAllowed(accountId) : null;
+      if (!token || !origin) return null;
+      this.tokenOrigins.set(token, origin);
+      this.options.onToken?.(token);
       return token;
     } catch (e) {
       this.options.log?.warn(`[jellyfin] reading the token of account ${accountId} failed: ${errMsg(e)}`);
@@ -414,7 +471,10 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
     newId: string,
     auth: JellyfinAuthResult,
     options: NewAccountOptions,
+    serverUrl: string,
   ): Promise<JellyfinAccountSummary> {
+    const origin = serverOrigin(serverUrl);
+    if (!origin) throw new JellyfinError("not_configured", "No Jellyfin server URL is configured");
     const existing = this.accounts().find((a) => a.user_id === auth.userId);
     const id = existing?.id ?? newId;
     const assertCapacity = (): void => {
@@ -435,7 +495,9 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
         color: options.color ?? current?.color ?? JELLYFIN_DEFAULT_ACCOUNT_COLOR,
         trailers_enabled: options.trailers_enabled ?? current?.trailers_enabled ?? true,
         pin_hash: current?.pin_hash ?? null,
+        server_origin: origin,
       };
+      this.tokenOrigins.set(auth.accessToken, origin);
       const accounts = current
         ? this.accounts().map((a) => (a.id === id ? account : a))
         : [...this.accounts(), account];
@@ -470,6 +532,10 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
         return;
       }
       if (await client.getQuickConnectState(session.secret, deviceId)) {
+        if (client.baseUrl() !== session.serverUrl) {
+          session.status = "expired";
+          return;
+        }
         auth = await client.authenticateWithQuickConnect(session.secret, deviceId);
       }
     } catch (e) {
@@ -485,7 +551,7 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
       return;
     }
     try {
-      const account = await this.saveAccount(session.accountId, auth, session.options);
+      const account = await this.saveAccount(session.accountId, auth, session.options, session.serverUrl);
       session.accountId = account.id;
       session.status = "approved";
     } catch (e) {
@@ -550,6 +616,7 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
   private async connect(connection: Connection): Promise<void> {
     const token = await this.token(connection.accountId);
     if (!token || connection.closed) return;
+    if (serverOrigin(connection.serverUrl) !== this.accountOrigin(connection.accountId)) return;
     const Socket = this.options.webSocket ?? (WebSocket as unknown as JellyfinSocketConstructor);
     const { client } = this.options;
     const deviceId = client.deviceId(connection.accountId);

@@ -120,6 +120,8 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/input/key": "input",
   "POST /api/v1/input/text": "input",
   "POST /api/v1/media/transport": "input",
+  "GET /api/v1/player/tracks": "state.read",
+  "POST /api/v1/player/tracks": "input",
   "POST /api/v1/activity/manual-inhibitor": "activity",
   "POST /api/v1/vpn/connect": "vpn",
   "POST /api/v1/vpn/disconnect": "vpn",

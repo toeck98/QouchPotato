@@ -83,6 +83,7 @@ export interface JellyfinItem {
   Genres?: string[];
   People?: { Name?: string; Type?: string }[];
   MediaStreams?: JellyfinMediaStream[];
+  MediaSources?: { Id?: string }[];
   ImageTags?: Record<string, string>;
   BackdropImageTags?: string[];
   ImageBlurHashes?: Record<string, Record<string, string>>;
@@ -159,8 +160,70 @@ export function parseServerUrl(value: string): URL {
   return url;
 }
 
+/** Origin (`scheme://host[:port]`) of a configured server URL, `null` if it is not usable. */
+export function serverOrigin(value: string): string | null {
+  try {
+    return parseServerUrl(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Body of `POST /Sessions/Playing[/Progress|/Stopped]`. */
+export interface JellyfinPlaybackReport {
+  ItemId: string;
+  MediaSourceId: string;
+  PlaySessionId: string;
+  PositionTicks: number;
+  IsPaused?: boolean;
+  CanSeek?: boolean;
+  PlayMethod?: "DirectPlay";
+}
+
+export type JellyfinPlaybackEvent = "start" | "progress" | "stopped";
+
+const REPORT_PATHS: Readonly<Record<JellyfinPlaybackEvent, string>> = {
+  start: "/Sessions/Playing",
+  progress: "/Sessions/Playing/Progress",
+  stopped: "/Sessions/Playing/Stopped",
+};
+
+export interface JellyfinSegment {
+  Type?: string;
+  StartTicks?: number;
+  EndTicks?: number;
+}
+
 export class JellyfinClient {
+  private tokenAllowed: (token: string, origin: string) => boolean = () => true;
+
   constructor(private readonly options: JellyfinClientOptions) {}
+
+  /** Last line of defence: `false` keeps a token from being sent to that origin. */
+  restrictTokens(allowed: (token: string, origin: string) => boolean): void {
+    this.tokenAllowed = allowed;
+  }
+
+  async reportPlayback(
+    event: JellyfinPlaybackEvent,
+    report: JellyfinPlaybackReport,
+    token: string,
+    deviceId: string,
+  ): Promise<void> {
+    await this.request(REPORT_PATHS[event], { deviceId, token, method: "POST", body: report });
+  }
+
+  /** Intro / outro segments (Jellyfin 10.10+); empty on older servers. */
+  async getMediaSegments(itemId: string, token: string, deviceId: string): Promise<JellyfinSegment[]> {
+    try {
+      const body = await this.request(`/MediaSegments/${enc(itemId)}`, { deviceId, token });
+      const items = isRecord(body) ? body["Items"] : null;
+      return Array.isArray(items) ? items.filter(isRecord) : [];
+    } catch (e) {
+      if (e instanceof JellyfinError && e.code === "not_found") return [];
+      throw e;
+    }
+  }
 
   /** Base URL without trailing slash (keeps a reverse-proxy path prefix). */
   baseUrl(): string {
@@ -227,6 +290,26 @@ export class JellyfinClient {
   async getNextUp(userId: string, token: string, deviceId: string, limit: number): Promise<JellyfinItem[]> {
     const query = { userId, limit, enableResumable: false, ...LIST_QUERY };
     return itemsOf(await this.request("/Shows/NextUp", { deviceId, token, query }));
+  }
+
+  /** What a series card plays: the next episode up, else the very first one. */
+  async getSeriesEpisode(
+    userId: string,
+    token: string,
+    deviceId: string,
+    seriesId: string,
+  ): Promise<JellyfinItem | null> {
+    const query = { userId, seriesId, limit: 1 };
+    const [next] = itemsOf(await this.request("/Shows/NextUp", { deviceId, token, query }));
+    if (next) return next;
+    const [first] = await this.queryItems(userId, token, deviceId, {
+      parentId: seriesId,
+      includeItemTypes: "Episode",
+      recursive: true,
+      sortBy: "ParentIndexNumber,IndexNumber",
+      limit: 1,
+    });
+    return first ?? null;
   }
 
   async getUserViews(userId: string, token: string, deviceId: string): Promise<JellyfinView[]> {
@@ -318,7 +401,7 @@ export class JellyfinClient {
 
   /** `null` if the item does not exist or the user may not see it. */
   async getItemDetail(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
-    const query = { fields: "Overview,Genres,MediaStreams,People,ImageBlurHashes" };
+    const query = { fields: "Overview,Genres,MediaStreams,MediaSources,People,ImageBlurHashes" };
     try {
       const body = await this.withFallback(
         () => this.request(`/Items/${enc(itemId)}`, { deviceId, token, query: { userId, ...query } }),
@@ -374,6 +457,9 @@ export class JellyfinClient {
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
+    if (options.token && !this.tokenAllowed(options.token, url.origin)) {
+      throw new JellyfinError("auth_failed", "This account belongs to another Jellyfin server, sign in again");
+    }
     const fetchImpl = this.options.fetch ?? globalThis.fetch;
     let res: Response;
     let body: unknown;
@@ -390,7 +476,7 @@ export class JellyfinClient {
         },
         ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
       });
-      body = res.ok ? await res.json() : await res.body?.cancel();
+      body = res.ok && res.status !== 204 ? await res.json() : await res.body?.cancel();
     } catch {
       throw new JellyfinError("unreachable", "The Jellyfin server cannot be reached (check the server URL)");
     }
