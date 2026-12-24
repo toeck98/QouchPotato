@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    APP_STATES,
     APPS,
     CONF_TURN_OFF_MODE,
     CONF_VOLUME_MODE,
@@ -169,7 +170,7 @@ class QouchPotatoMediaPlayer(QouchPotatoEntity, MediaPlayerEntity):
     def source(self) -> str | None:
         """Return the app in the foreground."""
         app = self.runtime.active_app
-        return APPS.get(app, app) if app else None
+        return APP_STATES.get(app, app) if app else None
 
     # ---- commands ------------------------------------------------------------
 

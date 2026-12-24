@@ -78,9 +78,33 @@ export interface JellyfinAccountSummary {
   has_pin: boolean;
 }
 
+/** Public view of a local Steam account. The login name (`AccountName`) never leaves the daemon. */
+export interface SteamAccountSummary {
+  /** SteamID64. */
+  steam_id: string;
+  /** Public profile name. */
+  persona: string;
+  avatar_url?: string;
+  is_active: boolean;
+  allow_auto_login: boolean;
+}
+
 export interface ProfilesState {
   jellyfin_active: string | null;
   jellyfin_accounts: JellyfinAccountSummary[];
+  /** Local Steam accounts; absent without a Steam library. */
+  steam_accounts?: SteamAccountSummary[];
+}
+
+/** The game that is running right now. */
+export interface GamingState {
+  running_appid: number;
+  title: string | null;
+  /** ISO timestamp of when the daemon first saw the game. */
+  started_at: string;
+  source: "steam";
+  /** SteamID64 of the signed-in account, when known. */
+  account_id?: string | null;
 }
 
 /** Activity / inhibitor block (only what clients can control or need to display). */
@@ -136,6 +160,8 @@ export interface SystemState {
   activity?: ActivityState;
   /** Viewer profiles; absent until an account was connected and on older daemons. */
   profiles?: ProfilesState;
+  /** Running game (`null`: none). Absent without Steam game detection and on older daemons. */
+  gaming?: GamingState | null;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -195,9 +221,26 @@ export const jellyfinAccountSummarySchema = z.object({
   has_pin: z.boolean(),
 });
 
+export const steamAccountSummarySchema = z.object({
+  steam_id: z.string().min(1).max(32),
+  persona: z.string().max(128),
+  avatar_url: z.string().max(4096).optional(),
+  is_active: z.boolean(),
+  allow_auto_login: z.boolean(),
+});
+
 export const profilesStateSchema = z.object({
   jellyfin_active: nullableString,
   jellyfin_accounts: z.array(jellyfinAccountSummarySchema).max(20),
+  steam_accounts: z.array(steamAccountSummarySchema).max(20).optional(),
+});
+
+export const gamingStateSchema = z.object({
+  running_appid: z.number().int().min(1),
+  title: nullableString,
+  started_at: z.string(),
+  source: z.literal("steam"),
+  account_id: nullableString.optional(),
 });
 
 export const activityStateSchema = z.object({ manual_inhibitor: z.boolean() });
@@ -237,6 +280,7 @@ export const systemStateSchema = z.object({
   updates: updateStatusSchema.optional(),
   activity: activityStateSchema.optional(),
   profiles: profilesStateSchema.optional(),
+  gaming: gamingStateSchema.nullable().optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

@@ -1,8 +1,8 @@
-"""Sensors: active app, installation type, public IP and Jellyfin account."""
+"""Sensors: active app, running game, installation, public IP, Jellyfin account."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final, override
+from typing import Any, Final, override
 
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 from homeassistant.components.sensor.const import SensorDeviceClass
@@ -10,7 +10,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import APPS, INSTALL_MODES
+from .const import APP_STATES, INSTALL_MODES
 from .entity import QouchPotatoEntity, async_add_with_accounts
 from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 
@@ -28,7 +28,7 @@ SENSORS: Final = (
     QouchPotatoSensorDescription(
         key="active_app",
         device_class=SensorDeviceClass.ENUM,
-        options=list(APPS),
+        options=list(APP_STATES),
         value=lambda runtime: runtime.active_app,
     ),
     QouchPotatoSensorDescription(
@@ -58,7 +58,37 @@ async def async_setup_entry(
     async_add_entities(
         QouchPotatoSensor(entry.runtime_data, description) for description in SENSORS
     )
+    async_add_entities([RunningGameSensor(entry.runtime_data)])
     async_add_with_accounts(entry, async_add_entities, JellyfinAccountSensor)
+
+
+class RunningGameSensor(QouchPotatoEntity, SensorEntity):
+    """Title of the running game, unknown while none runs."""
+
+    def __init__(self, runtime: QouchPotatoRuntime) -> None:
+        """Initialize the entity."""
+        super().__init__(runtime, "running_game")
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the title of the game."""
+        game = self.runtime.gaming
+        return game.title[:255] if game and game.title else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return details of the game."""
+        game = self.runtime.gaming
+        if game is None:
+            return None
+        return {
+            "appid": game.running_appid,
+            "source": game.source,
+            "started_at": game.started_at,
+            "account_id": game.account_id,
+        }
 
 
 class JellyfinAccountSensor(QouchPotatoEntity, SensorEntity):

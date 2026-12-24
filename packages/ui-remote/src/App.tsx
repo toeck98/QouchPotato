@@ -383,7 +383,11 @@ function RemoteApp({
               <Btn
                 key={a.id}
                 onPress={() => d.launchApp(a.id)}
-                className={state?.active_app === a.id ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
+                className={
+                  state?.active_app === a.id || (a.id === "steam" && state?.active_app === "steam_game")
+                    ? "!bg-indigo-600 ring-2 ring-indigo-300"
+                    : ""
+                }
               >
                 {a.label}
               </Btn>

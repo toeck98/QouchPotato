@@ -13,6 +13,7 @@ import custom_components.qouchpotato as integration
 from custom_components.qouchpotato.client import CannotConnectError
 from custom_components.qouchpotato.config_flow import ERRORS
 from custom_components.qouchpotato.const import (
+    APP_STATES,
     APPS,
     DOMAIN,
     INSTALL_MODES,
@@ -275,7 +276,7 @@ def test_every_key_used_in_the_code_is_translated() -> None:
     assert selectors["volume_mode"]["options"].keys() == set(VOLUME_MODES)
     assert selectors["app"]["options"].keys() == APPS.keys()
     entities = strings["entity"]
-    assert entities["sensor"]["active_app"]["state"].keys() == APPS.keys()
+    assert entities["sensor"]["active_app"]["state"].keys() == APP_STATES.keys()
     assert entities["sensor"]["install_mode"]["state"].keys() == set(INSTALL_MODES)
     assert entities["select"]["ambilight_mode"]["state"].keys() == set(AMBILIGHT_MODES)
 

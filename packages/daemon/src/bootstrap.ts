@@ -108,6 +108,8 @@ import { createJellyfinIntegration } from "./services/catalog/jellyfin-integrati
 import type { JellyfinPlayerRouterOptions } from "./services/catalog/jellyfin-player-router.js";
 import { CEC_KEY_PREFIX, CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
+import { createSteamIntegration, type SteamIntegration } from "./services/catalog/steam-integration.js";
+import { createWindowsSteamRegistry, type SteamRegistry } from "./services/catalog/steam-local.js";
 import { HyperionAmbilightService, type HyperionTransport } from "./services/hyperion-ambilight.js";
 import {
   JellyfinMediaAdapter,
@@ -262,6 +264,8 @@ export interface CreateDaemonOptions {
    * native Windows (if present), else none. `null` disables it. An injected helper is not stopped by `stop()`.
    */
   winHelper?: DaemonWinHelper | null;
+  /** Steam's registry values. Default: the Windows registry in native mode, else none. */
+  steamRegistry?: SteamRegistry | null;
   /** Built-in player overrides (process, IPC socket, platform, timers), mainly for tests. */
   playerOptions?: Partial<
     Pick<
@@ -323,7 +327,15 @@ export interface CreateDaemonOptions {
 
 export type DaemonWinHelper = IdleSource &
   Partial<
-    Pick<WinHelperClient, "getCapabilities" | "launchBreakaway" | "getDisplayTopology" | "getAudioEndpoints" | "stop">
+    Pick<
+      WinHelperClient,
+      | "getCapabilities"
+      | "launchBreakaway"
+      | "getDisplayTopology"
+      | "getAudioEndpoints"
+      | "getSteamRunningAppId"
+      | "stop"
+    >
   >;
 
 /**
@@ -396,6 +408,8 @@ export interface QouchPotatoDaemon {
   readonly imageProxy: ImageProxy;
   /** Media catalog behind `/api/v1/catalog/*`; media integrations register their providers here. */
   readonly catalog: CatalogService;
+  /** Local Steam library and game detection; idle without a Steam installation. */
+  readonly steam: SteamIntegration;
   /** Idle time + inhibitors (single source of truth for auto-update / ambient gating). */
   readonly activity: ActivityTracker;
   /** Privileged broker client (`null`: none for this install mode / platform). */
@@ -690,7 +704,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       active_app_not_launcher: () => state.getState().active_app !== "launcher",
       gaming: () => {
         const app = state.getState().active_app;
-        return app === "steam" || app === "emulationstation";
+        return app === "steam" || app === "steam_game" || app === "emulationstation";
       },
       foreground_media: () => state.getState().media.state === "playing",
     },
@@ -918,6 +932,22 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     log,
   });
 
+  const steam = createSteamIntegration({
+    config: config.apps.steam,
+    state,
+    catalog,
+    imageProxy,
+    signer: mediaSigner,
+    apps: appManager,
+    focusGuard,
+    activity,
+    language: () => settings.get().ui.language,
+    helper: winHelper,
+    registry:
+      options.steamRegistry !== undefined ? options.steamRegistry : native ? createWindowsSteamRegistry() : null,
+    log,
+  });
+
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
   const api = new DaemonApiServer(
@@ -1122,6 +1152,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       // Reports the end of a running playback while the Jellyfin accounts are still there.
       await step("playback", () => jellyfin.player?.dispose());
       await step("jellyfin", () => jellyfin.stop());
+      await step("steam", () => steam.stop());
       await step("media", () => media.dispose());
       await step("bluetooth", () => bluetooth.dispose());
       await step("hyperion", () => hyperion.dispose());
@@ -1199,6 +1230,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         mqtt.start();
         // After the settings were loaded: accounts, catalog provider and sockets.
         jellyfin.start();
+        await steam.start();
         const info = await api.start();
         logApiToken();
         // Background: probing the service name takes about a second and must neither delay nor fail the start.
@@ -1313,6 +1345,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     mediaSigner,
     imageProxy,
     catalog,
+    steam,
     activity,
     broker,
     capabilities,

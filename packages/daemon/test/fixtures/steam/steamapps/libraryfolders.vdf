@@ -1,0 +1,17 @@
+// Relative paths keep the fixture relocatable (Steam writes absolute ones).
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"."
+		"label"		""
+	}
+	"1"
+	{
+		"path"		"SecondLibrary"
+	}
+	"2"
+	{
+		"path"		"missing-drive"
+	}
+}

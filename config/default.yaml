@@ -79,6 +79,17 @@ apps:
     bigpicture_uri: "steam://open/bigpicture"
     # Spiele öffnen eigene Fenster – FocusGuard pausiert während Steam aktiv ist
     allow_child_focus: true
+    # Lokale Spielebibliothek aller auf diesem PC angemeldeten Steam-Konten. Gelesen werden nur Dateien aus dem
+    # Steam-Verzeichnis; Anmeldenamen verlassen den Daemon nie.
+    library:
+      enabled: true
+      steam_path: "" # leer = aus der Windows-Registry (HKCU) ermitteln
+      accounts: auto # auto | SteamID64 (in Anführungszeichen)
+      account_switch: guided # guided | auto | off (noch ohne Funktion, folgt mit dem Kontowechsel)
+      return_to: launcher # nach Spielende: launcher | bigpicture
+      hide_appids: [228980] # Steamworks Common Redistributables
+      web_api: { enabled: false, steam_id: "" } # noch ohne Funktion
+      steamgriddb: { enabled: false } # noch ohne Funktion
   emulationstation:
     # EmulationStation Desktop Edition (ES-DE)
     executable: "C:\\Program Files\\ES-DE\\ES-DE.exe"

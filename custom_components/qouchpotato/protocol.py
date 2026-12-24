@@ -159,11 +159,33 @@ class JellyfinAccount:
 
 
 @dataclass(frozen=True, slots=True)
+class SteamAccount:
+    """A local Steam account (``state.profiles.steam_accounts``)."""
+
+    steam_id: str
+    persona: str
+    is_active: bool = False
+    allow_auto_login: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Gaming:
+    """The running game (``state.gaming``)."""
+
+    running_appid: int
+    title: str | None = None
+    started_at: str | None = None
+    source: str | None = None
+    account_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Profiles:
     """Viewer profiles (``state.profiles``), empty on older daemons."""
 
     jellyfin_active: str | None = None
     jellyfin_accounts: tuple[JellyfinAccount, ...] = ()
+    steam_accounts: tuple[SteamAccount, ...] = ()
 
     @property
     def options(self) -> dict[str, str]:
@@ -346,6 +368,9 @@ def parse_profiles(value: Any) -> Profiles:
     accounts = value.get("jellyfin_accounts")
     if not isinstance(accounts, list):
         accounts = []
+    steam = value.get("steam_accounts")
+    if not isinstance(steam, list):
+        steam = []
     return Profiles(
         jellyfin_active=_text(value.get("jellyfin_active")),
         jellyfin_accounts=tuple(
@@ -355,6 +380,34 @@ def parse_profiles(value: Any) -> Profiles:
             and (account_id := _text(account.get("id")))
             and (name := _text(account.get("name")))
         ),
+        steam_accounts=tuple(
+            SteamAccount(
+                steam_id=steam_id,
+                persona=persona,
+                is_active=account.get("is_active") is True,
+                allow_auto_login=account.get("allow_auto_login") is True,
+            )
+            for account in steam
+            if isinstance(account, dict)
+            and (steam_id := _text(account.get("steam_id")))
+            and (persona := _text(account.get("persona")))
+        ),
+    )
+
+
+def parse_gaming(value: Any) -> Gaming | None:
+    """Parse ``state.gaming``; None without a running game or if it is unusable."""
+    if not isinstance(value, dict):
+        return None
+    appid = value.get("running_appid")
+    if not isinstance(appid, int) or isinstance(appid, bool) or appid <= 0:
+        return None
+    return Gaming(
+        running_appid=appid,
+        title=_text(value.get("title")),
+        started_at=_text(value.get("started_at")),
+        source=_text(value.get("source")),
+        account_id=_text(value.get("account_id")),
     )
 
 

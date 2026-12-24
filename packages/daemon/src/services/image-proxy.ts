@@ -20,6 +20,9 @@ import { atomicWriteFile } from "../core/atomic-write.js";
  *   at most 10 MiB, with a 10 s upstream timeout.
  * - Disk LRU cache under `<dataDir>/cache/images/` (SHA-256 file names, no path traversal possible).
  *
+ * - Local providers (Steam artwork) serve files of their own `allowedLocalDirs` without any HTTP request: both the
+ *   directory and the file are resolved with `realpath()` and the file must stay inside; same type and size limits.
+ *
  * The registry is empty by default: providers (Jellyfin, Steam, Immich, …) register themselves in later PRs.
  */
 
@@ -192,6 +195,16 @@ export interface ImageProvider {
   cache?: boolean;
 }
 
+/** Provider of files on this machine: no URLs, no network, nothing outside `allowedLocalDirs`. */
+export interface LocalImageProvider {
+  /** Directories files may be served from. */
+  allowedLocalDirs: readonly string[] | (() => readonly string[]);
+  /** Maps a ref to an absolute file path; `null` (or a throw) for unknown refs → 404. */
+  resolveLocalPath(ref: string): string | null | Promise<string | null>;
+}
+
+const isLocalProvider = (p: ImageProvider | LocalImageProvider): p is LocalImageProvider => "resolveLocalPath" in p;
+
 export type LookupFn = (hostname: string) => Promise<readonly { address: string; family: number }[]>;
 
 const defaultLookup: LookupFn = (hostname) => dns.lookup(hostname, { all: true, verbatim: true });
@@ -251,8 +264,14 @@ function hostMatches(host: string, allowed: readonly string[]): boolean {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
+/** True if `file` lies below `root` (both canonical). Also false for another drive / UNC share on Windows. */
+export function isInside(root: string, file: string): boolean {
+  const relative = path.relative(root, file);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
 export class ImageProxy {
-  private readonly providers = new Map<string, ImageProvider>();
+  private readonly providers = new Map<string, ImageProvider | LocalImageProvider>();
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly lookup: LookupFn;
   readonly maxBytes: number;
@@ -277,10 +296,17 @@ export class ImageProxy {
   }
 
   /** Registers (or replaces) a provider. Names are lower-case `[a-z0-9_-]`, at most 32 characters. */
-  registerProvider(name: string, provider: ImageProvider): void {
+  registerProvider(name: string, provider: ImageProvider | LocalImageProvider): void {
     if (!PROVIDER_NAME_PATTERN.test(name)) throw new TypeError(`invalid image provider name "${name}"`);
-    if (typeof provider?.resolve !== "function") throw new TypeError("image provider needs a resolve() function");
-    if (!provider.allowedHosts) throw new TypeError("image provider needs allowedHosts");
+    if (provider && isLocalProvider(provider)) {
+      if (typeof provider.resolveLocalPath !== "function") {
+        throw new TypeError("image provider needs a resolveLocalPath() function");
+      }
+      if (!provider.allowedLocalDirs) throw new TypeError("image provider needs allowedLocalDirs");
+    } else {
+      if (typeof provider?.resolve !== "function") throw new TypeError("image provider needs a resolve() function");
+      if (!provider.allowedHosts) throw new TypeError("image provider needs allowedHosts");
+    }
     this.providers.set(name, provider);
   }
 
@@ -311,7 +337,58 @@ export class ImageProxy {
     return job;
   }
 
-  private async load(key: string, provider: ImageProvider, ref: string): Promise<ProxiedImage> {
+  /** A file of a local provider. It is local already, so it never goes through the disk cache. */
+  private async loadLocal(provider: LocalImageProvider, ref: string): Promise<ProxiedImage> {
+    const notFound = (): ImageProxyError => new ImageProxyError("not_found", "Image not found");
+    let requested: string | null;
+    try {
+      requested = await provider.resolveLocalPath(ref);
+    } catch {
+      requested = null;
+    }
+    if (!requested || requested.includes("\0") || requested.split(/[\\/]/).includes("..")) throw notFound();
+    const { allowedLocalDirs } = provider;
+    const roots = typeof allowedLocalDirs === "function" ? allowedLocalDirs() : allowedLocalDirs;
+    let body: Buffer;
+    try {
+      const file = await nodeFs.realpath(path.resolve(requested));
+      let contained = false;
+      for (const root of roots) {
+        // A directory that does not exist contains nothing.
+        const real = root === "" ? null : await nodeFs.realpath(path.resolve(root)).catch(() => null);
+        contained ||= real !== null && isInside(real, file);
+      }
+      // Checked before opening: opening a FIFO would block.
+      if (!contained || !(await nodeFs.stat(file)).isFile()) throw notFound();
+      body = await this.readLocal(file);
+    } catch (e) {
+      throw e instanceof ImageProxyError ? e : notFound();
+    }
+    const contentType = sniffImageType(body);
+    if (!contentType) throw new ImageProxyError("unsupported_type", "File is not an allowed image");
+    return { body, contentType, fromCache: false };
+  }
+
+  private async readLocal(file: string): Promise<Buffer> {
+    const handle = await nodeFs.open(file, "r");
+    try {
+      const { size } = await handle.stat();
+      if (size > this.maxBytes) throw new ImageProxyError("too_large", "Image is too large");
+      const buffer = Buffer.alloc(size);
+      let read = 0;
+      while (read < size) {
+        const { bytesRead } = await handle.read(buffer, read, size - read, read);
+        if (bytesRead === 0) break;
+        read += bytesRead;
+      }
+      return buffer.subarray(0, read);
+    } finally {
+      await handle.close();
+    }
+  }
+
+  private async load(key: string, provider: ImageProvider | LocalImageProvider, ref: string): Promise<ProxiedImage> {
+    if (isLocalProvider(provider)) return this.loadLocal(provider, ref);
     const useCache = this.cache !== null && provider.cache !== false;
     if (useCache) {
       const hit = await this.cache?.get(key);

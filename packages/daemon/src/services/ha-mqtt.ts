@@ -467,6 +467,7 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
       jellyfin: "Jellyfin",
       steam: "Steam",
       emulationstation: "EmulationStation",
+      steam_game: "Steam",
     };
     const source = sourceMap[s.active_app];
     this.publish(

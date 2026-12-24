@@ -245,7 +245,8 @@
                     "youtube",
                     "jellyfin",
                     "steam",
-                    "emulationstation"
+                    "emulationstation",
+                    "steam_game"
                   ],
                   "type": "string"
                 },
@@ -272,7 +273,8 @@
                         "youtube",
                         "jellyfin",
                         "steam",
-                        "emulationstation"
+                        "emulationstation",
+                        "steam_game"
                       ],
                       "type": "string"
                     },

@@ -154,6 +154,8 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
   jellyfin: "mpv",
   steam: "exe",
   emulationstation: "exe",
+  // A state set by the Steam game watcher, never a process of its own.
+  steam_game: "exe",
 });
 
 /** Opens a URI with the OS handler, without a shell (`explorer.exe <uri>` / `open` / `xdg-open`). */
@@ -389,6 +391,7 @@ const DEFAULT_MATCHERS: Record<AppId, WindowMatcher> = {
   jellyfin: { titleIncludes: "Jellyfin" },
   steam: { titleIncludes: ["Steam Big Picture", "Steam"] },
   emulationstation: { titleIncludes: ["ES-DE", "EmulationStation"] },
+  steam_game: { titleIncludes: [] }, // matches no window
 };
 
 function hasFlag(args: readonly string[], name: string): boolean {
@@ -642,6 +645,12 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
    * affect a newly spawned process (a `uri` app re-opens its deep link), `return_to` is always taken over.
    */
   launch(app: AppId, params?: AppLaunchParams, trusted?: TrustedLaunchOptions): Promise<AppLaunchResult> {
+    if (app === "steam_game") {
+      // The running game is already on screen; there is nothing that could be started under this id.
+      return this.getActiveApp() === app
+        ? Promise.resolve({ app, started: false, focused: false, pid: undefined })
+        : Promise.reject(new AppLaunchError("unsupported", "steam_game cannot be launched; start a game instead"));
+    }
     let validated: AppLaunchParams;
     try {
       validated = this.validateParams(app, params);
@@ -649,6 +658,35 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       return Promise.reject(err);
     }
     return this.enqueue(() => this.doLaunch(app, validated, trusted));
+  }
+
+  /**
+   * Hands `uri` (e.g. `steam://rungameid/…`) to the OS and makes `app` the active app. Unlike {@link launch} it does
+   * so even if the app is already running, and it does not wait for a window. The URI must come from the daemon.
+   */
+  launchUri(app: AppId, uri: string): Promise<AppLaunchResult> {
+    return this.enqueue(async () => {
+      await this.takeScreen(app, "uri");
+      let proc: ManagedProcess;
+      try {
+        const { command, args } = (this.opts.uriCommand ?? defaultUriCommand)(uri);
+        proc = this.runner.spawn(command, args);
+      } catch (err) {
+        const error = toError(err);
+        this.emit("launch-error", { app, error });
+        throw error;
+      }
+      // The opener exits right away; its exit code says nothing about the app.
+      proc.onExit((exit) => {
+        if (exit.error) this.emit("launch-error", { app, error: exit.error });
+      });
+      this.state.setActiveApp(app);
+      // Games open their own windows.
+      this.focusGuard.setTarget(null);
+      const handle = this.findWindowByMatcher(app);
+      const focused = handle !== null && this.windows.setForegroundWindow(handle);
+      return { app, started: true, focused, pid: proc.pid };
+    });
   }
 
   /**
@@ -771,6 +809,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   restoreFocus(): Promise<boolean> {
     return this.enqueue(async () => {
       const active = this.getActiveApp();
+      // The game's window is not ours to choose, and the launcher must not cover it.
+      if (active === "steam_game") return false;
       if (this.claim?.app === active) {
         const handle = this.claimWindow();
         return handle !== null && this.windows.setForegroundWindow(handle);
@@ -954,6 +994,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
         const cmd = buildSteamCommand(this.config);
         return { command: cmd.command, args: [...cmd.args, ...extra] };
       }
+      case "steam_game":
+        throw new AppLaunchError("unsupported", "steam_game cannot be launched");
       case "emulationstation": {
         const cmd = buildEmulationStationCommand(this.config);
         return { command: cmd.command, args: [...cmd.args, ...extra] };
@@ -1059,24 +1101,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   ): Promise<AppLaunchResult> {
     const resolved = this.resolveApp(app);
     const returnTo = params.return_to !== undefined && params.return_to !== app ? params.return_to : resolved.returnTo;
-    const claim = this.claim;
-    if (claim && resolved.type !== "background") {
-      this.claim = null;
-      this.focusGuard.setTarget(null);
-      // Never lets a hanging player block the queue.
-      await withTimeout(
-        Promise.resolve()
-          .then(claim.onLeave)
-          .catch((err: unknown) => this.emit("launch-error", { app: claim.app, error: toError(err) })),
-        this.opts.claimLeaveTimeoutMs ?? 5000,
-        () => undefined,
-      );
-      this.claimEnded(claim);
-    }
-    const active = this.getActiveApp();
-    if (active !== app && resolved.type !== "background") await this.leaveApp(active);
-    await this.beforeLaunch(app, resolved.type);
-    if (this.disposed) throw new Error("AppManager is disposed");
+    await this.takeScreen(app, resolved.type);
 
     let started = false;
     const existing = this.running.get(app);
@@ -1112,6 +1137,28 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       }
     }
     return { app, started, focused, pid: entry.proc.pid };
+  }
+
+  /** Stops a claimed player, tells the previous app it is being left and prepares the launch of `app`. */
+  private async takeScreen(app: AppId, type: AppType): Promise<void> {
+    const claim = this.claim;
+    if (claim && type !== "background") {
+      this.claim = null;
+      this.focusGuard.setTarget(null);
+      // Never lets a hanging player block the queue.
+      await withTimeout(
+        Promise.resolve()
+          .then(claim.onLeave)
+          .catch((err: unknown) => this.emit("launch-error", { app: claim.app, error: toError(err) })),
+        this.opts.claimLeaveTimeoutMs ?? 5000,
+        () => undefined,
+      );
+      this.claimEnded(claim);
+    }
+    const active = this.getActiveApp();
+    if (active !== app && type !== "background") await this.leaveApp(active);
+    await this.beforeLaunch(app, type);
+    if (this.disposed) throw new Error("AppManager is disposed");
   }
 
   private spawnApp(
