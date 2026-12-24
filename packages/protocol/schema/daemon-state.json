@@ -349,6 +349,124 @@
       ],
       "type": "object"
     },
+    "music": {
+      "additionalProperties": false,
+      "properties": {
+        "album": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artist": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artwork_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_sec": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "position_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position_sec": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "repeat": {
+          "enum": [
+            "none",
+            "all",
+            "one"
+          ],
+          "type": "string"
+        },
+        "shuffle": {
+          "type": "boolean"
+        },
+        "song_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "playing",
+            "paused"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "off",
+            "not_installed",
+            "setup",
+            "offline",
+            "starting",
+            "ready"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "volume": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "state",
+        "song_id",
+        "title",
+        "artist",
+        "album",
+        "artwork_url",
+        "position_sec",
+        "position_at",
+        "duration_sec",
+        "volume",
+        "muted",
+        "shuffle",
+        "repeat",
+        "source_label",
+        "error"
+      ],
+      "type": "object"
+    },
     "preview": {
       "additionalProperties": false,
       "properties": {

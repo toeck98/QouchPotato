@@ -191,6 +191,16 @@ describe("WindowsSmtcAdapter", () => {
     }
   });
 
+  it("asks for another session while the background music has the focus", async () => {
+    const run = vi.fn(async (_script: string) => '{"session":false}');
+    const adapter = new WindowsSmtcAdapter({ platform: "win32", run });
+    await adapter.poll();
+    await adapter.sendTransport("pause");
+    for (const [script] of run.mock.calls) {
+      expect(script).toContain("SourceAppUserModelId -ne 'com.github.th-ch.youtube-music'");
+    }
+  });
+
   it("returns null when there is no media session", async () => {
     const adapter = new WindowsSmtcAdapter({
       platform: "win32",

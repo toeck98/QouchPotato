@@ -13,6 +13,7 @@ import {
   VPN_MODES,
   type VpnMode,
 } from "./constants.js";
+import { type MusicState, musicStateSchema } from "./music.js";
 import type { Equals } from "./type-utils.js";
 import { type UpdateStatusDto, updateStatusSchema } from "./updates.js";
 
@@ -225,6 +226,8 @@ export interface SystemState {
   preview?: PreviewState;
   /** Absent on older daemons. */
   ambient?: AmbientState;
+  /** Background music; absent on older daemons. */
+  music?: MusicState;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -386,6 +389,7 @@ export const systemStateSchema = z.object({
   trailers: trailerSyncStateSchema.optional(),
   preview: previewStateSchema.optional(),
   ambient: ambientStateSchema.optional(),
+  music: musicStateSchema.optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

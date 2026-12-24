@@ -162,6 +162,11 @@ export const REQUEST_METHODS = [
   "jellyfin.set_active_profile",
   /** Params `{ steam_id }`. The progress is in `state.steam_switch`. */
   "steam.switch_account",
+  /** Params as the bodies of `POST /api/v1/music/*`. */
+  "music.transport",
+  "music.volume",
+  "music.mode",
+  "music.play",
 ] as const;
 export type RequestMethod = (typeof REQUEST_METHODS)[number];
 

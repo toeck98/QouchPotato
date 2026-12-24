@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CATALOG_SECTIONS } from "./constants.js";
+import { MUSIC_MAX_FAVORITES, musicEntrySchema } from "./music.js";
 import { PHOTO_MAX_ALBUMS, PHOTO_ORDERS } from "./photos.js";
 import type { DeepPartial } from "./type-utils.js";
 
@@ -158,6 +159,8 @@ export const musicSettingsSchema = z
     enabled: z.boolean().default(false),
     resume_on_return: z.enum(["ask", "auto", "never"]).default("ask"),
     on_game: z.enum(["pause", "keep"]).default("pause"),
+    /** Managed through `/api/v1/music/favorites`. */
+    favorites: z.array(musicEntrySchema).max(MUSIC_MAX_FAVORITES).default([]),
   })
   .strict();
 

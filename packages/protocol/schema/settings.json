@@ -298,6 +298,51 @@
           "default": false,
           "type": "boolean"
         },
+        "favorites": {
+          "default": [],
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "pattern": "^[A-Za-z0-9_-]{2,128}$",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "song",
+                  "list"
+                ],
+                "type": "string"
+              },
+              "subtitle": {
+                "anyOf": [
+                  {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "title": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "title",
+              "subtitle"
+            ],
+            "type": "object"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
         "on_game": {
           "default": "pause",
           "enum": [
@@ -319,7 +364,8 @@
       "required": [
         "enabled",
         "resume_on_return",
-        "on_game"
+        "on_game",
+        "favorites"
       ],
       "type": "object"
     },
