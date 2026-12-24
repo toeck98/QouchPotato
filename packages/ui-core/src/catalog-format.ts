@@ -41,9 +41,15 @@ export function formatRuntime(minutes: number): string {
   return m === 0 ? `${h} Std.` : `${h} Std. ${m} Min.`;
 }
 
-/** Year, runtime, official and community rating – only what is known. */
+/** Year, runtime, ratings; for a live stream its viewers and how long it has been running – only what is known. */
 export function metaParts(item: CatalogItem): string[] {
   const parts: string[] = [];
+  if (item.kind === "stream") {
+    const { viewers, started_at } = item.meta ?? {};
+    if (typeof viewers === "number") parts.push(`${viewers.toLocaleString("de-DE")} Zuschauer`);
+    const minutes = (Date.now() - Date.parse(String(started_at))) / 60_000;
+    if (minutes >= 1) parts.push(`seit ${formatRuntime(minutes)}`);
+  }
   if (item.year !== undefined) parts.push(String(item.year));
   if (item.runtime_min !== undefined && item.runtime_min > 0) parts.push(formatRuntime(item.runtime_min));
   if (item.rating?.official) parts.push(item.rating.official);

@@ -30,6 +30,7 @@ const TABS: readonly { id: CatalogSection | "accounts"; label: string }[] = [
   { id: "movies", label: "Filme" },
   { id: "series", label: "Serien" },
   { id: "games", label: "Spiele" },
+  { id: "live", label: "Live" },
   { id: "accounts", label: "Konten" },
 ];
 
@@ -255,7 +256,10 @@ function CatalogPage({
       )}
       {!loading && !error && rows.length === 0 && (
         <p className="text-sm text-slate-400">
-          Hier gibt es noch nichts.{section !== "games" && " Verbinde unter „Konten“ ein Jellyfin-Konto."}
+          Hier gibt es noch nichts.
+          {section === "live"
+            ? " Melde dich unter „Konten“ bei Twitch an."
+            : section !== "games" && " Verbinde unter „Konten“ ein Jellyfin-Konto."}
         </p>
       )}
       {rows.map((row) => (
@@ -285,7 +289,9 @@ export function LibraryView({ client, state }: { client: DaemonClient; state: Sy
   const people =
     tab === "games"
       ? (profiles?.steam_accounts ?? []).map((a) => ({ id: a.steam_id, name: a.persona }))
-      : (profiles?.jellyfin_accounts ?? []).map((a) => ({ id: a.id, name: a.name }));
+      : tab === "live"
+        ? []
+        : (profiles?.jellyfin_accounts ?? []).map((a) => ({ id: a.id, name: a.name }));
   const profile = people.some((p) => p.id === filter) ? filter : null;
 
   const play = (item: CatalogItem, options: PlayOptions): void => {

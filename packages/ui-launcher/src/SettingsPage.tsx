@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { Clapperboard, Film, Gamepad2, Image, Images, MonitorCog, Music, Settings2 } from "lucide-react";
+import { Clapperboard, Film, Gamepad2, Image, Images, MonitorCog, Music, Radio, Settings2 } from "lucide-react";
 import {
   type DaemonClient,
   type Settings,
@@ -15,9 +15,11 @@ import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
+import { TwitchSettings } from "./TwitchSettings";
 import { SystemContent } from "./SystemPage";
 
-export type SettingsTab = "display" | "system" | "jellyfin" | "steam" | "trailers" | "photos" | "music" | "ambient";
+export type SettingsTab =
+  "display" | "system" | "jellyfin" | "steam" | "trailers" | "photos" | "music" | "twitch" | "ambient";
 
 const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[] = [
   { id: "display", label: "Anzeige & OLED-Schutz", icon: MonitorCog },
@@ -27,6 +29,7 @@ const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[
   { id: "trailers", label: "Trailer", icon: Film },
   { id: "photos", label: "Fotos", icon: Image },
   { id: "music", label: "Musik", icon: Music },
+  { id: "twitch", label: "Twitch", icon: Radio },
   { id: "ambient", label: "Bildschirmschoner", icon: Images },
 ];
 
@@ -264,6 +267,7 @@ export function SettingsPage({ client, store, initialTab = "display" }: Settings
               </>
             )}
             {tab === "trailers" && <TrailerSettings store={store} />}
+            {tab === "twitch" && <TwitchSettings client={client} />}
             {tab === "photos" && <PhotoSettings client={client} store={store} />}
             {tab === "music" && <MusicSettings store={store} />}
             {tab === "ambient" && <AmbientSettingsPanel client={client} store={store} />}

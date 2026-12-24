@@ -12,6 +12,7 @@ export * from "./ws.js";
 export * from "./pairing.js";
 export * from "./trailers.js";
 export * from "./music.js";
+export * from "./twitch.js";
 export * from "./photos.js";
 export * from "./ambient.js";
 export * from "./updates.js";

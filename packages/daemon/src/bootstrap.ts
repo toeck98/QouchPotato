@@ -146,6 +146,8 @@ import { MusicService } from "./services/music/music-service.js";
 import { WindowsPearApp } from "./services/music/pear-app.js";
 import { PearBackend } from "./services/music/pear-backend.js";
 import { SimulatedMusicBackend } from "./services/music/simulated-music.js";
+import { TwitchProvider } from "./services/catalog/twitch-provider.js";
+import { TwitchService } from "./services/twitch/twitch-service.js";
 import { PhotoLibrary } from "./services/photos/photo-library.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
@@ -317,6 +319,8 @@ export interface CreateDaemonOptions {
   ambientOptions?: Pick<AmbientServiceOptions, "now" | "setInterval" | "clearInterval">;
   /** HTTP client for Immich. Default: none in simulate mode, else the global `fetch`. */
   immichFetch?: typeof fetch;
+  /** HTTP client for Twitch. Default: none in simulate mode, else the global `fetch`. */
+  twitchFetch?: typeof fetch;
   /** Jellyfin Media Player remote play: profile argument, polling clock (tests). */
   jellyfinJmp?: Pick<JellyfinPlayerRouterOptions, "profileArgs" | "setTimeout" | "now">;
   /**
@@ -1026,6 +1030,28 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     log,
   });
 
+  const twitchFetch = options.twitchFetch ?? (simulate ? null : globalThis.fetch);
+  const twitch = new TwitchService({
+    settings,
+    secrets,
+    fetch: twitchFetch,
+    env,
+    watching: () => state.getState().active_app === "launcher" && state.getState().ambient?.active !== true,
+    ...(hasRedaction(log) ? { onKey: (key: string) => log.addRedactedValues([key]) } : {}),
+    log,
+  });
+  const twitchProvider = new TwitchProvider({
+    twitch,
+    imageProxy,
+    signer: mediaSigner,
+    language: () => settings.get().ui.language,
+  });
+  twitch.onConnection = (connected) => {
+    if (connected) catalog.registerProvider(twitchProvider);
+    else catalog.unregisterProvider("twitch");
+  };
+  twitch.onLiveChanged = () => catalog.invalidate({ provider: "twitch" });
+
   const music = new MusicService({
     backend: native
       ? new PearBackend({
@@ -1133,6 +1159,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ...(trailers ? { trailers: trailers.api } : {}),
       ...(immichFetch ? { photos } : {}),
       music,
+      ...(twitchFetch ? { twitch } : {}),
       ambient,
       integrations: { mqtt_discovery: config.mqtt.enabled },
       wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
@@ -1311,6 +1338,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("playback", () => jellyfin.player?.dispose());
       await step("trailers", () => trailers?.stop());
       await step("photos", () => photos.stop());
+      await step("twitch", () => twitch.stop());
       await step("music", () => {
         arbiter.stop();
         return music.stop();
@@ -1396,6 +1424,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         jellyfin.start();
         await steam.start();
         photos.start();
+        await twitch.start();
         await music.start();
         arbiter.start();
         ambient.start();

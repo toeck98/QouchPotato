@@ -90,6 +90,9 @@ import {
   type MusicStateResponse,
   musicTransportRequestSchema,
   musicVolumeRequestSchema,
+  twitchLoginRequestSchema,
+  type TwitchStatus,
+  type TwitchStatusResponse,
   type ImmichStatus,
   type ImmichStatusResponse,
   type PhotoAlbumsResponse,
@@ -138,6 +141,8 @@ import { JellyfinError } from "../services/catalog/jellyfin-client.js";
 import { AmbientBlockedError, type AmbientService } from "../services/ambient-service.js";
 import { MusicError } from "../services/music/music-backend.js";
 import type { MusicService } from "../services/music/music-service.js";
+import { TwitchError } from "../services/twitch/twitch-client.js";
+import type { TwitchService } from "../services/twitch/twitch-service.js";
 import { ImmichError } from "../services/photos/immich-client.js";
 import type { PhotoLibrary } from "../services/photos/photo-library.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -421,6 +426,8 @@ export interface DaemonApiDeps {
   photos?: ApiPhotos;
   /** `/api/v1/music/*` (absent: 503 `music_unavailable`). */
   music?: ApiMusic;
+  /** `/api/v1/twitch/auth*` (absent: 503 `twitch_unavailable`). */
+  twitch?: ApiTwitch;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
@@ -431,6 +438,8 @@ export type ApiMusic = Pick<
   MusicService,
   "library" | "setFavorites" | "search" | "setup" | "transport" | "setVolume" | "setMode" | "play"
 >;
+
+export type ApiTwitch = Pick<TwitchService, "status" | "beginLogin" | "cancelLogin" | "disconnect">;
 
 export type ApiPhotos = Pick<PhotoLibrary, "status" | "connect" | "disconnect" | "albums" | "select" | "playlist">;
 
@@ -738,6 +747,7 @@ export function mapError(err: unknown): MappedError {
   if (err instanceof JellyfinError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof AmbientBlockedError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof MusicError) return { status: err.status, code: err.code, message: err.message };
+  if (err instanceof TwitchError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImmichError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
@@ -1065,6 +1075,7 @@ export class DaemonApiServer {
         immich: deps.photos !== undefined,
         ambient: deps.ambient !== undefined,
         ytmusic: deps.music !== undefined,
+        twitch: deps.twitch !== undefined,
         ...deps.identity?.features,
       } as FeatureFlags,
     };
@@ -1912,6 +1923,7 @@ export class DaemonApiServer {
     this.registerTrailerRoutes(app, limited);
     this.registerPhotoRoutes(app, limited);
     this.registerMusicRoutes(app, limited);
+    this.registerTwitchRoutes(app, limited);
     this.registerUpdateRoutes(app, limiters?.updatesCheck ?? null);
     this.registerCatalogRoutes(app);
   }
@@ -2255,6 +2267,21 @@ export class DaemonApiServer {
     app.post("/api/v1/music/play", async (req) =>
       answer(await this.requireMusic().play(parse(musicPlayRequestSchema, req.body))),
     );
+  }
+
+  private registerTwitchRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {
+    const twitch = (): ApiTwitch => {
+      if (!this.deps.twitch) throw new ApiError(503, "twitch_unavailable", "Twitch is not available");
+      return this.deps.twitch;
+    };
+    const answer = (status: TwitchStatus): TwitchStatusResponse => ({ ok: true, twitch: status });
+
+    app.get("/api/v1/twitch/auth", async () => answer(twitch().status()));
+    app.delete("/api/v1/twitch/auth", limited("settings"), async () => answer(await twitch().disconnect()));
+    app.post("/api/v1/twitch/auth/device", limited("settings"), async (req) =>
+      answer(await twitch().beginLogin(parse(twitchLoginRequestSchema, req.body ?? {}))),
+    );
+    app.delete("/api/v1/twitch/auth/device", limited("settings"), async () => answer(twitch().cancelLogin()));
   }
 
   private registerPhotoRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {

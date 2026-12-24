@@ -1,6 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Star, Trash2 } from "lucide-react";
-import QRCode from "qrcode";
 import {
   type DaemonClient,
   daemonErrorMessage,
@@ -13,6 +12,7 @@ import {
   type UseSettings,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
+import { QrCode } from "./QrCode";
 import { TextField } from "./settings-ui";
 
 const BUTTON = "flex items-center gap-[0.6rem] rounded-[1rem] px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold";
@@ -142,23 +142,6 @@ function AccountRow({
   );
 }
 
-/** QR code to Jellyfin's „Quick Connect“ page, where the phone's user types the code. */
-function ServerQr({ serverUrl }: { serverUrl: string }) {
-  const [src, setSrc] = useState("");
-  useEffect(() => {
-    let cancelled = false;
-    QRCode.toDataURL(quickConnectUrl(serverUrl), { margin: 1, width: 360 })
-      .then((url) => !cancelled && setSrc(url))
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [serverUrl]);
-  return src ? (
-    <img src={src} alt="QR-Code Quick Connect" className="h-[14rem] w-[14rem] rounded-[1rem] bg-white" />
-  ) : null;
-}
-
 function QuickConnectCard({
   client,
   serverUrl,
@@ -175,7 +158,7 @@ function QuickConnectCard({
       <h3 className="text-[1.5rem] font-bold">Konto hinzufügen</h3>
       {session ? (
         <div className="flex items-center gap-[2rem]">
-          {serverUrl && <ServerQr serverUrl={serverUrl} />}
+          {serverUrl && <QrCode value={quickConnectUrl(serverUrl)} label="QR-Code Quick Connect" />}
           <div className="flex flex-col items-start gap-[0.8rem]">
             <p className="text-[1.3rem] text-slate-300">
               Gib diesen Code in Jellyfin unter „Quick Connect“ ein (angemeldet mit dem gewünschten Konto):

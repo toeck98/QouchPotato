@@ -251,6 +251,19 @@ zum Lieferumfang. Bei Google meldest du dich nur dort an.
 - **Zusammen mit Apps:** Filme, YouTube und Trailer mit Ton halten die Musik an. Wie es danach weitergeht und ob sie in
   Spielen weiterläuft, steht unter „Einstellungen → Musik“.
 
+### Twitch
+
+Der Launcher zeigt unter „Start“ und „Live“, welche Kanäle deines Twitch-Kontos gerade senden, dazu beliebte Streams.
+
+1. _App anlegen (einmalig):_ Unter [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) eine Anwendung mit
+   Client-Typ **Öffentlich** und Weiterleitungs-URL `http://localhost` anlegen. Ein Client-Secret ist nicht nötig. Die
+   vertrauliche App für IGDB (`metadata.igdb`) eignet sich dafür nicht.
+2. _Anmelden:_ In der PWA unter „Mediathek → Konten“ oder am TV unter „Einstellungen → Twitch“ die Client-ID eintragen
+   und den angezeigten Code bei Twitch bestätigen.
+
+QouchPotato darf nur lesen, welchen Kanälen du folgst. Ist der HTPC länger als 30 Tage aus, läuft die Anmeldung ab und
+muss wiederholt werden.
+
 ## Bedienung
 
 **LG SIMPLINK (Farbtasten der TV-Fernbedienung)** – Standardbelegung:
