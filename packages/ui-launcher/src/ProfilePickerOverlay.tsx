@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { Check, Delete, Lock, X } from "lucide-react";
-import { DaemonHttpError, daemonErrorMessage, type JellyfinAccountSummary } from "@qouchpotato/ui-core";
+import { DaemonHttpError, type JellyfinAccountSummary, jellyfinErrorText } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
 import type { DaemonApi } from "./useDaemon";
 
@@ -12,17 +12,6 @@ const PIN_MIN = 4;
 const PIN_MAX = 8;
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 const BACK_KEYS = ["Escape", "Backspace", "BrowserBack", "GoBack"];
-
-function errorText(e: unknown): string {
-  if (e instanceof DaemonHttpError) {
-    if (e.code === "invalid_pin") return "Falsche PIN";
-    if (e.code === "pin_required") return "Bitte PIN eingeben";
-    if (e.code === "pin_locked" || e.code === "rate_limited") {
-      return "Zu viele Versuche. Bitte in einer Minute erneut versuchen.";
-    }
-  }
-  return daemonErrorMessage(e);
-}
 
 export interface ProfilePickerOverlayProps {
   accounts: readonly JellyfinAccountSummary[];
@@ -83,7 +72,7 @@ export function ProfilePickerOverlay({ accounts, activeId, client, onClose }: Pr
     } catch (e) {
       if (!mounted.current) return;
       if (e instanceof DaemonHttpError && e.code === "pin_required") setSelected(account);
-      setError(errorText(e));
+      setError(jellyfinErrorText(e));
       setPin("");
     } finally {
       running.current = false;

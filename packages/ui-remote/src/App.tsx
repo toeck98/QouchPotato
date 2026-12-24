@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Bluetooth,
   ChevronLeft,
+  Clapperboard,
   Gamepad2,
   Globe,
   Home,
@@ -46,54 +47,13 @@ import {
 } from "@qouchpotato/ui-core";
 import { UpdateBanner, UpdatingBanner } from "./UpdateBanner";
 import { BluetoothView } from "./BluetoothView";
+import { LibraryView } from "./LibraryView";
 import { exchangePairingCode, PairingForm, pairingErrorMessage } from "./PairingForm";
+import { STEAM_SWITCH_PATH, SteamSwitchBanner } from "./SteamSwitch";
 import { SystemView } from "./SystemView";
+import { Btn, INPUT, Section, SELECTED } from "./ui";
 import { haptic, useDaemon } from "./useDaemon";
 import type { AmbilightMode, AppId, RemoteKey } from "./types";
-
-// ---------------------------------------------------------------------------
-// Small building blocks
-// ---------------------------------------------------------------------------
-
-function Btn({
-  onPress,
-  children,
-  className = "",
-  label,
-  disabled,
-}: {
-  onPress: () => void;
-  children: ReactNode;
-  className?: string;
-  label?: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => {
-        haptic();
-        onPress();
-      }}
-      className={`flex items-center justify-center gap-2 rounded-2xl bg-white/10 px-3 py-3 text-base font-semibold transition-colors active:bg-white/25 disabled:opacity-40 ${className}`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function Section({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
-  return (
-    <section className="rounded-3xl bg-white/5 p-4 ring-1 ring-white/10">
-      <h2 className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
-        {icon} {title}
-      </h2>
-      {children}
-    </section>
-  );
-}
 
 const ICON = "h-6 w-6";
 
@@ -275,7 +235,7 @@ function RemoteApp({
   const d = useDaemon();
   const { state, connected } = d;
   const updates = useUpdates(d.client);
-  const [page, setPage] = useState<"remote" | "bluetooth" | "system">("remote");
+  const [page, setPage] = useState<"remote" | "library" | "bluetooth" | "system">("remote");
   const [padMode, setPadMode] = useState<"dpad" | "touch">("dpad");
   const [text, setText] = useState("");
   const [sliderValue, setSliderValue] = useState<number | null>(null);
@@ -312,6 +272,11 @@ function RemoteApp({
     if (window.confirm(`${label} wirklich ausführen?`)) d.power(action);
   };
 
+  const cancelSteamSwitch = (): void => {
+    // The state reports what became of it.
+    d.client.http.post(`${STEAM_SWITCH_PATH}/cancel`, {}).catch(() => {});
+  };
+
   const apps: { id: AppId; label: string }[] = [
     { id: "launcher", label: "Launcher" },
     { id: "youtube", label: "YouTube" },
@@ -336,29 +301,29 @@ function RemoteApp({
       </header>
 
       {/* Page navigation */}
-      <nav aria-label="Ansicht wechseln" className={`grid grid-cols-3 gap-2 ${d.unauthorized ? "hidden" : ""}`}>
-        <Btn
-          onPress={() => setPage("remote")}
-          className={page === "remote" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
-        >
-          <Gamepad2 className="h-5 w-5" /> Fernbedienung
+      <nav
+        aria-label="Ansicht wechseln"
+        className={`grid grid-cols-2 gap-2 [&>button]:text-[0.95rem] ${d.unauthorized ? "hidden" : ""}`}
+      >
+        <Btn onPress={() => setPage("remote")} className={page === "remote" ? SELECTED : ""}>
+          <Gamepad2 className="h-5 w-5 shrink-0" /> Fernbedienung
         </Btn>
-        <Btn
-          onPress={() => setPage("bluetooth")}
-          className={page === "bluetooth" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
-        >
+        <Btn onPress={() => setPage("library")} className={page === "library" ? SELECTED : ""}>
+          <Clapperboard className="h-5 w-5" /> Mediathek
+        </Btn>
+        <Btn onPress={() => setPage("bluetooth")} className={page === "bluetooth" ? SELECTED : ""}>
           <Bluetooth className="h-5 w-5" /> Bluetooth
         </Btn>
-        <Btn
-          onPress={() => setPage("system")}
-          className={page === "system" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}
-        >
+        <Btn onPress={() => setPage("system")} className={page === "system" ? SELECTED : ""}>
           <Settings2 className="h-5 w-5" /> System
         </Btn>
       </nav>
 
       {!d.unauthorized && <UpdatingBanner client={d.client} />}
       {!d.unauthorized && <UpdateBanner updates={updates} />}
+      {!d.unauthorized && state?.steam_switch && (
+        <SteamSwitchBanner progress={state.steam_switch} onCancel={cancelSteamSwitch} />
+      )}
 
       {d.unauthorized ? (
         // No / rejected / revoked token: pair manually with the code shown on the TV.
@@ -373,6 +338,8 @@ function RemoteApp({
           onRemove={d.btRemove}
           onObserve={d.btObserve}
         />
+      ) : page === "library" ? (
+        <LibraryView client={d.client} state={state} />
       ) : page === "system" ? (
         <SystemView client={d.client} updates={updates} />
       ) : (
@@ -471,7 +438,7 @@ function RemoteApp({
               autoCapitalize="off"
               autoCorrect="off"
               enterKeyHint="search"
-              className="w-full rounded-2xl bg-black/40 px-4 py-3 text-base outline-none ring-1 ring-white/15 focus:ring-indigo-400"
+              className={INPUT}
             />
             <div className="mt-2 grid grid-cols-2 gap-2">
               <Btn onPress={() => sendText(false)}>

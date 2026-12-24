@@ -324,6 +324,12 @@
     },
     "unknown_steam_account": {
       "message": "There is no single Steam account \"{account}\". Known accounts: {accounts}"
+    },
+    "unknown_media": {
+      "message": "QouchPotato has no media {media}."
+    },
+    "steam_switch_required": {
+      "message": "This game belongs to the Steam account {account}. Start it from that account in the media browser or switch the Steam account first."
     }
   },
   "issues": {

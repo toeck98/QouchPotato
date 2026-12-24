@@ -50,6 +50,8 @@ HTTP_TIMEOUT: Final = 10.0
 #: Longest wait for the HELLO_ACK and for every requested SNAPSHOT.
 HANDSHAKE_TIMEOUT: Final = 15.0
 REQUEST_TIMEOUT: Final = 30.0
+#: Starting Jellyfin Media Player and waiting for its session takes a while.
+PLAY_TIMEOUT: Final = 40.0
 HEARTBEAT: Final = 30.0
 CLOSE_TIMEOUT: Final = 2.0
 
@@ -146,17 +148,20 @@ async def _async_request(
     *,
     token: str | None = None,
     body: JsonObject | None = None,
+    params: dict[str, str] | None = None,
+    timeout_s: float = HTTP_TIMEOUT,
 ) -> tuple[int, Any]:
     """Send a request; return the status and the JSON body (None if it is not JSON)."""
     url = endpoint.url(path)
     headers = _auth_headers(token) if token is not None else None
     try:
         async with (
-            asyncio.timeout(HTTP_TIMEOUT),
+            asyncio.timeout(timeout_s),
             session.request(
                 method,
                 url,
                 json=body,
+                params=params,
                 headers=headers,
                 ssl=endpoint.ssl,
                 allow_redirects=False,
@@ -173,6 +178,13 @@ async def _async_request(
 
 def _error_code(data: Any) -> Any:
     return data.get("error") if isinstance(data, dict) else None
+
+
+def _raise_if_refused(status: int, data: Any) -> None:
+    """Raise what the daemon says about a request it understood."""
+    code = _error_code(data)
+    if status >= 400 and status != 401 and isinstance(code, str):
+        raise RequestError(code, str(data.get("message") or ""))
 
 
 def _raise_for_status(status: int, data: Any, path: str) -> None:
@@ -579,7 +591,40 @@ class QouchPotatoClient:
             token=self._token,
             body=patch,
         )
-        code = _error_code(data)
-        if 400 <= status < 500 and status != 401 and isinstance(code, str):
-            raise RequestError(code, str(data.get("message") or ""))
+        if status < 500:
+            _raise_if_refused(status, data)
         return _parse_settings(status, data)
+
+    async def async_get_catalog(self, section: str, profile: str) -> list[JsonObject]:
+        """Return the rows of a catalog section as one account sees them."""
+        path = f"/api/v1/catalog/{section}"
+        status, data = await _async_request(
+            self._session,
+            self._endpoint,
+            "GET",
+            path,
+            token=self._token,
+            params={"profile": profile},
+        )
+        _raise_if_refused(status, data)
+        _raise_for_status(status, data, path)
+        rows = data.get("rows") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return []
+        return [row for row in rows if isinstance(row, dict)]
+
+    async def async_play(self, request: JsonObject) -> JsonObject:
+        """Start a catalog item; raises RequestError if the daemon refuses."""
+        path = "/api/v1/catalog/play"
+        status, data = await _async_request(
+            self._session,
+            self._endpoint,
+            "POST",
+            path,
+            token=self._token,
+            body=request,
+            timeout_s=PLAY_TIMEOUT,
+        )
+        _raise_if_refused(status, data)
+        _raise_for_status(status, data, path)
+        return data if isinstance(data, dict) else {}

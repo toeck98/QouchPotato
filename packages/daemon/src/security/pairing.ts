@@ -43,6 +43,8 @@ export const API_PERMISSIONS = [
   "diagnostics.read",
   "input",
   "apps",
+  /** connect a further Jellyfin account with its own login (changing and removing accounts is `settings.write`) */
+  "accounts.add",
   "vpn",
   "ambilight",
   /** TV on/standby and host suspend/reboot/poweroff */
@@ -68,6 +70,7 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | settings.write    |   ✓    |        |    |
  * | diagnostics.read  |   ✓    |        | ✓  |
  * | input / apps      |   ✓    |   ✓    | ✓  |
+ * | accounts.add      |   ✓    |   ✓    |    |
  * | vpn / ambilight   |   ✓    |   ✓    | ✓  |
  * | power             |   ✓    |   ✓    | ✓  |
  * | bluetooth         |   ✓    |   ✓    |    |
@@ -76,7 +79,8 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | pairing.manage    |   ✓    |        |    |
  *
  * `device` keeps `power` because the phone remote's TV on/standby and PC power buttons are core remote functions
- * (the power route stays separately rate limited). Settings writes, diagnostics (paths, service details) and
+ * (the power route stays separately rate limited), and `accounts.add` because the Jellyfin sign-in form is on the
+ * phone: whoever uses it needs that account's own login. Settings writes, diagnostics (paths, service details) and
  * pairing management stay with the TV/master; `ha` additionally reads diagnostics for its sensors.
  */
 export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermission>>> = Object.freeze({
@@ -87,6 +91,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "settings.read",
     "input",
     "apps",
+    "accounts.add",
     "vpn",
     "ambilight",
     "power",
@@ -145,14 +150,16 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/updates/install": "updates",
   "POST /api/v1/updates/cancel": "updates",
   "GET /api/v1/jellyfin/profiles": "catalog.read",
-  "POST /api/v1/jellyfin/profiles/quickconnect": "settings.write",
-  "GET /api/v1/jellyfin/profiles/quickconnect/:sessionId": "settings.write",
-  "POST /api/v1/jellyfin/profiles/login": "settings.write",
+  "POST /api/v1/jellyfin/profiles/quickconnect": "accounts.add",
+  "GET /api/v1/jellyfin/profiles/quickconnect/:sessionId": "accounts.add",
+  "POST /api/v1/jellyfin/profiles/login": "accounts.add",
   "PATCH /api/v1/jellyfin/profiles/:id": "settings.write",
   "DELETE /api/v1/jellyfin/profiles/:id": "settings.write",
   // Switching who is watching is a remote-control action (PIN protected per account).
   "POST /api/v1/jellyfin/profiles/active": "apps",
   "POST /api/v1/jellyfin/app-launch": "apps",
+  "POST /api/v1/steam/switch-account": "apps",
+  "POST /api/v1/steam/switch-account/cancel": "apps",
 });
 
 /** Permission of a matched route, `null` for routes missing from {@link ROUTE_PERMISSIONS} (→ master only). */

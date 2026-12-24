@@ -1,7 +1,8 @@
 """Runtime data of a config entry: the latest state pushed by the daemon."""
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
@@ -57,6 +58,23 @@ MONITORED_SERVICES: Final = (SERVICE_BROKER, SERVICE_HELPER)
 #: An appliance that falls asleep often does not get around to answering.
 POWER_DOWN_TIMEOUT: Final = 10.0
 POWER_DOWN_ACTIONS: Final = frozenset({"suspend", "poweroff"})
+
+
+@contextmanager
+def translated_errors() -> Generator[None]:
+    """Turn the errors of the client into translated Home Assistant errors."""
+    try:
+        yield
+    except RequestError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="request_refused",
+            translation_placeholders={"reason": err.message or err.code},
+        ) from err
+    except QouchPotatoError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="cannot_connect"
+        ) from err
 
 
 def cached_capabilities(entry: QouchPotatoConfigEntry) -> Capabilities | None:
@@ -354,18 +372,18 @@ class QouchPotatoRuntime:
 
     async def async_command(self, method: str, params: JsonObject | None = None) -> Any:
         """Send a REQUEST; failures become translated Home Assistant errors."""
-        try:
+        with translated_errors():
             return await self.client.async_request(method, params)
-        except RequestError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="request_refused",
-                translation_placeholders={"reason": err.message or err.code},
-            ) from err
-        except QouchPotatoError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="cannot_connect"
-            ) from err
+
+    async def async_get_catalog(self, section: str, profile: str) -> list[JsonObject]:
+        """Return the rows of a catalog section as one account sees them."""
+        with translated_errors():
+            return await self.client.async_get_catalog(section, profile)
+
+    async def async_play(self, request: JsonObject) -> JsonObject:
+        """Start a catalog item."""
+        with translated_errors():
+            return await self.client.async_play(request)
 
     async def async_send_key(self, key: str) -> None:
         """Press a remote key; volume keys go where the options say."""

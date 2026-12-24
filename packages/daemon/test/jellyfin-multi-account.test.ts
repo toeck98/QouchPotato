@@ -657,15 +657,16 @@ describe("profiles API", () => {
     expect(res.json().error).toBe("auth_failed");
   });
 
-  it("limits account management to the master token", () => {
-    const manage = ["POST /quickconnect", "GET /quickconnect/:sessionId", "POST /login", "PATCH /:id", "DELETE /:id"];
-    for (const entry of manage) {
+  it("lets phones add accounts, but only the master token changes them", () => {
+    const allowed = (entry: string) => {
       const [method, suffix] = entry.split(" ") as [string, string];
       const permission = routePermission(method, `/api/v1/jellyfin/profiles${suffix}`);
-      expect(permission).toBe("settings.write");
-      expect(roleAllows("device", permission)).toBe(false);
-      expect(roleAllows("ha", permission)).toBe(false);
+      return (["master", "device", "ha"] as const).filter((role) => roleAllows(role, permission));
+    };
+    for (const entry of ["POST /quickconnect", "GET /quickconnect/:sessionId", "POST /login"]) {
+      expect(allowed(entry), entry).toEqual(["master", "device"]);
     }
+    for (const entry of ["PATCH /:id", "DELETE /:id"]) expect(allowed(entry), entry).toEqual(["master"]);
     const active = routePermission("POST", "/api/v1/jellyfin/profiles/active");
     expect(roleAllows("device", active) && roleAllows("ha", active)).toBe(true);
   });

@@ -738,3 +738,26 @@ def test_endpoint() -> None:
     assert Endpoint(LOCALHOST, 1, False, False).ssl is True
     with pytest.raises(CannotConnectError):
         Endpoint("not a host/", 8080, False, True).url("/ws")
+
+
+async def test_catalog(daemon: FakeDaemon, client: QouchPotatoClient) -> None:
+    daemon.answer = (200, {"rows": [{"id": "a"}, "broken"]})
+    assert await client.async_get_catalog("home", "a-1") == [{"id": "a"}]
+    daemon.answer = (200, [])
+    assert await client.async_get_catalog("home", "a-1") == []
+    daemon.answer = (200, {"ok": True, "started": True})
+    assert await client.async_play({"id": "jf:e1"}) == {"ok": True, "started": True}
+    assert daemon.bodies == [{"id": "jf:e1"}]
+    daemon.answer = (200, [])
+    assert await client.async_play({"id": "jf:e1"}) == {}
+
+
+async def test_catalog_errors(daemon: FakeDaemon, client: QouchPotatoClient) -> None:
+    daemon.answer = (503, {"error": "provider_unavailable", "message": "No server"})
+    with pytest.raises(RequestError, match="No server"):
+        await client.async_get_catalog("home", "a-1")
+    with pytest.raises(RequestError, match="No server"):
+        await client.async_play({"id": "jf:e1"})
+    daemon.answer = (500, {})
+    with pytest.raises(CannotConnectError):
+        await client.async_play({"id": "jf:e1"})
