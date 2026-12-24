@@ -10,8 +10,11 @@ export const QUICK_CONNECT_POLL_MS = 2000;
 export const JELLYFIN_PIN_PATTERN = /^\d{4,8}$/;
 
 /** Jellyfin's page where a signed-in user types the Quick Connect code. */
-export const quickConnectUrl = (serverUrl: string): string =>
-  `${serverUrl.replace(/\/+$/, "")}/web/index.html#/quickconnect`;
+export function quickConnectUrl(serverUrl: string): string {
+  let end = serverUrl.length;
+  while (serverUrl[end - 1] === "/") end--;
+  return `${serverUrl.slice(0, end)}/web/index.html#/quickconnect`;
+}
 
 /** Text for a refused account action, with the PIN cases spelled out. */
 export function jellyfinErrorText(e: unknown): string {
