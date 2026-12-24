@@ -401,6 +401,47 @@ export const metadataSchema = z
   .strict();
 export type MetadataConfig = z.output<typeof metadataSchema>;
 
+const seconds = z.number().int().min(0).max(86_400);
+
+/** `trailers`: previews for the dashboard, loaded in the background and played from the local cache. */
+export const trailersSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    /** Preferred first, ISO 639-1. */
+    languages: z
+      .array(z.string().regex(/^[a-z]{2}$/, "expected a language code such as de"))
+      .min(1)
+      .max(5)
+      .default(["de", "en"]),
+    /** Upper limit; the resolution of the TV can lower it further. */
+    max_height: z.number().int().min(480).max(2160).default(2160),
+    /** What the launcher can decode; `auto` = VP9 and H.264 until the launcher reports more. */
+    codecs: z.union([z.literal("auto"), z.array(z.enum(["av1", "vp9", "h264"])).min(1)]).default("auto"),
+    /** Longer videos are skipped, not cut. */
+    reject_longer_than_s: seconds.min(30).default(600),
+    youtube: z
+      .object({
+        enabled: z.boolean().default(true),
+        rate_limit_mbit: z.number().min(1).max(1000).default(50),
+        min_interval_s: seconds.min(10).default(45),
+        max_interval_s: seconds.default(120),
+        max_per_hour: z.number().int().min(1).max(60).default(20),
+        max_per_day: z.number().int().min(1).max(500).default(150),
+      })
+      .strict()
+      .refine((v) => v.max_interval_s >= v.min_interval_s, "max_interval_s must not be below min_interval_s")
+      .prefault({}),
+    loudness: z
+      .object({
+        target_lufs: z.number().min(-40).max(-10).default(-23),
+        true_peak_db: z.number().min(-9).max(0).default(-1),
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict();
+export type TrailersConfig = z.output<typeof trailersSchema>;
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -507,6 +548,7 @@ export const configSchema = z
     jellyfin: jellyfinConfigSchema.prefault({}),
     player: playerSchema.prefault({}),
     metadata: metadataSchema.prefault({}),
+    trailers: trailersSchema.prefault({}),
     updates: updatesConfigSchema.prefault({}),
     network: networkSchema.prefault({}),
     ui: uiConfigSchema.prefault({}),
@@ -548,10 +590,12 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  */
 export type QouchPotatoConfigInput = Omit<
   QouchPotatoConfig,
-  "server" | "apps" | "media" | "jellyfin" | "player" | "metadata" | "updates" | "network" | "ui"
+  "server" | "apps" | "media" | "jellyfin" | "player" | "metadata" | "trailers" | "updates" | "network" | "ui"
 > & {
   /** Optional: a missing `player` section falls back to the mpv defaults. */
   player?: z.input<typeof playerSchema>;
+  /** Optional: a missing `trailers` section falls back to the schema defaults. */
+  trailers?: z.input<typeof trailersSchema>;
   /** Optional: a missing `metadata` section means no online trailer search. */
   metadata?: z.input<typeof metadataSchema>;
   /** Optional: a missing `jellyfin` section falls back to the schema defaults (disabled). */
@@ -584,6 +628,8 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     ui: uiConfigSchema.parse(config.ui ?? {}),
     jellyfin: jellyfinConfigSchema.parse(config.jellyfin ?? {}),
     metadata: metadataSchema.parse(config.metadata ?? {}),
+    // Security relevant (argv of spawned tools): always validated, even for configs built in code.
+    trailers: trailersSchema.parse(config.trailers ?? {}),
     // Security relevant (argv of a spawned process): always validated, even for configs built in code.
     player: playerSchema.parse(config.player ?? {}),
     media: {
