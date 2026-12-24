@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { REMOTE_KEY_EVENT } from "@qouchpotato/protocol";
 import {
   DaemonApiServer,
+  UI_ACK_TIMEOUT_MS,
   WindowsSystemPowerController,
   type DaemonApiDeps,
   type ListenInfo,
@@ -991,6 +992,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     helper: winHelper,
     showLauncher: () => appManager.launch("launcher"),
     tvStandby,
+    releasePreviews: async (fadeMs) => {
+      await apiRef?.requestUiAck("PREVIEW_RELEASE", { fadeMs, timeoutMs: fadeMs + UI_ACK_TIMEOUT_MS });
+    },
     ...options.ambientOptions,
     log,
   });

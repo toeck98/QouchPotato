@@ -224,7 +224,7 @@ höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spiele
 
 Ohne Eingabe zeigt der Launcher nach 10 Minuten einen Bildschirmschoner: Fotos aus [Immich](https://immich.app/) mit
 Uhrzeit, Ort und Datum, ohne Immich nur die Uhrzeit. Spiele und laufende Wiedergabe unterbricht er nicht; jede Taste
-beendet ihn, ohne sonst etwas auszulösen.
+beendet ihn, ohne sonst etwas auszulösen. Ein laufender Trailer darf vorher zu Ende spielen, höchstens fünf Minuten.
 
 - **Immich verbinden:** „Einstellungen → Fotos“ am TV. Der API-Schlüssel braucht die Rechte `album.read`, `asset.read`,
   `asset.view` und `memory.read`. Er liegt im Secret-Store und wird nie an Launcher oder Handy ausgegeben.

@@ -39,7 +39,7 @@ import type { SystemState } from "./types";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateOverlay } from "./UpdateOverlay";
 import { ERROR_CLEAR_MS, useDaemon } from "./useDaemon";
-import { releaseMedia } from "./trailer-player";
+import { fadeOutTrailers, releaseMedia } from "./trailer-player";
 import { useAmbient } from "./useAmbient";
 import { useGamepadNavigation } from "./useGamepadNavigation";
 import { useTrailerSession } from "./useTrailerSession";
@@ -197,10 +197,12 @@ interface SteamAsk {
 export default function App() {
   // Blue remote key (daemon ACTION_TOGGLE_VPN_OVERLAY → WS UI_COMMAND) toggles the VPN drawer directly.
   const daemon = useDaemon({
-    onUiCommand: (command) => {
+    onUiCommand: (command, { fadeMs }) => {
       if (command === "toggle_vpn_overlay") togglePanel("vpn");
-      else if (command === "PREVIEW_RELEASE") releasePreviews();
-      else if (command === "UI_REVEAL") trailers.cinema.gate.reveal();
+      else if (command === "PREVIEW_RELEASE") {
+        if (fadeMs) return fadeOutTrailers(fadeMs).then(() => void releasePreviews());
+        releasePreviews();
+      } else if (command === "UI_REVEAL") trailers.cinema.gate.reveal();
       else if (command === "open_jellyfin_profile_picker") openPicker();
     },
   });

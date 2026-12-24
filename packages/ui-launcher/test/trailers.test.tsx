@@ -313,6 +313,31 @@ describe("Launcher App: trailers", () => {
     expect(screen.getByLabelText("Trailer mit Ton")).toBeInTheDocument();
   });
 
+  it("fades out for the screensaver, and starts again after it without sound", async () => {
+    const saver = (active: boolean) =>
+      live({ ambient: { active, reason: active ? "idle" : null, since: active ? "1" : null, inhibited_by: [] } });
+    await renderLive();
+    await playFirst();
+    key("m");
+    await waitFor(() => expect(video().muted).toBe(false));
+    const acks = () => FakeWebSocket.last.sent.filter((m) => JSON.stringify(m).includes("UI_ACK"));
+    FakeWebSocket.last.serverSend({
+      type: "UI_COMMAND",
+      payload: { command: "PREVIEW_RELEASE", request_id: "r-1", fade_ms: 200 },
+    });
+    await waitFor(() => expect(video()).toHaveStyle({ opacity: "0" }));
+    expect(video().hasAttribute("src")).toBe(true);
+    expect(acks()).toEqual([]);
+    await waitFor(() => expect(acks()).toHaveLength(1));
+    expect(video().hasAttribute("src")).toBe(false);
+    push(saver(true));
+    expect(screen.queryByTestId("trailer")).toBeNull();
+    push(saver(false));
+    await waitFor(() => expect(video().getAttribute("src")).toContain("yt-one"));
+    media.showFrame(video());
+    expect(screen.getByLabelText("Trailer mit Ton")).toBeInTheDocument();
+  });
+
   it("moves to the details page with its item", async () => {
     await renderLive();
     await playFirst();

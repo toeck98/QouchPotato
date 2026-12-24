@@ -33,6 +33,15 @@ export interface TrailerPlayerOptions {
 }
 
 const FADE_STEP_MS = 40;
+const players = new Set<TrailerPlayer>();
+
+/** Fades out what is playing. Resolves once the picture is gone, right away if there is none. */
+export async function fadeOutTrailers(ms: number): Promise<void> {
+  const playing = [...players].filter((player) => player.isPlaying);
+  if (playing.length === 0) return;
+  for (const player of playing) player.leave(ms);
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export class TrailerPlayer {
   private readonly timings: TrailerPlayerTimings;
@@ -53,6 +62,11 @@ export class TrailerPlayer {
     video.addEventListener("ended", this.onEnded);
     video.addEventListener("error", this.onError);
     video.addEventListener("emptied", this.onEmptied);
+    players.add(this);
+  }
+
+  get isPlaying(): boolean {
+    return this.phase === "playing";
   }
 
   play(url: string, sound: boolean): void {
@@ -101,6 +115,7 @@ export class TrailerPlayer {
 
   dispose(): void {
     const { video } = this;
+    players.delete(this);
     video.removeEventListener("ended", this.onEnded);
     video.removeEventListener("error", this.onError);
     video.removeEventListener("emptied", this.onEmptied);

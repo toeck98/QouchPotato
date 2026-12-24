@@ -11,9 +11,13 @@ import type { HyperionAmbilightService } from "./hyperion-ambilight.js";
  * keeps Windows from turning the display off, and puts the TV into standby after a long time.
  */
 
-const TICK_MS = 2_000;
+const TICK_MS = 1_000;
 /** Releasing the key that started the screensaver is no reason to end it. */
 const START_GRACE_MS = 1_500;
+/** A trailer that has to make room fades out … */
+export const AMBIENT_FADE_MS = 800;
+/** … and after every trailer the menu rests for a moment before the screensaver starts. */
+export const AMBIENT_REST_MS = 3_000;
 /** Not even a start by hand goes over these. */
 const BLOCKING: readonly HardInhibitor[] = ["gaming", "foreground_media", "tv_standby", "steam_switch", "pairing"];
 
@@ -39,6 +43,8 @@ export interface AmbientServiceOptions {
   /** Brings the launcher to the front. */
   showLauncher: () => Promise<unknown>;
   tvStandby: () => Promise<unknown>;
+  /** Asks the launcher to fade out its trailer; resolves once that is done or takes too long. */
+  releasePreviews: (fadeMs: number) => Promise<unknown>;
   now?: () => number;
   setInterval?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
   clearInterval?: (handle: ReturnType<typeof setInterval>) => void;
@@ -53,6 +59,8 @@ export class AmbientService {
   /** After a failed start. */
   private retryAt = 0;
   private standbyAsked = false;
+  /** When a trailer that played for too long was asked to end. */
+  private releasedAt: number | null = null;
 
   constructor(private readonly options: AmbientServiceOptions) {
     this.now = options.now ?? Date.now;
@@ -112,30 +120,60 @@ export class AmbientService {
         this.options.log?.info("[ambient] nobody is here, TV standby");
         this.options.tvStandby().catch((e) => this.warn("TV standby", e));
       }
-    } else if (ambient.enabled && this.now() >= this.retryAt && this.inhibitors().length === 0) {
-      if (this.options.activity.isIdleFor(ambient.idle_start_minutes * 60_000)) {
-        this.enter("idle").catch((e) => {
-          this.retryAt = this.now() + 60_000;
-          this.warn("start", e);
-        });
-      }
+    } else if (
+      !ambient.enabled ||
+      this.now() < this.retryAt ||
+      this.inhibitors().length > 0 ||
+      !this.options.activity.isIdleFor(ambient.idle_start_minutes * 60_000)
+    ) {
+      this.releasedAt = null;
+    } else if (this.trailerIsOver()) {
+      this.enter("idle").catch((e) => {
+        this.retryAt = this.now() + 60_000;
+        this.warn("start", e);
+      });
     }
     this.publish();
   }
 
   // ---- internals ---------------------------------------------------------------
 
+  /**
+   * No trailer, or it ended a moment ago. One that played for longer than the activity tracker lets it defer the
+   * screensaver is asked to end; if the launcher does not react, the screensaver starts nevertheless.
+   */
+  private trailerIsOver(): boolean {
+    const { preview } = this.options.state.getState();
+    const pause = AMBIENT_FADE_MS + AMBIENT_REST_MS;
+    if (preview?.phase === "playing" || preview?.phase === "cinema") {
+      if (this.releasedAt === null) {
+        this.releasedAt = this.now();
+        this.options.log?.info("[ambient] the trailer makes room");
+        this.release().catch(() => {});
+      }
+      return this.now() - this.releasedAt >= pause;
+    }
+    return !preview || this.now() - Date.parse(preview.since) >= pause;
+  }
+
+  private async release(): Promise<void> {
+    await this.options.releasePreviews(AMBIENT_FADE_MS).catch((e) => this.warn("trailer", e));
+  }
+
   private async enter(reason: "idle" | "manual"): Promise<void> {
     if (this.active || this.starting) return;
     this.starting = true;
     try {
-      if (this.options.state.getState().active_app !== "launcher") await this.options.showLauncher();
+      const { active_app, preview } = this.options.state.getState();
+      if (active_app !== "launcher") await this.options.showLauncher();
+      else if (reason === "manual" && preview && preview.phase !== "idle") await this.release();
     } finally {
       this.starting = false;
     }
     // Waiting for the launcher takes a moment; somebody may have come back.
     if (reason === "idle" && this.inhibitors().length > 0) return;
     this.active = { reason, since: this.now() };
+    this.releasedAt = null;
     this.standbyAsked = false;
     this.options.log?.info(`[ambient] started (${reason})`);
     this.publish();

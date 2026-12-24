@@ -2319,6 +2319,11 @@
               ],
               "type": "string"
             },
+            "fade_ms": {
+              "maximum": 5000,
+              "minimum": 0,
+              "type": "integer"
+            },
             "request_id": {
               "maxLength": 64,
               "minLength": 1,

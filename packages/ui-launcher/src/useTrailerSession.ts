@@ -27,7 +27,7 @@ const usePageVisible = (): boolean => {
 
 /**
  * Trailers of the launcher as a whole: whether they may run, and the sound, which stays switched on from card to card
- * until an app starts.
+ * until an app or the screensaver starts.
  */
 export function useTrailerSession(options: {
   client: DaemonClient;
@@ -50,9 +50,10 @@ export function useTrailerSession(options: {
   const available = trailers?.enabled === true && state?.trailers !== undefined && state.trailers.phase !== "disabled";
 
   const [wanted, setWanted] = useState<boolean | null>(null);
+  const left = !inFront || ambient.active;
   useEffect(() => {
-    if (!inFront) setWanted(null);
-  }, [inFront]);
+    if (left) setWanted(null);
+  }, [left]);
   const sound = wanted ?? !startMuted;
 
   const [status, setStatus] = useState<TrailerStatus | null>(null);

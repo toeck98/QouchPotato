@@ -432,6 +432,8 @@ export interface UiAckRequestOptions {
   timeoutMs?: number;
   /** Correlation id (default: a random UUID). */
   requestId?: string;
+  /** Lets the launcher fade its preview out for this long before it acknowledges. */
+  fadeMs?: number;
 }
 
 export interface UiAckResult {
@@ -1147,7 +1149,8 @@ export class DaemonApiServer {
     const requestId = options.requestId ?? randomUUID();
     const timeoutMs = options.timeoutMs ?? UI_ACK_TIMEOUT_MS;
     const startedAt = Date.now();
-    const payload = { command, request_id: requestId };
+    const { fadeMs } = options;
+    const payload = { command, request_id: requestId, ...(fadeMs === undefined ? {} : { fade_ms: fadeMs }) };
     const v1 = JSON.stringify({ type: "UI_COMMAND", payload } satisfies ServerMessage);
     const v2 = JSON.stringify({
       type: "EVENT",

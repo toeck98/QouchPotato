@@ -153,9 +153,9 @@ describe("DaemonApiServer.requestUiAck", () => {
 
   it("v1 clients get UI_COMMAND { command, request_id } and may acknowledge as well", async () => {
     const legacy = await open();
-    const pending = api.requestUiAck("PREVIEW_RELEASE", { timeoutMs: 1000 });
+    const pending = api.requestUiAck("PREVIEW_RELEASE", { timeoutMs: 1000, fadeMs: 800 });
     const cmd = await legacy.next((m) => m.type === "UI_COMMAND");
-    expect(cmd.payload).toEqual({ command: "PREVIEW_RELEASE", request_id: expect.any(String) });
+    expect(cmd.payload).toEqual({ command: "PREVIEW_RELEASE", request_id: expect.any(String), fade_ms: 800 });
     legacy.send({ type: "UI_ACK", request_id: cmd.payload.request_id });
     await expect(pending).resolves.toMatchObject({ sent: 1, acked: true });
   });

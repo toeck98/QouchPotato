@@ -238,6 +238,8 @@ export const uiCommandPayloadSchema = z.object({
   command: z.enum(UI_COMMANDS),
   /** Present when the daemon expects a `UI_ACK { request_id }` (see `ACKED_UI_COMMANDS`). */
   request_id: uiCommandRequestIdSchema.optional(),
+  /** `PREVIEW_RELEASE`: there is time to fade the preview out; absent = right away. */
+  fade_ms: z.number().int().min(0).max(5000).optional(),
 });
 
 export const uiCommandMessageSchema = z.object({
@@ -315,6 +317,7 @@ export interface StateUpdatedMessage<S = SystemState> {
 export interface UiCommandPayload {
   command: UiCommand;
   request_id?: string;
+  fade_ms?: number;
 }
 export interface UiCommandMessage {
   type: "UI_COMMAND";
