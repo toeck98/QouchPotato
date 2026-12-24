@@ -259,7 +259,8 @@ metadata:
 # Trailer: werden im Hintergrund geladen und aus dem lokalen Cache abgespielt. Quellen: lokale Trailer aus
 # Jellyfin, der Steam-Store und YouTube (über yt-dlp, ohne Konto und ohne Cookies).
 # Das Herunterladen von YouTube widerspricht dessen Nutzungsbedingungen: `youtube.enabled: false` schaltet nur
-# diese Quelle ab. ffmpeg, yt-dlp und deno sind nicht im Paket enthalten; ohne sie gibt es keine Trailer.
+# diese Quelle ab. ffmpeg, yt-dlp und deno sind nicht im Paket enthalten: Unter Windows lädt QouchPotato sie
+# (rund 190 MB) aus den GitHub-Releases der Projekte und prüft sie; ohne sie gibt es keine Trailer.
 # ---------------------------------------------------------------------------
 trailers:
   enabled: true
@@ -274,6 +275,9 @@ trailers:
     max_interval_s: 120
     max_per_hour: 20
     max_per_day: 150
+  tools:
+    auto_install: true # ffmpeg, yt-dlp und deno in das Datenverzeichnis laden
+    update_yt_dlp: true # wöchentlich nach einer neuen, signierten Version sehen
   loudness: { target_lufs: -23, true_peak_db: -1 } # gleiche Lautheit für alle Trailer
 
 # ---------------------------------------------------------------------------
