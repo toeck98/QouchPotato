@@ -10,6 +10,7 @@ export type MusicErrorCode =
   | "music_starting"
   | "music_start_failed"
   | "music_config_unreadable"
+  | "music_busy"
   | "music_nothing_loaded"
   | "music_unreachable";
 
@@ -22,6 +23,7 @@ const ERRORS: Readonly<Record<MusicErrorCode, readonly [status: number, message:
   music_starting: [503, "Die Musik-App startet gerade. Versuche es gleich noch einmal."],
   music_start_failed: [502, "Die Musik-App ist nicht gestartet."],
   music_config_unreadable: [502, "Die Einstellungen der Musik-App lassen sich nicht lesen."],
+  music_busy: [409, "Jellyfin belegt gerade die Tonausgabe."],
   music_nothing_loaded: [409, "Wähle zuerst Musik aus."],
   music_unreachable: [502, "Die Musik-App antwortet nicht."],
 });

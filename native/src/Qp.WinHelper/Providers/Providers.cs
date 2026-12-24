@@ -25,6 +25,9 @@ public interface IAudioProvider
     bool IsVolumeSupported { get; }
 
     AudioEndpointsResult GetEndpoints();
+
+    /// <summary>Throws <c>RpcException</c> when the endpoint is unknown or Windows refuses.</summary>
+    AudioSelectResult Select(AudioSelectRequest request);
 }
 
 /// <summary>System Media Transport Controls (what is playing, from which app).</summary>

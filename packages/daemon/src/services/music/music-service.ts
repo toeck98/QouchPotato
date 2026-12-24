@@ -26,6 +26,9 @@ const URL_BUCKET_S = 3600;
 const MAX_ARTWORK = 500;
 /** Clients count on by themselves; only a jump is worth a message. */
 const JUMP_SEC = 2;
+/** The output is free again a moment after the app is gone. */
+export const MUSIC_RESUME_DELAY_MS = 800;
+const OFFER_MS = 2 * 60_000;
 
 export interface MusicServiceOptions {
   backend: MusicBackend;
@@ -35,6 +38,10 @@ export interface MusicServiceOptions {
   signer: MediaUrlSigner;
   /** What was started last; `null` = only in memory. */
   recentFile: string | null;
+  /** Something else has the audio output for itself. */
+  outputTaken?: () => boolean;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  clearTimeout?: (handle: unknown) => void;
   now?: () => number;
   log?: { warn(message: string): void };
 }
@@ -49,6 +56,15 @@ export class MusicService {
   private connected = false;
   private unsubscribe: (() => void) | null = null;
   private wish = 0;
+  /** A start that has been answered but not finished. */
+  private pending = false;
+  /** An app has silenced the music; it goes on afterwards unless the user decides otherwise. */
+  private interrupted = false;
+  /** Whatever starts to play now is too late: an app came first. */
+  private held = false;
+  private offered = false;
+  private silencing: Promise<void> | null = null;
+  private timer: unknown = null;
 
   constructor(private readonly options: MusicServiceOptions) {
     this.now = options.now ?? Date.now;
@@ -80,6 +96,7 @@ export class MusicService {
   async stop(): Promise<void> {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.decide();
     this.options.imageProxy.unregisterProvider(MUSIC_IMAGE_PROVIDER);
     this.connected = false;
     await this.options.backend.disconnect();
@@ -106,6 +123,9 @@ export class MusicService {
 
   async transport({ command, position_sec }: MusicTransportRequest): Promise<MusicState> {
     const { backend } = this.requireOn();
+    const silent = command === "pause" || (command === "toggle" && backend.playback.state === "playing");
+    if (!silent && command !== "seek") this.requireOutput();
+    this.decide();
     // Starting the app takes longer than anybody waits for an answer.
     if (backend.status === "offline" && (command === "play" || command === "toggle")) {
       return this.background(() => backend.transport(command));
@@ -133,6 +153,8 @@ export class MusicService {
     const { backend } = this.requireOn();
     if (backend.status === "not_installed") throw new MusicError("music_not_installed");
     if (backend.status === "setup") throw new MusicError("music_not_set_up");
+    this.requireOutput();
+    this.decide();
     const entry = title === undefined ? this.known(id) : { kind, id, title, subtitle: subtitle ?? null };
     this.label = entry?.title ?? null;
     if (entry) {
@@ -150,7 +172,70 @@ export class MusicService {
     return hits.map(({ artwork, ...hit }) => ({ ...hit, artwork_url: this.sign(artwork) }));
   }
 
+  /** An app is about to start: pauses, and remembers whether there was music. */
+  async hold(): Promise<void> {
+    this.cancelTimer();
+    const playing = this.options.backend.playback.state === "playing";
+    this.held = true;
+    if (playing || this.pending || this.offered) this.interrupted = true;
+    this.offered = false;
+    this.publish();
+    if (playing) await this.silence();
+  }
+
+  /** The app is gone. */
+  release(policy: "ask" | "auto" | "never"): void {
+    this.held = false;
+    this.cancelTimer();
+    if (!this.interrupted) return;
+    if (policy === "never") {
+      this.interrupted = false;
+    } else if (policy === "ask") {
+      this.interrupted = false;
+      this.offered = true;
+      this.later(OFFER_MS, () => {
+        this.offered = false;
+        this.publish();
+      });
+      this.publish();
+    } else {
+      this.later(MUSIC_RESUME_DELAY_MS, () => {
+        this.interrupted = false;
+        const { backend } = this.options;
+        if (backend.playback.state !== "paused") return;
+        backend.transport("play").catch(() => this.options.log?.warn("[music] could not go on"));
+      });
+    }
+  }
+
   // ---- internals ---------------------------------------------------------------
+
+  /** A command of the user replaces what would have happened by itself. */
+  private decide(): void {
+    this.cancelTimer();
+    this.interrupted = false;
+    this.offered = false;
+    this.held = false;
+  }
+
+  private later(ms: number, run: () => void): void {
+    const set = this.options.setTimeout ?? ((fn, delay) => setTimeout(fn, delay).unref());
+    this.timer = set(() => {
+      this.timer = null;
+      run();
+    }, ms);
+  }
+
+  private cancelTimer(): void {
+    if (this.timer === null) return;
+    const clear = this.options.clearTimeout ?? ((handle) => clearTimeout(handle as NodeJS.Timeout));
+    clear(this.timer);
+    this.timer = null;
+  }
+
+  private requireOutput(): void {
+    if (this.options.outputTaken?.()) throw new MusicError("music_busy");
+  }
 
   private requireOn(): { backend: MusicBackend } {
     if (!this.options.settings.get().music.enabled) throw new MusicError("music_off");
@@ -168,7 +253,7 @@ export class MusicService {
     const { enabled } = settings.get().music;
     if (enabled && !this.connected) {
       this.connected = true;
-      backend.connect(() => this.publish());
+      backend.connect(() => this.changed());
     } else if (!enabled && this.connected) {
       this.connected = false;
       this.error = null;
@@ -181,11 +266,32 @@ export class MusicService {
     this.publish();
   }
 
+  private silence(): Promise<void> {
+    this.silencing ??= this.options.backend
+      .transport("pause")
+      .catch(() => this.options.log?.warn("[music] could not pause"))
+      .finally(() => {
+        this.silencing = null;
+      });
+    return this.silencing;
+  }
+
+  private changed(): void {
+    if (this.held && this.interrupted && this.options.backend.playback.state === "playing") void this.silence();
+    this.publish();
+  }
+
   private async background(run: () => Promise<void>): Promise<MusicState> {
     const wish = ++this.wish;
     this.error = null;
-    run().catch((e: unknown) => {
-      if (wish !== this.wish) return;
+    this.pending = true;
+    const done = (): boolean => {
+      if (wish !== this.wish) return false;
+      this.pending = false;
+      return true;
+    };
+    run().then(done, (e: unknown) => {
+      if (!done()) return;
       const error = e instanceof MusicError ? e : new MusicError("music_start_failed");
       this.options.log?.warn(`[music] ${error.code}`);
       this.error = error.message;
@@ -220,6 +326,7 @@ export class MusicService {
       shuffle: p.shuffle,
       repeat: p.repeat,
       source_label: shown ? this.label : null,
+      resume_offer: on && this.offered,
       error: this.error,
     };
   }

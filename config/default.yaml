@@ -246,6 +246,14 @@ player:
     extra_args: [] # nur "--option" / "--option=wert"; Skripte, IPC, Header u. a. sind gesperrt
 
 # ---------------------------------------------------------------------------
+# Tonausgabe von Windows: Vor jedem App-Start wird der Ausgang zum TV zum Standardgerät. Für TrueHD/Atmos muss in
+# den Eigenschaften dieses Ausgangs „Anwendungen haben alleinige Kontrolle“ eingeschaltet sein, samt Vorrang.
+# ---------------------------------------------------------------------------
+audio:
+  tv_output: "auto" # auto = HDMI-Ausgang der Grafikkarte am TV | off = nichts ändern | <Teil des Gerätenamens>
+  tv_full_volume: true # Windows auf 100 %; die Lautstärke regelt der TV oder die Soundbar
+
+# ---------------------------------------------------------------------------
 # Trailer-Suche im Internet (alles standardmäßig aus). Übertragen werden nur die IDs der Titel, bei Spielen
 # ohne Steam-Seite der Name. Schlüssel gehören nie in diese Datei, nur in Umgebungsvariablen:
 # QOUCHPOTATO_TMDB_READ_ACCESS_TOKEN, QOUCHPOTATO_KINOCHECK_API_KEY (optional), QOUCHPOTATO_IGDB_CLIENT_SECRET

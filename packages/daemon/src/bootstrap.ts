@@ -125,7 +125,7 @@ import { TlsListener } from "./services/tls-listener.js";
 import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
 import { createTrailerIntegration, type TrailerIntegration } from "./services/trailers/trailer-integration.js";
 import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
-import { connectIpcSocket, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
+import { connectIpcSocket, pickTvDisplay, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
 import { createSimulatedMpv } from "./services/simulated-mpv.js";
 import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
 import {
@@ -140,6 +140,8 @@ import {
 import { generateMediaSigningKey, loadOrCreateMediaSigningKey, MediaUrlSigner } from "./security/media-signer.js";
 import { DEVICES_FILE_NAME, DeviceStore, PairingService, pairingLimitsFromSettings } from "./security/pairing.js";
 import { ImageProxy, type ImageProxyOptions } from "./services/image-proxy.js";
+import { AudioArbiter, type MediaKey, usesOutputExclusively } from "./services/audio-arbiter.js";
+import { TvAudioOutput } from "./services/tv-audio-output.js";
 import { MusicService } from "./services/music/music-service.js";
 import { WindowsPearApp } from "./services/music/pear-app.js";
 import { PearBackend } from "./services/music/pear-backend.js";
@@ -352,6 +354,7 @@ export type DaemonWinHelper = IdleSource &
       | "setExecutionState"
       | "getDisplayTopology"
       | "getAudioEndpoints"
+      | "selectAudioEndpoint"
       | "getSteamRunningAppId"
       | "stop"
     >
@@ -752,6 +755,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   // ---- services ---------------------------------------------------------------
   // The API server is created further down; the PREVIEW_RELEASE hook only runs on launches, i.e. after start().
   let apiRef: DaemonApiServer | null = null;
+  let arbiterRef: AudioArbiter | null = null;
+  const onMediaKey = (key: MediaKey): boolean => arbiterRef?.handleKey(key) ?? false;
   const focusGuard = new FocusGuard(windows);
   const appManager = new AppManager({
     config,
@@ -770,12 +775,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     hooks: {
       onPreviewRelease: async ({ requestId, timeoutMs }) =>
         apiRef ? (await apiRef.requestUiAck("PREVIEW_RELEASE", { requestId, timeoutMs })).acked : false,
-      ...(options.audioArbiter ? { audioArbiter: options.audioArbiter } : {}),
+      audioArbiter: {
+        beforeLaunch: (app, type) => (options.audioArbiter ?? arbiterRef)?.beforeLaunch(app, type),
+        afterExit: (app, type) => options.audioArbiter?.afterExit?.(app, type),
+      },
     },
   });
 
   const hotkeyListener = new GlobalHotkeyListener(config.keymaps.global_intercept_keys);
-  const inputRouter = new InputRouter({ injector: inputInjector, hotkeys: hotkeyListener });
+  const inputRouter = new InputRouter({ injector: inputInjector, hotkeys: hotkeyListener, onMediaKey });
 
   // Native global hotkeys for physical Bluetooth remotes (VK_BROWSER_HOME, …). Lazy: koffi is only loaded in
   // start(), so a missing koffi merely disables the hotkeys with a warning.
@@ -786,6 +794,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const cec = new CecSimplinkService(config, {
     state,
     injector: inputInjector,
+    onMediaKey,
     ...(options.cecRunner ? { runner: options.cecRunner } : {}),
   });
 
@@ -1032,8 +1041,28 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     imageProxy,
     signer: mediaSigner,
     recentFile: memoryOnly ? null : path.join(installContext.dirs.state, "music-recent.json"),
+    outputTaken: () => usesOutputExclusively(state.getState().active_app),
     log,
   });
+  const tvOutput =
+    native && winHelper?.getAudioEndpoints && winHelper.selectAudioEndpoint
+      ? new TvAudioOutput({
+          config: config.audio,
+          helper: winHelper as Pick<WinHelperClient, "getAudioEndpoints" | "selectAudioEndpoint">,
+          tvDisplay: async () =>
+            winHelper.getDisplayTopology ? pickTvDisplay(await winHelper.getDisplayTopology()) : null,
+          log,
+        })
+      : null;
+  const arbiter = new AudioArbiter({
+    music,
+    settings,
+    state,
+    ...(tvOutput ? { pinOutput: () => tvOutput.pin() } : {}),
+    log,
+  });
+  arbiterRef = arbiter;
+  appManager.on("launch-error", () => arbiter.launchFailed());
 
   // Simulate mode neither loads tools nor trailers.
   const trailers: TrailerIntegration | null = native
@@ -1281,7 +1310,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("playback", () => jellyfin.player?.dispose());
       await step("trailers", () => trailers?.stop());
       await step("photos", () => photos.stop());
-      await step("music", () => music.stop());
+      await step("music", () => {
+        arbiter.stop();
+        return music.stop();
+      });
       await step("jellyfin", () => jellyfin.stop());
       await step("steam", () => steam.stop());
       await step("media", () => media.dispose());
@@ -1364,6 +1396,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         await steam.start();
         photos.start();
         await music.start();
+        arbiter.start();
         ambient.start();
         const info = await api.start();
         await tls?.start();

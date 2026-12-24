@@ -93,49 +93,6 @@ public sealed class Win32ExecutionStateProvider : IExecutionStateProvider, IDisp
 }
 
 /// <summary>
-/// Audio render endpoints enumerated via winmm (<c>waveOutGetDevCapsW</c>; names are truncated to 31 chars by
-/// the API). Master volume/mute needs Core Audio (<c>IAudioEndpointVolume</c>, COM) – reported as unsupported
-/// until a source-generated COM wrapper lands (follow-up), never guessed.
-/// </summary>
-[SupportedOSPlatform("windows")]
-public sealed unsafe class Win32AudioProvider : IAudioProvider
-{
-    public bool IsSupported => true;
-
-    public bool IsVolumeSupported => false;
-
-    public AudioEndpointsResult GetEndpoints()
-    {
-        var endpoints = new List<AudioEndpoint>();
-        var count = WinMm.waveOutGetNumDevs();
-        for (uint i = 0; i < count && i < 64; i++)
-        {
-            WinMm.WaveOutCaps caps;
-            if (WinMm.waveOutGetDevCapsW(i, &caps, (uint)sizeof(WinMm.WaveOutCaps)) != 0)
-            {
-                continue;
-            }
-
-            endpoints.Add(new AudioEndpoint
-            {
-                Id = $"waveout:{i}",
-                Name = NativeStrings.FromFixed(caps.ProductName, 32),
-                Flow = "render",
-            });
-        }
-
-        return new AudioEndpointsResult
-        {
-            Supported = true,
-            Source = "winmm",
-            VolumeSupported = false,
-            Endpoints = endpoints,
-            Reason = "Volume/mute require Core Audio (IAudioEndpointVolume); not implemented yet.",
-        };
-    }
-}
-
-/// <summary>
 /// SMTC adapter. <c>Windows.Media.Control</c> is a WinRT API (needs a Windows TFM + CsWinRT projection), which is
 /// not part of this AOT build yet – the adapter reports <c>supported: false</c> and never raises
 /// <see cref="Changed"/>. The interface/event shape is final so the WinRT implementation can drop in.

@@ -89,9 +89,12 @@ export class PearBackend implements MusicBackend {
       if (!this.api) return this.start(undefined);
       if (this.playback.state === "idle") throw new MusicError("music_nothing_loaded");
       const pause = command === "toggle" && this.playback.state === "playing";
+      if (pause) this.wish++;
       await this.api.call("POST", pause ? "pause" : "play");
       return;
     }
+    // A start that is still on its way must not play it again.
+    if (command === "pause") this.wish++;
     const api = this.requireApi();
     if (command === "seek") await api.call("POST", "seek-to", { seconds: positionSec });
     else await api.call("POST", command);

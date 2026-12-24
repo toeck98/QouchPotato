@@ -341,6 +341,17 @@ export type MpvConfig = z.infer<typeof mpvConfigSchema>;
 
 export const playerSchema = z.object({ mpv: mpvConfigSchema.prefault({}) }).strict();
 
+/** `audio`: the Windows output that leads to the TV. */
+export const audioSchema = z
+  .object({
+    /** `auto` = the TV / HDMI output of its graphics card, `off` = leave it alone, else a part of its name. */
+    tv_output: nonEmpty.default("auto"),
+    /** Windows at 100 %: the TV or the soundbar sets the volume. */
+    tv_full_volume: z.boolean().default(true),
+  })
+  .strict();
+export type AudioConfig = z.infer<typeof audioSchema>;
+
 /** SteamID64 of an individual account. A string: the number does not survive a YAML / JSON double. */
 const steamId64 = z.string().regex(/^7656119\d{10}$/, "expected a SteamID64 in quotes");
 
@@ -556,6 +567,7 @@ export const configSchema = z
     media: mediaSchema.prefault({}),
     jellyfin: jellyfinConfigSchema.prefault({}),
     player: playerSchema.prefault({}),
+    audio: audioSchema.prefault({}),
     metadata: metadataSchema.prefault({}),
     trailers: trailersSchema.prefault({}),
     updates: updatesConfigSchema.prefault({}),
@@ -599,10 +611,12 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  */
 export type QouchPotatoConfigInput = Omit<
   QouchPotatoConfig,
-  "server" | "apps" | "media" | "jellyfin" | "player" | "metadata" | "trailers" | "updates" | "network" | "ui"
+  "server" | "apps" | "media" | "jellyfin" | "player" | "audio" | "metadata" | "trailers" | "updates" | "network" | "ui"
 > & {
   /** Optional: a missing `player` section falls back to the mpv defaults. */
   player?: z.input<typeof playerSchema>;
+  /** Optional: a missing `audio` section falls back to the schema defaults. */
+  audio?: z.input<typeof audioSchema>;
   /** Optional: a missing `trailers` section falls back to the schema defaults. */
   trailers?: z.input<typeof trailersSchema>;
   /** Optional: a missing `metadata` section means no online trailer search. */
@@ -637,6 +651,7 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     ui: uiConfigSchema.parse(config.ui ?? {}),
     jellyfin: jellyfinConfigSchema.parse(config.jellyfin ?? {}),
     metadata: metadataSchema.parse(config.metadata ?? {}),
+    audio: audioSchema.parse(config.audio ?? {}),
     // Security relevant (argv of spawned tools): always validated, even for configs built in code.
     trailers: trailersSchema.parse(config.trailers ?? {}),
     // Security relevant (argv of a spawned process): always validated, even for configs built in code.

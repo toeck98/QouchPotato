@@ -14,6 +14,7 @@ import type {
 import type { ActivityTracker } from "./activity-tracker.js";
 import { ChildProcessRunner, type ManagedProcess, type ProcessRunner } from "./app-manager.js";
 import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "./media-bridge.js";
+import { pickTvAudioEndpoint, TV_NAME } from "./tv-audio-output.js";
 
 /**
  * Built-in mpv player: one mpv process per playback, controlled over its private JSON-IPC socket.
@@ -147,9 +148,6 @@ export class MpvIpcClient {
 // Dual-GPU / HDMI device selection
 // ---------------------------------------------------------------------------
 
-const TV_NAME = /\btv\b|oled|webos/i;
-const HDMI_AUDIO = /hdmi|display audio|nvidia high definition/i;
-
 /** The display the TV is connected to: one that names itself a TV, else the primary one. */
 export function pickTvDisplay(topology: WinHelperDisplayTopology): WinHelperDisplayOutput | null {
   if (!topology.supported) return null;
@@ -158,24 +156,6 @@ export function pickTvDisplay(topology: WinHelperDisplayTopology): WinHelperDisp
   const tvs = usable.filter((d) => TV_NAME.test(d.monitorName ?? ""));
   const candidates = tvs.length > 0 ? tvs : usable;
   return candidates.find((d) => d.primary) ?? candidates[0] ?? null;
-}
-
-/** The render endpoint that leads to the TV, `null` if none can be identified. */
-export function pickTvAudioEndpoint(
-  endpoints: readonly WinHelperAudioEndpoint[],
-  monitorName?: string | null,
-): WinHelperAudioEndpoint | null {
-  const render = endpoints
-    .filter((e) => e.flow === "render")
-    .sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
-  const monitor = monitorName?.trim().toLowerCase() ?? "";
-  const named = monitor !== "" && !monitor.startsWith("generic") ? monitor : null;
-  return (
-    (named ? render.find((e) => e.name.toLowerCase().includes(named)) : undefined) ??
-    render.find((e) => TV_NAME.test(e.name)) ??
-    render.find((e) => HDMI_AUDIO.test(e.name)) ??
-    null
-  );
 }
 
 /**
@@ -584,7 +564,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     if (config.audio_device === "auto" && winHelper.getAudioEndpoints) {
       try {
         const result = await winHelper.getAudioEndpoints();
-        if (result.supported) audio = pickTvAudioEndpoint(result.endpoints, tv?.monitorName);
+        if (result.supported) audio = pickTvAudioEndpoint(result.endpoints, tv);
       } catch (e) {
         log?.warn(`[player] audio endpoints unavailable: ${errMsg(e)}`);
       }

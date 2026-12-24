@@ -163,6 +163,8 @@ export const CEC_KEY_CODE_TOKENS: Readonly<Record<number, string>> = {
   68: "PLAY",
   69: "STOP",
   70: "PAUSE",
+  75: "FORWARD",
+  76: "BACKWARD",
   113: "F1_BLUE",
   114: "F2_RED",
   115: "F3_GREEN",
@@ -192,6 +194,15 @@ export const CEC_REMOTE_KEYS: Readonly<Record<string, RemoteKey>> = {
   F2_RED: "RED",
   F3_GREEN: "GREEN",
   F4_YELLOW: "YELLOW",
+};
+
+/** Unlike the keys of a keyboard, a remote tells play from pause. */
+const CEC_MEDIA_KEYS: Readonly<Record<string, "play" | "pause" | "stop" | "next" | "previous">> = {
+  PLAY: "play",
+  PAUSE: "pause",
+  STOP: "stop",
+  FORWARD: "next",
+  BACKWARD: "previous",
 };
 
 /** cec-client console commands for the volume of the TV / AV receiver. */
@@ -328,6 +339,8 @@ export interface CecSimplinkEvents {
 export interface CecSimplinkDeps {
   state: StateStore;
   injector: InputInjector;
+  /** `true`: the key was handled and is not pressed on this computer. */
+  onMediaKey?: (key: "play" | "pause" | "stop" | "next" | "previous") => boolean;
   runner?: CecProcessRunner;
   /** Base reconnect delay (doubles per attempt: 1 s → 2 s → … → 60 s). Default 1000 ms. */
   reconnectDelayMs?: number;
@@ -352,6 +365,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   private readonly keymaps: QouchPotatoConfig["keymaps"];
   private readonly state: StateStore;
   private readonly injector: InputInjector;
+  private readonly onMediaKey: CecSimplinkDeps["onMediaKey"];
   private readonly runner: CecProcessRunner;
   private readonly reconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
@@ -374,6 +388,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     this.keymaps = config.keymaps;
     this.state = deps.state;
     this.injector = deps.injector;
+    this.onMediaKey = deps.onMediaKey;
     this.runner = deps.runner ?? new ChildProcessCecRunner();
     this.reconnectDelayMs = deps.reconnectDelayMs ?? 1000;
     this.maxReconnectDelayMs = deps.maxReconnectDelayMs ?? MAX_RECONNECT_DELAY_MS;
@@ -589,6 +604,8 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
       this.emit("action", action, full);
       return;
     }
+    const media = Object.hasOwn(CEC_MEDIA_KEYS, token) ? CEC_MEDIA_KEYS[token] : undefined;
+    if (media && this.onMediaKey?.(media)) return;
     const vkName = this.keymaps.navigation_and_media_keys[full];
     if (vkName !== undefined && isVirtualKeyName(vkName)) {
       try {

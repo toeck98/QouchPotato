@@ -8,6 +8,7 @@ public static class HelperMethods
     public const string GetIdle = "idle.get";
     public const string SetExecutionState = "power.setExecutionState";
     public const string GetAudioEndpoints = "audio.getEndpoints";
+    public const string SelectAudioEndpoint = "audio.selectEndpoint";
     public const string GetSmtcState = "smtc.getState";
     public const string GetSteamRunningAppId = "steam.getRunningAppId";
     public const string GetDisplayTopology = "display.getTopology";
@@ -21,6 +22,7 @@ public static class HelperMethods
         GetIdle,
         SetExecutionState,
         GetAudioEndpoints,
+        SelectAudioEndpoint,
         GetSmtcState,
         GetSteamRunningAppId,
         GetDisplayTopology,
@@ -119,11 +121,28 @@ public sealed class AudioEndpoint
     public bool? Muted { get; set; }
 }
 
+/// <summary>Makes an endpoint the default output of Windows and sets its master volume.</summary>
+public sealed class AudioSelectRequest
+{
+    /// <summary>Id from <see cref="AudioEndpoint.Id"/>.</summary>
+    public string Id { get; set; } = "";
+
+    /// <summary>Master volume 0..1 (also unmutes); <c>null</c> leaves volume and mute alone.</summary>
+    public double? Volume { get; set; }
+}
+
+public sealed class AudioSelectResult
+{
+    public bool Supported { get; set; }
+
+    public string Id { get; set; } = "";
+}
+
 public sealed class AudioEndpointsResult
 {
     public bool Supported { get; set; }
 
-    /// <summary>Backend that produced the list (e.g. <c>winmm</c>); <c>null</c> when unsupported.</summary>
+    /// <summary>Backend that produced the list (e.g. <c>coreaudio</c>); <c>null</c> when unsupported.</summary>
     public string? Source { get; set; }
 
     public bool VolumeSupported { get; set; }

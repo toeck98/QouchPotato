@@ -576,6 +576,9 @@
                   ],
                   "type": "string"
                 },
+                "resume_offer": {
+                  "type": "boolean"
+                },
                 "shuffle": {
                   "type": "boolean"
                 },
@@ -638,6 +641,7 @@
                 "shuffle",
                 "repeat",
                 "source_label",
+                "resume_offer",
                 "error"
               ],
               "type": "object"
@@ -1853,6 +1857,9 @@
                   ],
                   "type": "string"
                 },
+                "resume_offer": {
+                  "type": "boolean"
+                },
                 "shuffle": {
                   "type": "boolean"
                 },
@@ -1915,6 +1922,7 @@
                 "shuffle",
                 "repeat",
                 "source_label",
+                "resume_offer",
                 "error"
               ],
               "type": "object"

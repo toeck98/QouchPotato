@@ -30,6 +30,9 @@ public sealed class FallbackAudioProvider : IAudioProvider
     public bool IsVolumeSupported => false;
 
     public AudioEndpointsResult GetEndpoints() => new() { Supported = false, Reason = Fallback.Reason };
+
+    public AudioSelectResult Select(AudioSelectRequest request) =>
+        throw RpcException.NotSupported($"Core Audio: {Fallback.Reason}");
 }
 
 public sealed class FallbackSmtcProvider : ISmtcProvider
