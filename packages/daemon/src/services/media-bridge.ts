@@ -544,7 +544,7 @@ export const MEDIA_IDLE_POLL_MS = 10_000;
 export const MEDIA_GAMING_POLL_MS = 30_000;
 /** Position deviation (s) from the interpolated expectation that counts as a seek and is broadcast. */
 export const MEDIA_SEEK_THRESHOLD_SEC = 3;
-const MEDIA_GAMING_APPS: ReadonlySet<string> = new Set(["steam", "emulationstation"]);
+const MEDIA_GAMING_APPS: ReadonlySet<string> = new Set(["steam", "steam_game", "emulationstation"]);
 
 export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
   private readonly cfg: QouchPotatoConfig["media"];

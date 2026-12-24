@@ -1,4 +1,10 @@
-import type { ActivityState, ProfilesState, UpdateStatusDto } from "@qouchpotato/protocol";
+import type {
+  ActivityState,
+  GamingState,
+  ProfilesState,
+  SteamAccountSummary,
+  UpdateStatusDto,
+} from "@qouchpotato/protocol";
 import type {
   AmbilightState,
   AppId,
@@ -217,14 +223,35 @@ export class StateStore {
     return this.setOptionalBlock("activity", activity);
   }
 
-  /** Replaces the optional viewer profiles block (`state.profiles`). */
+  /**
+   * Replaces the optional viewer profiles block (`state.profiles`). The Steam accounts in it have their own writer
+   * ({@link setSteamAccounts}) and are kept when `profiles` does not carry any.
+   */
   setProfiles(profiles: ProfilesState): StateDiff | null {
-    return this.setOptionalBlock("profiles", profiles);
+    const steam = this.state.profiles?.steam_accounts as SteamAccountSummary[] | undefined;
+    return this.setOptionalBlock("profiles", { ...(steam ? { steam_accounts: steam } : {}), ...profiles });
   }
 
-  private setOptionalBlock<K extends "updates" | "activity" | "profiles">(
+  /** Replaces `state.profiles.steam_accounts`; the Jellyfin part of the block stays as it is. */
+  setSteamAccounts(accounts: SteamAccountSummary[]): StateDiff | null {
+    const current = this.state.profiles as ProfilesState | undefined;
+    // No block at all until there is an account: the state stays as without Steam.
+    if (accounts.length === 0 && current?.steam_accounts === undefined) return null;
+    return this.setOptionalBlock("profiles", {
+      jellyfin_active: current?.jellyfin_active ?? null,
+      jellyfin_accounts: current?.jellyfin_accounts ?? [],
+      steam_accounts: accounts,
+    });
+  }
+
+  /** Replaces the running game (`state.gaming`, `null` once it ended). */
+  setGaming(gaming: GamingState | null): StateDiff | null {
+    return this.setOptionalBlock("gaming", gaming);
+  }
+
+  private setOptionalBlock<K extends "updates" | "activity" | "profiles" | "gaming">(
     key: K,
-    value: NonNullable<SystemState[K]>,
+    value: Exclude<SystemState[K], undefined>,
   ): StateDiff | null {
     if (valuesEqual(this.state[key], value)) return null;
     const previous = this.state;

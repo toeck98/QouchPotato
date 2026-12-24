@@ -22,6 +22,7 @@ from .const import (
     CONF_WOL_MAC,
     DEFAULT_VOLUME_MODE,
     DOMAIN,
+    GAMING_APPS,
     LOGGER,
     VOLUME_CEC,
     VOLUME_KEYS,
@@ -29,12 +30,14 @@ from .const import (
 from .protocol import (
     Capabilities,
     Event,
+    Gaming,
     HelloAck,
     JsonObject,
     MediaRefs,
     Profiles,
     ProtocolError,
     UpdateStatus,
+    parse_gaming,
     parse_media_refs,
     parse_profiles,
     parse_update_status,
@@ -123,6 +126,22 @@ class QouchPotatoRuntime:
     def profiles(self) -> Profiles:
         """Return the viewer profiles."""
         return parse_profiles((self.state or {}).get("profiles"))
+
+    @property
+    def gaming(self) -> Gaming | None:
+        """Return the running game."""
+        return parse_gaming((self.state or {}).get("gaming"))
+
+    @property
+    def is_gaming(self) -> bool:
+        """Return True while a game runs.
+
+        Without game detection (older daemons) the app in the foreground decides, as
+        it does for EmulationStation, whose games are not reported.
+        """
+        if "gaming" not in (self.state or {}):
+            return self.active_app in GAMING_APPS
+        return self.gaming is not None or self.active_app == "emulationstation"
 
     @property
     def media_refs(self) -> MediaRefs:

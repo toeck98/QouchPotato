@@ -3,7 +3,7 @@ import { FocusRow } from "./CatalogRow";
 import { Focusable } from "./Focusable";
 import type { AppId } from "./types";
 
-export type LaunchableApp = Exclude<AppId, "launcher">;
+export type LaunchableApp = Exclude<AppId, "launcher" | "steam_game">;
 
 interface AppTile {
   id: LaunchableApp;
@@ -81,7 +81,7 @@ export const AppsRow = memo(function AppsRow({ activeApp, compact, onLaunch, onR
             className="flex flex-col justify-end p-[1.6rem]"
             style={{ width: `${TILE_WIDTH}rem`, height: `${height}rem` }}
           >
-            {activeApp === tile.id && (
+            {(activeApp === tile.id || (activeApp === "steam_game" && tile.id === "steam")) && (
               <span className="absolute right-[1.2rem] top-[1.2rem] flex items-center gap-[0.6rem] rounded-full bg-black/50 px-[1.1rem] py-[0.4rem] text-[1.1rem] font-bold">
                 <span className="h-[0.8rem] w-[0.8rem] rounded-full bg-emerald-400" /> AKTIV
               </span>

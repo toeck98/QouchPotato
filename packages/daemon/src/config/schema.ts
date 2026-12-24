@@ -310,6 +310,31 @@ export type MpvConfig = z.infer<typeof mpvConfigSchema>;
 
 export const playerSchema = z.object({ mpv: mpvConfigSchema.prefault({}) }).strict();
 
+/** SteamID64 of an individual account. A string: the number does not survive a YAML / JSON double. */
+const steamId64 = z.string().regex(/^7656119\d{10}$/, "expected a SteamID64 in quotes");
+
+/** `apps.steam.library`: the local multi-account game library. */
+export const steamLibrarySchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    /** Steam installation directory; empty = from the Windows registry. */
+    steam_path: z.string().default(""),
+    accounts: z.union([z.literal("auto"), steamId64]).default("auto"),
+    account_switch: z.enum(["guided", "auto", "off"]).default("guided"),
+    return_to: z.enum(["launcher", "bigpicture"]).default("launcher"),
+    hide_appids: z.array(z.number().int().min(0).max(0xffffffff)).default([228980]),
+    web_api: z
+      .object({ enabled: z.boolean().default(false), steam_id: z.union([z.literal(""), steamId64]).default("") })
+      .strict()
+      .prefault({}),
+    steamgriddb: z
+      .object({ enabled: z.boolean().default(false) })
+      .strict()
+      .prefault({}),
+  })
+  .strict();
+export type SteamLibraryConfig = z.output<typeof steamLibrarySchema>;
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -336,6 +361,7 @@ export const configSchema = z
             args: z.array(z.string()),
             bigpicture_uri: nonEmpty,
             allow_child_focus: z.boolean(),
+            library: steamLibrarySchema.prefault({}),
           })
           .strict(),
         emulationstation: z
@@ -462,7 +488,11 @@ export type QouchPotatoConfigInput = Omit<
   /** Optional: a missing `jellyfin` section falls back to the schema defaults (disabled). */
   jellyfin?: z.input<typeof jellyfinConfigSchema>;
   server: ServerConfigInput;
-  apps: Omit<QouchPotatoConfig["apps"], "launcher"> & { launcher: z.input<typeof launcherSchema> };
+  apps: Omit<QouchPotatoConfig["apps"], "launcher" | "steam"> & {
+    launcher: z.input<typeof launcherSchema>;
+    /** Optional `library`: missing (fields of) it fall back to the schema defaults. */
+    steam: Omit<QouchPotatoConfig["apps"]["steam"], "library"> & { library?: z.input<typeof steamLibrarySchema> };
+  };
   /** Optional: a missing `media` section (or missing fields in it) falls back to the schema defaults. */
   media?: z.input<typeof mediaSchema>;
   /** Optional: a missing `updates` section falls back to `{ policy: "enabled", repo: "toeck98/QouchPotato" }`. */
@@ -508,6 +538,8 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     apps: {
       ...config.apps,
       launcher: { ...config.apps.launcher, auto_launch: config.apps.launcher.auto_launch ?? true },
+      // Security relevant (files the daemon reads and serves): always validated, even for configs built in code.
+      steam: { ...config.apps.steam, library: steamLibrarySchema.parse(config.apps.steam.library ?? {}) },
     },
   };
 }

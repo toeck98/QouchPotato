@@ -9,7 +9,8 @@
         "youtube",
         "jellyfin",
         "steam",
-        "emulationstation"
+        "emulationstation",
+        "steam_game"
       ],
       "type": "string"
     },
@@ -182,6 +183,49 @@
       ],
       "type": "object"
     },
+    "gaming": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running_appid": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "source": {
+              "const": "steam",
+              "type": "string"
+            },
+            "started_at": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "running_appid",
+            "title",
+            "started_at",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "media": {
       "additionalProperties": false,
       "properties": {
@@ -318,6 +362,41 @@
             "string",
             "null"
           ]
+        },
+        "steam_accounts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "allow_auto_login": {
+                "type": "boolean"
+              },
+              "avatar_url": {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              "is_active": {
+                "type": "boolean"
+              },
+              "persona": {
+                "maxLength": 128,
+                "type": "string"
+              },
+              "steam_id": {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "steam_id",
+              "persona",
+              "is_active",
+              "allow_auto_login"
+            ],
+            "type": "object"
+          },
+          "maxItems": 20,
+          "type": "array"
         }
       },
       "required": [

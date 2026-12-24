@@ -9,7 +9,11 @@ export type ProtocolVersion = 1 | typeof PROTOCOL_VERSION;
 /** Every protocol version this package can speak (lowest first). */
 export const SUPPORTED_PROTOCOL_VERSIONS = [1, PROTOCOL_VERSION] as const;
 
-export const APP_IDS = ["launcher", "youtube", "jellyfin", "steam", "emulationstation"] as const;
+/**
+ * Values of `state.active_app`. `steam_game` is set by the daemon while a game started through Steam runs; it is a
+ * state, not an app that can be launched.
+ */
+export const APP_IDS = ["launcher", "youtube", "jellyfin", "steam", "emulationstation", "steam_game"] as const;
 export type AppId = (typeof APP_IDS)[number];
 
 export const REMOTE_KEYS = [

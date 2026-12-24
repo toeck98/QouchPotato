@@ -99,6 +99,9 @@
       "public_ip": {
         "default": "mdi:ip-network"
       },
+      "running_game": {
+        "default": "mdi:controller"
+      },
       "jellyfin_account": {
         "default": "mdi:account"
       }

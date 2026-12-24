@@ -463,14 +463,16 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
   }
 
   /**
-   * Applies the configured `gaming_mode` default when entering a gaming app (`steam` or `emulationstation`).
+   * Applies the configured `gaming_mode` default when entering a gaming app (`steam`, `steam_game` or
+   * `emulationstation`). Big Picture and a game started from it are one gaming session.
    * Only acts on the transition into the gaming app so manual user overrides during gaming are never overwritten.
    */
   async handleActiveAppChange(app: AppId): Promise<boolean> {
     const previous = this.lastApp;
     this.lastApp = app;
-    const isGaming = app === "steam" || app === "emulationstation";
-    if (!isGaming || previous === app) return false;
+    const isSteam = (id: AppId): boolean => id === "steam" || id === "steam_game";
+    const isGaming = isSteam(app) || app === "emulationstation";
+    if (!isGaming || previous === app || (isSteam(app) && isSteam(previous))) return false;
     if (!this.cfg.enabled || this.disposed || !this.cfg.auto_sync.enabled) return false;
     const mode = this.cfg.auto_sync.gaming_mode;
     if (mode === "keep") return false;

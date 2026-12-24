@@ -167,7 +167,7 @@ def test_client_messages_match_the_schema(message: dict[str, Any]) -> None:
 
 def test_constants_match_the_schemas() -> None:
     state = load_schema("daemon-state")["properties"]
-    assert state["active_app"]["enum"] == list(const.APPS)
+    assert state["active_app"]["enum"] == list(const.APP_STATES)
     capabilities = load_schema("capabilities")["properties"]
     assert set(capabilities["install_mode"]["enum"]) == set(const.INSTALL_MODES)
     client = json.dumps(load_schema("ws-client-message"))

@@ -251,7 +251,7 @@ describe("Mqtt auto-discovery", () => {
   it("active_app select", () => {
     expect(cfg("select", "active_app")).toMatchObject({
       name: "QouchPotato Active App",
-      options: ["launcher", "youtube", "jellyfin", "steam", "emulationstation"],
+      options: ["launcher", "youtube", "jellyfin", "steam", "emulationstation", "steam_game"],
       state_topic: "qouchpotato/app/state",
       command_topic: "qouchpotato/app/set",
     });

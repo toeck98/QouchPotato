@@ -223,7 +223,8 @@
           "youtube": "YouTube",
           "jellyfin": "Jellyfin",
           "steam": "Steam",
-          "emulationstation": "EmulationStation"
+          "emulationstation": "EmulationStation",
+          "steam_game": "Steam-Spiel"
         }
       },
       "install_mode": {
@@ -236,6 +237,9 @@
       },
       "public_ip": {
         "name": "Öffentliche IP-Adresse"
+      },
+      "running_game": {
+        "name": "Laufendes Spiel"
       },
       "jellyfin_account": {
         "name": "Jellyfin-Konto"

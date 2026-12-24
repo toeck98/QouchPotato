@@ -13,7 +13,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import GAMING_APPS
 from .entity import QouchPotatoEntity
 from .runtime import (
     SERVICE_BROKER,
@@ -44,7 +43,7 @@ SENSORS: Final = (
         value=lambda runtime: runtime.tv_on,
     ),
     QouchPotatoBinarySensorDescription(
-        key="gaming", value=lambda runtime: runtime.active_app in GAMING_APPS
+        key="gaming", value=lambda runtime: runtime.is_gaming
     ),
     QouchPotatoBinarySensorDescription(
         key="ambient_active",

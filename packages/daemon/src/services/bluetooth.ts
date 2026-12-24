@@ -458,7 +458,7 @@ export const BLUETOOTH_IDLE_POLL_MS = 30_000;
 /** A UI-requested boost expires on its own unless renewed, so a crashed UI cannot pin the fast interval. */
 export const BLUETOOTH_BOOST_TTL_MS = 120_000;
 /** Foreground apps during which background Bluetooth polling is suspended (no stutter while gaming). */
-const BLUETOOTH_PAUSE_APPS: ReadonlySet<string> = new Set(["steam", "emulationstation"]);
+const BLUETOOTH_PAUSE_APPS: ReadonlySet<string> = new Set(["steam", "steam_game", "emulationstation"]);
 
 export class BluetoothService extends EventEmitter<BluetoothEvents> {
   private readonly cfg: QouchPotatoConfig["bluetooth"];
