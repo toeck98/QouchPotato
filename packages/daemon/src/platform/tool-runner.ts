@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,6 +49,11 @@ const ENV_ALLOWED = ["PATH", "Path", "PATHEXT", "SystemRoot", "SYSTEMROOT", "win
 export interface ProcessToolRunnerOptions {
   /** Installation directory of the tools; searched before `PATH`. */
   toolsDir: string;
+  /**
+   * `qp-winhelper.exe` (Windows): runs the tool in a job object, so that everything it started ends with it. Without
+   * it only the tool itself can be stopped.
+   */
+  jobHost?: string | null;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
 }
@@ -87,20 +92,23 @@ export class ProcessToolRunner implements ToolRunner {
     for (const name of ENV_ALLOWED) {
       if (this.env[name] !== undefined) env[name] = this.env[name];
     }
+    const { jobHost } = this.options;
+    const [file, argv] = jobHost ? [jobHost, ["--run-job", command, ...args]] : [command, args];
     return new Promise((resolve, reject) => {
-      const child = spawn(command, args, {
+      const child = spawn(file, argv, {
         cwd,
         env,
         shell: false,
         windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        // The job host ends the job when its stdin closes, i.e. also when the daemon crashes.
+        stdio: [jobHost ? "pipe" : "ignore", "pipe", "pipe"],
         // Own process group: yt-dlp starts ffmpeg and deno, a kill has to reach them.
-        detached: !this.win,
+        detached: !this.win && !jobHost,
       });
       let failure: ToolFailure | null = null;
       const stop = (reason: ToolFailure): void => {
         failure ??= reason;
-        this.killTree(child.pid);
+        this.kill(child);
       };
       const onAbort = (): void => stop("aborted");
       const timer = setTimeout(() => stop("timeout"), timeoutMs);
@@ -112,12 +120,13 @@ export class ProcessToolRunner implements ToolRunner {
 
       const stdout: Buffer[] = [];
       let stdoutBytes = 0;
-      child.stdout.on("data", (chunk: Buffer) => {
+      child.stdin?.on("error", () => {});
+      child.stdout?.on("data", (chunk: Buffer) => {
         stdoutBytes += chunk.length;
         if (stdoutBytes <= MAX_STDOUT) stdout.push(chunk);
       });
       let stderr = "";
-      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
         stderr = (stderr + chunk).slice(-MAX_STDERR);
       });
       child.once("error", () => {
@@ -140,15 +149,13 @@ export class ProcessToolRunner implements ToolRunner {
     });
   }
 
-  private killTree(pid: number | undefined): void {
-    if (pid === undefined) return;
-    if (this.win) {
-      const taskkill = path.join(this.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe");
-      execFile(taskkill, ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
+  private kill(child: ChildProcess): void {
+    if (this.win || this.options.jobHost || child.pid === undefined) {
+      child.kill("SIGKILL");
       return;
     }
     try {
-      process.kill(-pid, "SIGKILL");
+      process.kill(-child.pid, "SIGKILL");
     } catch {
       /* already gone */
     }

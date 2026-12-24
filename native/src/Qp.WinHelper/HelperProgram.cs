@@ -8,6 +8,7 @@ namespace Qp.WinHelper;
 /// qp-winhelper              NDJSON-RPC on stdin/stdout (spawned by the daemon)
 /// qp-winhelper --fallback   same, but with the cross-platform fallback providers (diagnostics)
 /// qp-winhelper --version    print the version and exit
+/// qp-winhelper --run-job …  run one tool in a job object, see <see cref="JobRunner"/>
 /// </code>
 /// </summary>
 public static class HelperProgram
@@ -15,6 +16,11 @@ public static class HelperProgram
     public static async Task<int> RunAsync(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
+        if (args.Length > 0 && args[0] == JobRunner.Switch)
+        {
+            return JobRunner.Run(args.AsSpan(1));
+        }
+
         var fallback = false;
         foreach (var arg in args)
         {
