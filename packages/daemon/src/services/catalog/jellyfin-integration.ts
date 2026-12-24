@@ -48,6 +48,7 @@ export interface JellyfinIntegrationOptions {
 }
 
 export interface JellyfinIntegration {
+  client: JellyfinClient;
   accounts: JellyfinAccountManager;
   provider: JellyfinProvider;
   /** `null` without {@link JellyfinIntegrationOptions.player}. */
@@ -163,6 +164,7 @@ export function createJellyfinIntegration(options: JellyfinIntegrationOptions): 
   };
 
   return {
+    client,
     accounts,
     provider,
     player,

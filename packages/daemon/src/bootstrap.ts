@@ -121,6 +121,7 @@ import {
 } from "./services/media-bridge.js";
 import { TlsListener } from "./services/tls-listener.js";
 import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
+import { createTrailerIntegration, type TrailerIntegration } from "./services/trailers/trailer-integration.js";
 import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { connectIpcSocket, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
 import { createSimulatedMpv } from "./services/simulated-mpv.js";
@@ -938,6 +939,12 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     log,
   });
 
+  const onlineSecret = async (key: SecretKey): Promise<string | null> => {
+    const { value } = await resolveSecret(key, { env, store: secrets, warn: (m) => log.warn(m) });
+    if (value && hasRedaction(log)) log.addRedactedValues([value]);
+    return value;
+  };
+
   const steam = createSteamIntegration({
     config: config.apps.steam,
     state,
@@ -955,14 +962,33 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     online: {
       fetch: options.steamFetch ?? (simulate ? null : globalThis.fetch),
       cacheDir: memoryOnly ? null : installContext.dirs.cacheSteam,
-      secret: async (key) => {
-        const { value } = await resolveSecret(key, { env, store: secrets, warn: (m) => log.warn(m) });
-        if (value && hasRedaction(log)) log.addRedactedValues([value]);
-        return value;
-      },
+      secret: onlineSecret,
     },
     log,
   });
+
+  // Simulate mode neither loads tools nor trailers.
+  const trailers: TrailerIntegration | null = native
+    ? createTrailerIntegration({
+        config: config.trailers,
+        metadata: config.metadata,
+        settings,
+        state,
+        catalog,
+        jellyfin,
+        activity,
+        helper: winHelper,
+        dirs: {
+          trailers: installContext.dirs.cacheTrailers,
+          ytDlp: installContext.dirs.cacheYtDlp,
+          tools: installContext.dirs.tools,
+        },
+        installDir: installContext.installDir,
+        secret: onlineSecret,
+        env,
+        log,
+      })
+    : null;
 
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
@@ -1042,6 +1068,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       hotkeys: { native: hotkeyAdapter !== null },
       ...(tls ? { tls: { ...tls.status() } } : {}),
       activity: activitySummary(),
+      ...(trailers ? { trailers: trailers.summary() } : {}),
       broker: {
         configured: broker !== null,
         reachable: capabilities.last?.broker.reachable ?? null,
@@ -1178,6 +1205,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("mqtt", () => mqtt.dispose());
       // Reports the end of a running playback while the Jellyfin accounts are still there.
       await step("playback", () => jellyfin.player?.dispose());
+      await step("trailers", () => trailers?.stop());
       await step("jellyfin", () => jellyfin.stop());
       await step("steam", () => steam.stop());
       await step("media", () => media.dispose());
@@ -1266,6 +1294,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
           .start({ instanceId, version: DAEMON_VERSION, host: info.host, port: info.port })
           .catch((e) => log.warn(`[mdns] advertising failed: ${errMsg(e)}`));
         startHotkeys();
+        // Background: reading a large cache takes a moment, the first comparison follows 20 s later.
+        trailers?.start().catch((e) => log.warn(`[trailers] start failed: ${errMsg(e)}`));
         // Reads the updater's result files and schedules the first release check (~2 min); never fails start.
         await updates.start().catch((e) => log.warn(`[updates] start failed: ${errMsg(e)}`));
         // Warm the capability cache in the background (HELLO_ACK / capabilities answer from it); never fails start.

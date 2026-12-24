@@ -449,6 +449,103 @@
         }
       ]
     },
+    "trailers": {
+      "additionalProperties": false,
+      "properties": {
+        "disk_budget_mb": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "disk_used_mb": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paused_reasons": {
+          "items": {
+            "enum": [
+              "gaming",
+              "foreground_media",
+              "vpn",
+              "app",
+              "disk",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "enum": [
+            "idle",
+            "scanning",
+            "resolving",
+            "downloading",
+            "paused",
+            "disabled"
+          ],
+          "type": "string"
+        },
+        "queued": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ready": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "youtube_breaker": {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "enum": [
+                "closed",
+                "open",
+                "half_open"
+              ],
+              "type": "string"
+            },
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "until",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "phase",
+        "paused_reasons",
+        "queued",
+        "ready",
+        "failed",
+        "youtube_breaker",
+        "disk_used_mb",
+        "disk_budget_mb"
+      ],
+      "type": "object"
+    },
     "tv_cec_connected": {
       "type": "boolean"
     },

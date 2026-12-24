@@ -1,0 +1,707 @@
+import { EventEmitter } from "node:events";
+import type {
+  CatalogSection,
+  SystemState,
+  TrailerPauseReason,
+  TrailerSettings,
+  TrailerSyncState,
+} from "@qouchpotato/protocol";
+import type { TrailersConfig } from "../../config/schema.js";
+import type { CatalogService } from "../catalog/catalog-service.js";
+import type { StoredCandidate, TitleEntry, TrailerIndex } from "./trailer-index.js";
+import { type LaneLimits, TrailerLane } from "./trailer-lane.js";
+import type { TrailerPipeline } from "./trailer-pipeline.js";
+import { planTrailers, type TrailerPriority, type WantedTrailer } from "./trailer-plan.js";
+import { type TrailerResolver, titleOf } from "./trailer-resolver.js";
+import type { TrailerStore } from "./trailer-store.js";
+import { TRAILER_LANES, TrailerError, type TrailerErrorCode, type TrailerLaneId } from "./trailer-types.js";
+
+/**
+ * Keeps the trailers of the dashboard in the cache: compares it with the catalog, looks up what is missing and loads
+ * it in the order of {@link TrailerPriority}, one job per source. It steps back whenever somebody uses the computer
+ * for something else, and removes what nobody has seen for a while.
+ */
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+
+export const TRAILER_SYNC_TIMINGS = {
+  startDelayMs: 20_000,
+  resyncMs: 6 * HOUR_MS,
+  debounceMs: 30_000,
+  /** Progress of a film also changes the catalog: do not compare after every minute of it. */
+  minDistanceMs: 5 * MINUTE_MS,
+  /** Time without the reason for a pause before work goes on. */
+  resumeMs: 30_000,
+  /** Starting an app: a job that is nearly done may finish. */
+  graceMs: 15_000,
+  pollMs: 30_000,
+  publishMs: 1000,
+};
+
+const RESOLVE_AGAIN_MS = 7 * DAY_MS;
+const RESOLVE_INCOMPLETE_MS = HOUR_MS;
+const TOOLS_RETRY_MS = 30 * MINUTE_MS;
+/** Size of a trailer that was never loaded. */
+const EXPECTED_BYTES = 300 * MB;
+const RECENTLY_SERVED_MS = 10 * MINUTE_MS;
+const STOCK_MIN_FREE_SHARE = 0.2;
+/** Failed downloads in a row after which a source rests: the network is probably gone. */
+const NETWORK_FAILURES = 3;
+const NETWORK_REST_MS = 5 * MINUTE_MS;
+const NETWORK_BACKOFF_MS = 5 * MINUTE_MS;
+
+const BLOCK_MS: Partial<Record<TrailerErrorCode, number>> = {
+  GONE: 365 * DAY_MS,
+  AGE_GATE: 365 * DAY_MS,
+  GEO: 30 * DAY_MS,
+  UNSUITABLE: 90 * DAY_MS,
+  FAILED: 7 * DAY_MS,
+};
+
+const UNLIMITED = { perHour: 1000, perDay: 10_000 };
+const LIMITS: Record<"jellyfin" | "steam", LaneLimits> = {
+  jellyfin: { minGapMs: 0, maxGapMs: 0, ...UNLIMITED, threshold: 3, openMs: 15 * MINUTE_MS, maxOpenMs: 6 * HOUR_MS },
+  steam: { minGapMs: 2000, maxGapMs: 5000, ...UNLIMITED, threshold: 3, openMs: 15 * MINUTE_MS, maxOpenMs: 6 * HOUR_MS },
+};
+
+type Reason = TrailerPauseReason;
+const DELAYED: readonly Reason[] = ["gaming", "foreground_media", "app", "vpn"];
+
+export interface TrailerSyncOptions {
+  config: TrailersConfig;
+  settings: () => TrailerSettings;
+  /** Jellyfin accounts that want trailers, and whether the start page shows all of them. */
+  accounts: () => { ids: readonly string[]; all: boolean };
+  catalog: Pick<CatalogService, "getSection" | "getDetail" | "on" | "off">;
+  state: {
+    getState(): Readonly<SystemState>;
+    subscribe(listener: () => void): () => void;
+    setTrailers(value: TrailerSyncState): unknown;
+  };
+  resolver: Pick<TrailerResolver, "resolve" | "prepare">;
+  pipeline: Pick<TrailerPipeline, "load" | "keyOf" | "codecs">;
+  store: TrailerStore;
+  index: TrailerIndex;
+  /** Installs and updates the tools; `false`: something is missing. */
+  tools?: ((signal: AbortSignal) => Promise<boolean>) | null;
+  /** Runs before every comparison, e.g. to look at the display. */
+  prepare?: () => Promise<void>;
+  /** Nobody is there: TV off or no input for a while. */
+  idle: () => boolean;
+  /** Free space of the drive, `null` = unknown. */
+  freeBytes: () => Promise<number | null>;
+  timings?: Partial<typeof TRAILER_SYNC_TIMINGS>;
+  now?: () => number;
+  random?: () => number;
+  log?: { info(message: string): void; warn(message: string): void };
+}
+
+interface TrailerSyncEvents {
+  /** Titles whose file changed. */
+  ready: [titleId: string];
+}
+
+interface Job {
+  wanted: WantedTrailer;
+  entry: TitleEntry;
+  candidate: StoredCandidate;
+}
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
+  private readonly timings: typeof TRAILER_SYNC_TIMINGS;
+  private readonly now: () => number;
+  private readonly lanes: Record<TrailerLaneId, TrailerLane>;
+  private readonly jobs = new Map<TrailerLaneId, AbortController>();
+  /** Title id → wanted trailer, most important first. */
+  private wanted = new Map<string, WantedTrailer>();
+  /** Focused cards, latest last. */
+  private readonly focused = new Set<string>();
+  /** Reason → the pause ends then; Infinity while it applies. */
+  private readonly pauses = new Map<Reason, number>();
+  private readonly networkFailures = new Map<TrailerLaneId, { count: number; restUntil: number }>();
+  /** Needs the CPU for a long time. */
+  private readonly laterTitles = new Set<string>();
+  private readonly running = new Set<Promise<void>>();
+  private readonly stopped = new AbortController();
+  private toolsAbort: AbortController | null = null;
+  private toolsDueAt = 0;
+  private toolsReady: boolean;
+  private resolving = false;
+  private scanning = false;
+  private pumping = false;
+  private pumpAgain = false;
+  private opened = false;
+  private lastSyncAt = Number.NEGATIVE_INFINITY;
+  private free: number | null = null;
+  private syncTimer: NodeJS.Timeout | null = null;
+  private syncDueAt = Number.POSITIVE_INFINITY;
+  private pumpTimer: NodeJS.Timeout | null = null;
+  private publishTimer: NodeJS.Timeout | null = null;
+  private unsubscribe: (() => void) | null = null;
+
+  constructor(private readonly options: TrailerSyncOptions) {
+    super();
+    this.timings = { ...TRAILER_SYNC_TIMINGS, ...options.timings };
+    this.now = options.now ?? Date.now;
+    this.toolsReady = !options.tools;
+    const { youtube } = options.config;
+    const lane = (limits: LaneLimits) => new TrailerLane(limits, this.now, options.random);
+    this.lanes = {
+      jellyfin: lane(LIMITS.jellyfin),
+      steam: lane(LIMITS.steam),
+      youtube: lane({
+        minGapMs: youtube.min_interval_s * 1000,
+        maxGapMs: youtube.max_interval_s * 1000,
+        perHour: youtube.max_per_hour,
+        perDay: youtube.max_per_day,
+        threshold: 3,
+        openMs: 6 * HOUR_MS,
+        maxOpenMs: 48 * HOUR_MS,
+      }),
+    };
+  }
+
+  /** Reads the cache and starts comparing shortly after. */
+  async start(): Promise<void> {
+    if (this.unsubscribe || this.stopped.signal.aborted) return;
+    this.options.catalog.on("invalidated", this.onInvalidated);
+    this.unsubscribe = this.options.state.subscribe(() => this.onState());
+    this.onState();
+    const { ready, missing, removed } = await this.options.store.open();
+    await this.options.index.open();
+    if (this.stopped.signal.aborted) return;
+    for (const id of TRAILER_LANES) this.lanes[id].restore(this.options.store.laneState(id));
+    this.opened = true;
+    this.options.log?.info(`[trailers] ${ready} in the cache (${missing} missing, ${removed} leftovers removed)`);
+    this.publish();
+    this.scheduleSync(this.timings.startDelayMs);
+  }
+
+  async stop(): Promise<void> {
+    this.stopped.abort();
+    this.options.catalog.off("invalidated", this.onInvalidated);
+    this.unsubscribe?.();
+    for (const timer of [this.syncTimer, this.pumpTimer, this.publishTimer]) if (timer) clearTimeout(timer);
+    this.toolsAbort?.abort();
+    for (const job of this.jobs.values()) job.abort();
+    await Promise.allSettled(this.running);
+    if (!this.opened) return;
+    await this.options.store.flush();
+    await this.options.index.flush();
+  }
+
+  /** Settings changed: compare now. */
+  refresh(): void {
+    this.onState();
+    this.lastSyncAt = Number.NEGATIVE_INFINITY;
+    this.scheduleSync(0);
+  }
+
+  /** The focused card has no trailer: load it next. */
+  async request(itemId: string): Promise<void> {
+    const item = await this.options.catalog.getDetail(itemId).catch(() => null);
+    const title = item && item.meta?.["trailers_enabled"] !== "false" ? titleOf(item) : null;
+    if (!title || !this.opened || !this.enabled) return;
+    this.options.index.seen(title.id, title.provider);
+    if (!this.wanted.has(title.id)) this.wanted.set(title.id, { title, priority: 3 });
+    this.focused.delete(title.id);
+    this.focused.add(title.id);
+    // Scrolling through a row must not turn everything into the most important one.
+    for (const id of this.focused) {
+      if (this.focused.size <= 10) break;
+      this.focused.delete(id);
+    }
+    this.pump();
+  }
+
+  pause(paused: boolean): void {
+    if (paused) this.pauses.set("manual", Number.POSITIVE_INFINITY);
+    else this.pauses.delete("manual");
+    this.abortPaused();
+    this.pump();
+  }
+
+  /** A new yt-dlp may work again. */
+  ytDlpUpdated(): void {
+    this.lanes.youtube.reset();
+    this.saveLane("youtube");
+    this.pump();
+  }
+
+  status(): TrailerSyncState {
+    const { entries, ready, queued, failed } = this.counts();
+    const reasons = this.reasons();
+    const settings = this.options.settings();
+    return {
+      phase: !this.enabled
+        ? "disabled"
+        : reasons.some((r) => r !== "vpn")
+          ? "paused"
+          : this.scanning
+            ? "scanning"
+            : this.jobs.size > 0
+              ? "downloading"
+              : this.resolving
+                ? "resolving"
+                : "idle",
+      paused_reasons: this.enabled ? reasons : [],
+      queued: this.enabled ? queued : 0,
+      ready: this.enabled ? ready : entries,
+      failed: this.enabled ? failed : 0,
+      youtube_breaker: this.lanes.youtube.status(),
+      disk_used_mb: Math.round(this.options.store.totalBytes() / MB),
+      disk_budget_mb: Math.round(settings.max_cache_gb * 1024),
+    };
+  }
+
+  // ---- comparing ---------------------------------------------------------------
+
+  private get enabled(): boolean {
+    const { enabled, cache_enabled } = this.options.settings();
+    return this.options.config.enabled && enabled && cache_enabled;
+  }
+
+  private readonly onInvalidated = (): void => {
+    const earliest = this.lastSyncAt + this.timings.minDistanceMs - this.now();
+    this.scheduleSync(Math.max(this.timings.debounceMs, earliest));
+  };
+
+  /** Brings the next comparison forward, never back. */
+  private scheduleSync(delayMs: number): void {
+    const at = this.now() + delayMs;
+    if (!this.opened || this.stopped.signal.aborted) return;
+    // Timers stand still while the computer sleeps: one that is overdue does not count.
+    if (this.syncDueAt > this.now() && at >= this.syncDueAt) return;
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncDueAt = at;
+    this.syncTimer = setTimeout(() => {
+      this.syncDueAt = Number.POSITIVE_INFINITY;
+      this.track(this.sync());
+    }, delayMs).unref();
+  }
+
+  private async sync(): Promise<void> {
+    if (this.scanning) return;
+    this.scanning = true;
+    this.lastSyncAt = this.now();
+    this.publish();
+    try {
+      if (this.enabled) {
+        await this.options.prepare?.();
+        await this.compare();
+        // Also the weekly look for a new yt-dlp.
+        if (this.toolsReady) this.toolsDueAt = 0;
+      } else {
+        this.wanted.clear();
+        for (const job of this.jobs.values()) job.abort();
+      }
+      await this.sweep();
+    } catch (e) {
+      this.options.log?.warn(`[trailers] comparing with the catalog failed: ${errMsg(e)}`);
+    } finally {
+      this.scanning = false;
+      this.scheduleSync(this.timings.resyncMs);
+      this.pump();
+    }
+  }
+
+  private async compare(): Promise<void> {
+    const view = async (section: CatalogSection, account?: string) =>
+      (await this.options.catalog.getSection(section, account)).response;
+    const { ids, all } = this.options.accounts();
+    const home = await view("home");
+    const sections = [];
+    for (const section of ["movies", "series", "games"] as const) sections.push(await view(section));
+    const single = [];
+    // With one account its own view is the start page.
+    if (ids.length > 1) for (const id of ids) single.push(await view("home", id));
+    const wanted = planTrailers({
+      home,
+      sections: all ? [...sections, ...single] : sections,
+      stock: all ? [] : single,
+    });
+    if (this.stopped.signal.aborted) return;
+    for (const { title } of wanted) this.updateKey(this.options.index.seen(title.id, title.provider));
+    this.wanted = new Map(wanted.map((w) => [w.title.id, w]));
+    this.options.index.prune(this.options.settings().retention_days * DAY_MS);
+  }
+
+  // ---- files -------------------------------------------------------------------
+
+  /** A finished file, also one of an earlier configuration as long as it can be played. */
+  private fileOf(candidate: StoredCandidate): string | null {
+    const { store, pipeline } = this.options;
+    const key = pipeline.keyOf(candidate);
+    if (store.get(key)) return key;
+    // The last part of a key names the settings it was made with.
+    const prefix = key.slice(0, key.lastIndexOf("-") + 1);
+    const codecs: readonly string[] = pipeline.codecs();
+    for (const [other, file] of store.entries()) {
+      if (other.startsWith(prefix) && other.length === key.length && codecs.includes(file.video_codec)) return other;
+    }
+    return null;
+  }
+
+  private usable(entry: TitleEntry): StoredCandidate[] {
+    const { index, config } = this.options;
+    return entry.candidates.filter((c) => (c.lane !== "youtube" || config.youtube.enabled) && !index.isBlocked(c));
+  }
+
+  private updateKey(entry: TitleEntry): void {
+    let key: string | null = null;
+    for (const candidate of this.usable(entry)) {
+      key = this.fileOf(candidate);
+      if (key) break;
+    }
+    if (entry.key === key) return;
+    entry.key = key;
+    this.options.index.changed();
+  }
+
+  /** What would have to be loaded for a title, `null` = nothing (more) to do. */
+  private missing(entry: TitleEntry): StoredCandidate | null {
+    const [best] = this.usable(entry);
+    return best && !this.fileOf(best) ? best : null;
+  }
+
+  private priorities(): Map<string, TrailerPriority> {
+    const result = new Map<string, TrailerPriority>();
+    for (const [id, { priority }] of this.wanted) {
+      const key = this.options.index.titles.get(id)?.key;
+      if (key && (result.get(key) ?? 4) >= priority) result.set(key, priority);
+    }
+    return result;
+  }
+
+  /** Deletes what nobody has seen for a while, and more if the budget or the drive demands it. */
+  private async sweep(): Promise<void> {
+    const { store, index } = this.options;
+    const settings = this.options.settings();
+    const referenced = new Set([...index.titles.values()].map((t) => t.key));
+    const oldest = this.now() - settings.retention_days * DAY_MS;
+    for (const [key, file] of [...store.entries()]) {
+      if (!referenced.has(key) && Math.max(file.created_at, file.last_served_at ?? 0) < oldest) await store.delete(key);
+    }
+    await this.evict((total) => total > settings.max_cache_gb * GB, -1);
+    this.free = await this.options.freeBytes();
+    const short = settings.min_free_gb * GB - (this.free ?? Number.POSITIVE_INFINITY);
+    if (short > 0) {
+      const target = store.totalBytes() - short;
+      await this.evict((total) => total > target, 1);
+      this.free = await this.options.freeBytes();
+    }
+    for (const entry of index.titles.values()) if (entry.key && !store.get(entry.key)) entry.key = null;
+  }
+
+  /**
+   * Deletes the least important files, longest unused first, while `needed`. Only files that matter less than
+   * `priority` are touched: otherwise two equally important trailers would push each other out for ever.
+   */
+  private async evict(needed: (totalBytes: number) => boolean, priority: number): Promise<void> {
+    const { store } = this.options;
+    if (!needed(store.totalBytes())) return;
+    const priorities = this.priorities();
+    const files = [...store.entries()]
+      .map(([key, file]) => ({
+        key,
+        priority: priorities.get(key) ?? 9,
+        used: Math.max(file.last_served_at ?? 0, file.created_at),
+        served: file.last_served_at ?? 0,
+      }))
+      .filter((f) => f.priority > priority && this.now() - f.served > RECENTLY_SERVED_MS)
+      .sort((a, b) => b.priority - a.priority || a.used - b.used);
+    for (const { key } of files) {
+      if (!needed(store.totalBytes())) return;
+      await store.delete(key);
+    }
+  }
+
+  private room(bytes: number): (totalBytes: number) => boolean {
+    const budget = this.options.settings().max_cache_gb * GB;
+    return (total) => total + (bytes || Math.min(EXPECTED_BYTES, budget / 4)) > budget;
+  }
+
+  // ---- pauses ------------------------------------------------------------------
+
+  private onState(): void {
+    const { active_app, media, gaming, vpn } = this.options.state.getState();
+    const settings = this.options.settings();
+    const active: Record<string, boolean> = {
+      gaming: gaming != null || active_app === "steam_game",
+      foreground_media: media.state === "playing" && media.source !== "ytmusic",
+      app: active_app !== "launcher",
+      vpn: vpn.connected && settings.pause_on_vpn,
+    };
+    let changed = false;
+    for (const reason of DELAYED) {
+      const until = this.pauses.get(reason);
+      if (active[reason] && until !== Number.POSITIVE_INFINITY) this.pauses.set(reason, Number.POSITIVE_INFINITY);
+      else if (!active[reason] && until === Number.POSITIVE_INFINITY) {
+        this.pauses.set(reason, this.now() + this.timings.resumeMs);
+      } else continue;
+      changed = true;
+    }
+    if (!changed) return;
+    this.abortPaused();
+    this.pump();
+  }
+
+  private reasons(): Reason[] {
+    const now = this.now();
+    const reasons = [...this.pauses].filter(([, until]) => until > now).map(([reason]) => reason);
+    const { min_free_gb } = this.options.settings();
+    if (this.free !== null && this.free < min_free_gb * GB) reasons.push("disk");
+    return reasons;
+  }
+
+  private abortPaused(): void {
+    const reasons = this.reasons();
+    if (reasons.includes("vpn")) this.jobs.get("youtube")?.abort();
+    const abort = (): void => {
+      for (const job of this.jobs.values()) job.abort();
+      this.toolsAbort?.abort();
+    };
+    if (reasons.some((r) => r === "gaming" || r === "foreground_media" || r === "manual")) abort();
+    else if (reasons.includes("app")) {
+      const { graceMs } = this.timings;
+      setTimeout(() => {
+        if (this.reasons().includes("app")) abort();
+      }, graceMs).unref();
+    }
+  }
+
+  // ---- work --------------------------------------------------------------------
+
+  private track(work: Promise<void>): void {
+    const done = work
+      .catch((e) => this.options.log?.warn(`[trailers] ${errMsg(e)}`))
+      .finally(() => this.running.delete(done));
+    this.running.add(done);
+  }
+
+  /** Starts whatever may start now. Cheap enough to be called after every change. */
+  private pump(): void {
+    if (!this.opened || this.stopped.signal.aborted) return;
+    this.pumpAgain = this.pumping;
+    if (this.pumping) return;
+    this.pumping = true;
+    const done = (): void => {
+      this.pumping = false;
+      this.publish();
+      if (this.pumpAgain) {
+        this.pump();
+        return;
+      }
+      if (this.pumpTimer) clearTimeout(this.pumpTimer);
+      const waits = TRAILER_LANES.map((lane) => this.lanes[lane].readyIn()).filter((ms) => ms > 0);
+      this.pumpTimer = setTimeout(() => this.pump(), Math.min(this.timings.pollMs, ...waits) + 10).unref();
+    };
+    this.track(this.startWork().finally(done));
+  }
+
+  private async startWork(): Promise<void> {
+    if (!this.enabled || this.wanted.size === 0) return;
+    this.free = await this.options.freeBytes();
+    const reasons = this.reasons();
+    if (reasons.some((r) => r !== "vpn")) return;
+    if (!this.resolving) this.track(this.resolveAll());
+    if (this.now() >= this.toolsDueAt && !this.toolsAbort) this.track(this.updateTools());
+    if (!this.toolsReady) return;
+    for (const lane of TRAILER_LANES) {
+      if (this.jobs.has(lane) || (lane === "youtube" && reasons.includes("vpn"))) continue;
+      if (this.lanes[lane].readyIn() > 0) continue;
+      if ((this.networkFailures.get(lane)?.restUntil ?? 0) > this.now()) continue;
+      const job = await this.nextJob(lane);
+      if (job && !this.stopped.signal.aborted) this.track(this.run(lane, job));
+    }
+  }
+
+  private *byImportance(): Generator<WantedTrailer> {
+    for (const id of [...this.focused].reverse()) {
+      const wanted = this.wanted.get(id);
+      if (wanted) yield { ...wanted, priority: 0 };
+    }
+    for (const wanted of this.wanted.values()) if (!this.focused.has(wanted.title.id)) yield wanted;
+  }
+
+  /** Looks for the videos of all titles, one after the other: the services limit how often they may be asked. */
+  private async resolveAll(): Promise<void> {
+    const { index } = this.options;
+    const next = (): WantedTrailer | undefined => {
+      if (this.stopped.signal.aborted || this.reasons().some((r) => r !== "vpn")) return undefined;
+      for (const wanted of this.byImportance()) {
+        const entry = index.titles.get(wanted.title.id);
+        if (entry && entry.resolve_at <= this.now()) return wanted;
+      }
+      return undefined;
+    };
+    this.resolving = true;
+    try {
+      for (let wanted = next(); wanted; wanted = next()) {
+        const entry = index.titles.get(wanted.title.id);
+        if (entry) await this.resolve(wanted, entry);
+        this.pump();
+      }
+    } finally {
+      this.resolving = false;
+    }
+  }
+
+  private async resolve({ title }: WantedTrailer, entry: TitleEntry): Promise<void> {
+    let again = RESOLVE_INCOMPLETE_MS;
+    try {
+      const { candidates, complete } = await this.options.resolver.resolve(title);
+      // Better the old result than none because a service is down.
+      if (complete || candidates.length > 0) entry.candidates = candidates;
+      if (complete) again = RESOLVE_AGAIN_MS;
+    } catch (e) {
+      this.options.log?.warn(`[trailers] looking for a trailer failed: ${errMsg(e)}`);
+    }
+    entry.resolve_at = this.now() + again;
+    this.updateKey(entry);
+    this.options.index.changed();
+  }
+
+  private async updateTools(): Promise<void> {
+    const { tools } = this.options;
+    this.toolsDueAt = Number.POSITIVE_INFINITY;
+    if (!tools) return;
+    const abort = new AbortController();
+    this.toolsAbort = abort;
+    const ok = await tools(abort.signal).catch(() => false);
+    this.toolsAbort = null;
+    if (!ok) {
+      // After an interruption by a game it goes on as soon as possible.
+      this.toolsDueAt = abort.signal.aborted ? 0 : this.now() + TOOLS_RETRY_MS;
+    }
+    if (ok) {
+      for (const lane of TRAILER_LANES) {
+        if (this.lanes[lane].status().reason !== "TOOL_MISSING") continue;
+        this.lanes[lane].reset();
+        this.saveLane(lane);
+      }
+    }
+    // Without a complete set the lanes find out themselves what still works.
+    if (ok || !abort.signal.aborted) this.toolsReady = true;
+    this.pump();
+  }
+
+  private async nextJob(lane: TrailerLaneId): Promise<Job | null> {
+    const { index, store, idle } = this.options;
+    const settings = this.options.settings();
+    const calm = idle();
+    const freeShare = 1 - store.totalBytes() / (settings.max_cache_gb * GB);
+    for (const wanted of this.byImportance()) {
+      const { title, priority } = wanted;
+      const entry = index.titles.get(title.id);
+      if (!entry || entry.retry_at > this.now()) continue;
+      if (this.laterTitles.has(title.id) && !calm) continue;
+      if (priority === 4 && !(calm && freeShare > STOCK_MIN_FREE_SHARE)) break;
+      const candidate = this.missing(entry);
+      if (candidate?.lane !== lane) continue;
+      const full = this.room(entry.bytes);
+      await this.evict(full, priority);
+      if (full(store.totalBytes())) continue;
+      return { wanted, entry, candidate };
+    }
+    return null;
+  }
+
+  private async run(lane: TrailerLaneId, { wanted, entry, candidate }: Job): Promise<void> {
+    const { index, pipeline, resolver } = this.options;
+    const { id } = wanted.title;
+    const abort = new AbortController();
+    this.jobs.set(lane, abort);
+    this.lanes[lane].started();
+    this.saveLane(lane);
+    this.publish();
+    let code: TrailerErrorCode | null = null;
+    try {
+      const { file } = await pipeline.load(resolver.prepare(candidate, wanted.title), abort.signal);
+      Object.assign(entry, { bytes: file.bytes, failures: 0, retry_at: 0 });
+      this.laterTitles.delete(id);
+      this.focused.delete(id);
+    } catch (e) {
+      code = e instanceof TrailerError ? e.code : "FAILED";
+      this.failed(id, entry, candidate, code);
+    } finally {
+      this.jobs.delete(lane);
+    }
+    if (this.lanes[lane].finished(code)) {
+      const { until } = this.lanes[lane].status();
+      this.options.log?.warn(`[trailers] ${lane} is paused until ${until} (${code})`);
+    }
+    const network = this.networkFailures.get(lane)?.count ?? 0;
+    if (code === "NETWORK") {
+      const count = network + 1;
+      const restUntil = count >= NETWORK_FAILURES ? this.now() + NETWORK_REST_MS : 0;
+      this.networkFailures.set(lane, { count, restUntil });
+    } else if (code !== "ABORTED") this.networkFailures.delete(lane);
+    this.saveLane(lane);
+    const before = entry.key;
+    // Several titles can share a video.
+    for (const other of index.titles.values()) {
+      if (other.candidates.some((c) => c.lane === lane && c.ref === candidate.ref)) this.updateKey(other);
+    }
+    index.changed();
+    if (entry.key !== before) this.emit("ready", id);
+    this.pump();
+  }
+
+  private failed(id: string, entry: TitleEntry, candidate: StoredCandidate, code: TrailerErrorCode): void {
+    const now = this.now();
+    const block = BLOCK_MS[code];
+    if (block !== undefined) {
+      this.options.index.block(candidate, block);
+      return;
+    }
+    switch (code) {
+      case "NETWORK":
+        entry.failures += 1;
+        entry.retry_at = now + Math.min(NETWORK_BACKOFF_MS * 2 ** (entry.failures - 1), DAY_MS);
+        break;
+      case "BOT_CHECK":
+      case "RATE_LIMIT":
+        // The next attempt should not depend on this one video.
+        entry.retry_at = now + HOUR_MS;
+        break;
+      case "ENCODE_LATER":
+        this.laterTitles.add(id);
+        break;
+    }
+  }
+
+  private saveLane(lane: TrailerLaneId): void {
+    this.options.store.setLaneState(lane, this.lanes[lane].snapshot());
+  }
+
+  // ---- status ------------------------------------------------------------------
+
+  private counts(): { entries: number; ready: number; queued: number; failed: number } {
+    const counts = { entries: this.options.store.entries().size, ready: 0, queued: 0, failed: 0 };
+    if (!this.opened) return counts;
+    for (const id of this.wanted.keys()) {
+      const entry = this.options.index.titles.get(id);
+      if (!entry) continue;
+      if (entry.key) counts.ready += 1;
+      else if (entry.resolve_at === 0 || this.missing(entry)) counts.queued += 1;
+      else counts.failed += 1;
+    }
+    return counts;
+  }
+
+  /** Bundled: every change is sent to all clients. */
+  private publish(): void {
+    if (this.stopped.signal.aborted) return;
+    this.publishTimer ??= setTimeout(() => {
+      this.publishTimer = null;
+      this.options.state.setTrailers(this.status());
+    }, this.timings.publishMs).unref();
+  }
+}

@@ -203,6 +203,18 @@ media:
     server_url: "http://192.168.1.10:8096"
 ```
 
+### Trailer
+
+Die native Windows-Version lädt Trailer für die Karten des Dashboards im Hintergrund in `cache/trailers/` (Standard:
+höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spielen, Wiedergabe und anderen Apps.
+
+- **Quellen:** Trailer-Dateien aus Jellyfin, der Steam-Store und YouTube. Ohne Schlüssel kennt QouchPotato nur die
+  YouTube-Links, die Jellyfin selbst mitliefert; mehr finden TMDB, KinoCheck und IGDB (`metadata:`).
+- **YouTube:** Das Herunterladen widerspricht den Nutzungsbedingungen von YouTube. `trailers.youtube.enabled: false`
+  schaltet nur diese Quelle ab, `trailers.enabled: false` alle.
+- **Werkzeuge:** ffmpeg, yt-dlp und deno (rund 190 MB) werden beim ersten Bedarf aus den GitHub-Releases der Projekte
+  geladen und geprüft; `trailers.tools.auto_install: false` verhindert das.
+
 ## Bedienung
 
 **LG SIMPLINK (Farbtasten der TV-Fernbedienung)** – Standardbelegung:

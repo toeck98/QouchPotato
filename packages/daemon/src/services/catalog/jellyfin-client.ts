@@ -92,6 +92,9 @@ export interface JellyfinItem {
   ParentLogoItemId?: string;
   ParentLogoImageTag?: string;
   SeriesPrimaryImageTag?: string;
+  ProviderIds?: Record<string, string>;
+  RemoteTrailers?: { Url?: string; Name?: string }[];
+  LocalTrailerCount?: number;
   UserData?: JellyfinUserData;
 }
 
@@ -400,8 +403,24 @@ export class JellyfinClient {
   }
 
   /** `null` if the item does not exist or the user may not see it. */
-  async getItemDetail(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
-    const query = { fields: "Overview,Genres,MediaStreams,MediaSources,People,ImageBlurHashes" };
+  getItemDetail(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
+    const fields = "Overview,Genres,MediaStreams,MediaSources,People,ImageBlurHashes";
+    return this.getItem(itemId, userId, token, deviceId, fields);
+  }
+
+  /** What is needed to find the trailers of an item. */
+  getTrailerInfo(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
+    return this.getItem(itemId, userId, token, deviceId, "ProviderIds,RemoteTrailers,LocalTrailerCount");
+  }
+
+  private async getItem(
+    itemId: string,
+    userId: string,
+    token: string,
+    deviceId: string,
+    fields: string,
+  ): Promise<JellyfinItem | null> {
+    const query = { fields };
     try {
       const body = await this.withFallback(
         () => this.request(`/Items/${enc(itemId)}`, { deviceId, token, query: { userId, ...query } }),

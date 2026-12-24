@@ -4,6 +4,7 @@ import type {
   ProfilesState,
   SteamAccountSummary,
   SteamSwitchState,
+  TrailerSyncState,
   UpdateStatusDto,
 } from "@qouchpotato/protocol";
 import type {
@@ -255,7 +256,12 @@ export class StateStore {
     return this.setOptionalBlock("steam_switch", value);
   }
 
-  private setOptionalBlock<K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch">(
+  /** Replaces the status of the trailer downloads (`state.trailers`). */
+  setTrailers(value: TrailerSyncState): StateDiff | null {
+    return this.setOptionalBlock("trailers", value);
+  }
+
+  private setOptionalBlock<K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch" | "trailers">(
     key: K,
     value: Exclude<SystemState[K], undefined>,
   ): StateDiff | null {

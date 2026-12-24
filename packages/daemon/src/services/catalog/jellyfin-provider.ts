@@ -516,7 +516,10 @@ export class JellyfinProvider implements CatalogProvider {
       actions: progress > 0 ? ["resume", "restart", "details"] : ["play", "details"],
       accounts: owners.map(badgeOf),
       // E36: no trailers only if every account of the card turned them off.
-      meta: { trailers_enabled: String(owners.some((o) => o.account.trailers_enabled)) },
+      meta: {
+        trailers_enabled: String(owners.some((o) => o.account.trailers_enabled)),
+        ...(episode && item.SeriesId ? { series_id: item.SeriesId } : {}),
+      },
     };
   }
 }

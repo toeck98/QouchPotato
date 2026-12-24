@@ -25,8 +25,8 @@ weder Spiele noch laufende Wiedergabe beeinträchtigen.
 5. **VPN-Pause:** Downloads laufen nicht, solange das VPN verbunden ist oder wechselt (Konflikte mit Geo-Routing und
    Bandbreite). Sie werden nach dem Trennen nachgeholt.
 6. **Circuit Breaker:** Nach N aufeinanderfolgenden Fehlern (Netz, Rate-Limit, Extraktor-Änderungen) wird der
-   Downloader für eine Abkühlzeit abgeschaltet; die UI zeigt dann ohne Trailer an. Ein Neustart des Daemons setzt den
-   Breaker zurück.
+   Downloader für eine Abkühlzeit abgeschaltet; die UI zeigt dann ohne Trailer an. Der Zustand
+   übersteht einen Neustart des Daemons, sonst ließen sich die Grenzen damit umgehen.
 7. **Ressourcen-Schonung:** Downloads und Transkodierungen laufen nur im Leerlauf (Launcher im Vordergrund, keine
    Wiedergabe, keine Gaming-App) und mit niedriger Priorität.
 
@@ -58,6 +58,17 @@ weder Spiele noch laufende Wiedergabe beeinträchtigen.
   lässt sich ohne Neukodierung in MP4 übernehmen: 107 MB für 150 s Laufzeit, zusammen mit der Lautheit in etwa 15 s.
 - Für die Lautheit genügt eine Messung (`loudnorm`) und eine feste Verstärkung (`volume`). Das entspricht dem linearen
   Modus von `loudnorm`, fällt aber nie auf die dynamische Regelung zurück.
+
+## Reihenfolge und Aufräumen
+
+- Reihenfolge: fokussierte Karte, die ersten drei Karten jeder Zeile der Startseite, ihr Rest, die anderen Bereiche,
+  zuletzt Vorrat für gerade nicht angezeigte Konten (nur wenn niemand da ist und mindestens 20 % des Budgets frei sind).
+  Innerhalb einer Stufe kommen die Konten abwechselnd dran.
+- Gelöscht wird, was 14 Tage auf keiner Seite mehr stand. Gezählt wird bis zur letzten Antwort des Servers: Ein lange
+  ausgeschalteter Jellyfin-Server leert den Cache nicht.
+- Das Budget ist eine harte Grenze. Für einen neuen Trailer weichen nur weniger wichtige, sonst würden sich gleich
+  wichtige immer wieder gegenseitig verdrängen und neu geladen.
+- Dateien aus früheren Einstellungen (Auflösung, Lautheit) bleiben, solange sie abspielbar sind.
 
 ## Verworfene Alternativen (vorläufig)
 
