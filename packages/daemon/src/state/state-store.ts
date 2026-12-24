@@ -1,6 +1,7 @@
 import type {
   ActivityState,
   GamingState,
+  PreviewState,
   ProfilesState,
   SteamAccountSummary,
   SteamSwitchState,
@@ -261,10 +262,14 @@ export class StateStore {
     return this.setOptionalBlock("trailers", value);
   }
 
-  private setOptionalBlock<K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch" | "trailers">(
-    key: K,
-    value: Exclude<SystemState[K], undefined>,
-  ): StateDiff | null {
+  /** Replaces the trailer preview of the launcher (`state.preview`). */
+  setPreview(value: PreviewState): StateDiff | null {
+    return this.setOptionalBlock("preview", value);
+  }
+
+  private setOptionalBlock<
+    K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch" | "trailers" | "preview",
+  >(key: K, value: Exclude<SystemState[K], undefined>): StateDiff | null {
     if (valuesEqual(this.state[key], value)) return null;
     const previous = this.state;
     this.state = deepFreeze({ ...previous, [key]: clone(value) } as SystemState);

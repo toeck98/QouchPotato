@@ -1,0 +1,78 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type DaemonClient, reportPreview, type Settings } from "@qouchpotato/ui-core";
+import type { TrailerSession, TrailerStatus } from "./TrailerLayer";
+import type { SystemState } from "./types";
+
+export interface Trailers {
+  /** For the page on screen; `null` = no trailers now. */
+  session: TrailerSession | null;
+  status: TrailerStatus | null;
+  sound: boolean;
+  /** Switches the sound of the running trailer; `false`: there is none, or it is silent anyway. */
+  toggleSound: () => boolean;
+}
+
+const usePageVisible = (): boolean => {
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const update = (): void => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  return visible;
+};
+
+/**
+ * Trailers of the launcher as a whole: whether they may run, and the sound, which stays switched on from card to card
+ * until an app starts.
+ */
+export function useTrailerSession(options: {
+  client: DaemonClient;
+  settings: Settings | null;
+  state: SystemState | null;
+  /** Something covers the cards. */
+  covered: boolean;
+}): Trailers {
+  const { client, settings, state, covered } = options;
+  const trailers = settings?.trailers;
+  const startMuted = trailers?.start_muted ?? true;
+  const debounceMs = trailers?.debounce_ms ?? 800;
+  const visible = usePageVisible();
+  const inFront = visible && state?.active_app === "launcher";
+  // Older daemons do not report the feature and have no route for it.
+  const available = trailers?.enabled === true && state?.trailers !== undefined && state.trailers.phase !== "disabled";
+
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!inFront) setWanted(null);
+  }, [inFront]);
+  const sound = wanted ?? !startMuted;
+
+  const [status, setStatus] = useState<TrailerStatus | null>(null);
+  const session = useMemo<TrailerSession | null>(
+    () => (available && inFront && !covered ? { client, debounceMs, sound, onStatus: setStatus } : null),
+    [available, inFront, covered, client, debounceMs, sound],
+  );
+
+  const phase = status?.phase ?? "idle";
+  const itemId = phase === "idle" ? null : (status?.itemId ?? null);
+  const muted = !(sound && status?.hasAudio === true);
+  const reported = useRef("");
+  useEffect(() => {
+    const report = { phase, item_id: itemId, muted: phase === "idle" || muted };
+    const text = JSON.stringify(report);
+    if (text === reported.current || (reported.current === "" && phase === "idle")) return;
+    reported.current = text;
+    reportPreview(client, report);
+  }, [client, phase, itemId, muted]);
+
+  const live = useRef({ sound, status });
+  live.current = { sound, status };
+  const toggleSound = useCallback((): boolean => {
+    const { status: now, sound: on } = live.current;
+    if (now?.phase !== "playing" || !now.hasAudio) return false;
+    setWanted(!on);
+    return true;
+  }, []);
+  return { session, status, sound, toggleSound };
+}

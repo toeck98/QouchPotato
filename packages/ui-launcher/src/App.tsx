@@ -36,7 +36,9 @@ import type { SystemState } from "./types";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateOverlay } from "./UpdateOverlay";
 import { ERROR_CLEAR_MS, useDaemon } from "./useDaemon";
+import { releaseMedia } from "./trailer-player";
 import { useGamepadNavigation } from "./useGamepadNavigation";
+import { useTrailerSession } from "./useTrailerSession";
 import { OledProtection } from "./useOledProtection";
 import { focusLater, type OverlayRoute, useRouter } from "./useRouter";
 
@@ -49,10 +51,9 @@ export { PAIR_QR_TIMEOUT_MS, remoteQrUrl } from "./PairPhoneOverlay";
 export function releasePreviews(root: ParentNode = document): number {
   let paused = 0;
   for (const media of root.querySelectorAll<HTMLMediaElement>("video, audio")) {
-    if (media.paused) continue;
     try {
-      media.pause();
-      paused++;
+      if (!media.paused) paused++;
+      releaseMedia(media);
     } catch {
       /* a media element that cannot pause must not block the app launch */
     }
@@ -240,6 +241,27 @@ export default function App() {
   const modal = steamAsk !== null || steamProgress !== null;
   live.current = { state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates, modal };
 
+  const details = overlay?.name === "details";
+  const trailers = useTrailerSession({
+    client,
+    settings: settings.settings,
+    state,
+    covered: modal || pairOpen || pickerOpen || (overlay !== null && !details) || page.name === "settings",
+  });
+  const { toggleSound, sound: trailerOn } = trailers;
+  const trailerPlays = trailers.status?.phase === "playing" && trailers.status.hasAudio;
+  const musicPlays = state?.media?.state === "playing";
+  /** `false`: no trailer with sound is playing. Until the audio arbiter exists, music has priority. */
+  const switchTrailerSound = useCallback((): boolean => {
+    if (!trailerPlays || !musicPlays || trailerOn) return toggleSound();
+    setMessage({ kind: "notice", text: "Es läuft gerade Musik. Halte sie an, um den Trailer mit Ton zu sehen." });
+    return true;
+  }, [musicPlays, trailerOn, trailerPlays, toggleSound]);
+  const trailerSound = useMemo(
+    () => (trailerPlays ? { on: trailerOn, toggle: () => void switchTrailerSound() } : undefined),
+    [trailerPlays, trailerOn, switchTrailerSound],
+  );
+
   // Leaving a page with its own update state: re-read it so the banner reflects a check / install done there.
   const previousPage = useRef(page.name);
   useEffect(() => {
@@ -401,7 +423,7 @@ export default function App() {
     else live.current.daemon.launchApp(app);
   }, []);
 
-  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent, openPicker };
+  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent, openPicker, switchTrailerSound };
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const toggleQuickSettings = useCallback(() => handlersRef.current.togglePanel("quick"), []);
@@ -427,6 +449,10 @@ export default function App() {
         case "F4":
           e.preventDefault();
           h.togglePanel("quick");
+          break;
+        case "m":
+        case "M":
+          if (!e.repeat && h.switchTrailerSound()) e.preventDefault();
           break;
         case "MediaPlayPause":
           if (!e.repeat && h.playCurrent()) e.preventDefault();
@@ -492,6 +518,8 @@ export default function App() {
             accounts={state?.profiles?.jellyfin_accounts}
             profile={accountFilter}
             onProfileChange={setAccountFilter}
+            trailers={details ? null : trailers.session}
+            trailerSound={trailerSound}
           />
         )}
 
@@ -509,7 +537,15 @@ export default function App() {
         )}
 
         {overlay?.name === "details" && (
-          <DetailsPage key={overlay.item.id} item={overlay.item} client={client} onPlay={play} onClose={goBack} />
+          <DetailsPage
+            key={overlay.item.id}
+            item={overlay.item}
+            client={client}
+            onPlay={play}
+            onClose={goBack}
+            trailers={trailers.session}
+            trailerSound={trailerSound}
+          />
         )}
         {overlay?.name === "bluetooth" && (
           <BluetoothPage

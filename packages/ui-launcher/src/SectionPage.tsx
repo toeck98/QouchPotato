@@ -14,8 +14,9 @@ import { BackdropStage } from "./BackdropStage";
 import { CatalogRow, rowHeight } from "./CatalogRow";
 import { backdropOf, CARD_SIZE, rowKeyOf } from "./catalog-ui";
 import { Focusable } from "./Focusable";
-import { HeroInfo, type PlayHandler } from "./HeroInfo";
+import { HeroInfo, type PlayHandler, type TrailerSound } from "./HeroInfo";
 import type { SettingsTab } from "./SettingsPage";
+import { TrailerLayer, type TrailerSession } from "./TrailerLayer";
 import type { AppId } from "./types";
 
 /** Distance between two rows (rem). */
@@ -115,6 +116,8 @@ export interface SectionPageProps {
   /** Account of the active chip (`null`: „Alle“). */
   profile?: string | null;
   onProfileChange?: (id: string | null) => void;
+  trailers?: TrailerSession | null;
+  trailerSound?: TrailerSound | undefined;
 }
 
 /** Sections Jellyfin contributes to. */
@@ -139,6 +142,8 @@ export const SectionPage = memo(function SectionPage({
   accounts,
   profile = null,
   onProfileChange,
+  trailers = null,
+  trailerSound,
 }: SectionPageProps) {
   const chips = ACCOUNT_SECTIONS.has(section) && accounts !== undefined && accounts.length > 0;
   // A removed account must not keep filtering.
@@ -193,7 +198,9 @@ export const SectionPage = memo(function SectionPage({
 
   return (
     <FocusContext.Provider value={focusKey}>
-      <BackdropStage image={backdropOf(item)} />
+      <BackdropStage image={backdropOf(item)}>
+        {trailers && <TrailerLayer itemId={item?.id ?? null} session={trailers} />}
+      </BackdropStage>
       <main ref={ref} aria-busy={loading} className="relative z-10 flex min-h-0 flex-1 flex-col">
         {chips && (
           <AccountChips
@@ -208,7 +215,7 @@ export const SectionPage = memo(function SectionPage({
         )}
         {hasRows && (
           <div className="qp-page-x flex h-[23rem] shrink-0 flex-col justify-end pb-[1rem]">
-            {item && <HeroInfo item={item} onPlay={onPlay} onDetails={onDetails} />}
+            {item && <HeroInfo item={item} onPlay={onPlay} onDetails={onDetails} trailerSound={trailerSound} />}
           </div>
         )}
         {(home || hasRows) && (

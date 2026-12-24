@@ -481,6 +481,38 @@
               ],
               "type": "object"
             },
+            "preview": {
+              "properties": {
+                "item_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "muted": {
+                  "type": "boolean"
+                },
+                "phase": {
+                  "enum": [
+                    "idle",
+                    "loading",
+                    "playing",
+                    "cinema"
+                  ],
+                  "type": "string"
+                },
+                "since": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "item_id",
+                "muted",
+                "since"
+              ],
+              "type": "object"
+            },
             "profiles": {
               "properties": {
                 "jellyfin_accounts": {
@@ -1566,6 +1598,38 @@
                 "duration_sec",
                 "position_at",
                 "playback_rate"
+              ],
+              "type": "object"
+            },
+            "preview": {
+              "properties": {
+                "item_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "muted": {
+                  "type": "boolean"
+                },
+                "phase": {
+                  "enum": [
+                    "idle",
+                    "loading",
+                    "playing",
+                    "cinema"
+                  ],
+                  "type": "string"
+                },
+                "since": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "item_id",
+                "muted",
+                "since"
               ],
               "type": "object"
             },

@@ -21,7 +21,7 @@ export function readGamepadDirection(gp: Gamepad): Direction | null {
   return ay > 0 ? "down" : "up";
 }
 
-function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlayPause"): void {
+function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlayPause" | "m"): void {
   const target = document.activeElement instanceof HTMLElement ? document.activeElement : window;
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 }
@@ -29,7 +29,7 @@ function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlayPause"): void 
 /**
  * Enables 10-Foot Launcher navigation with any standard Bluetooth/USB gamepad
  * (Xbox, PlayStation DualSense/DualShock, 8BitDo, etc.) via the Web Gamepad API: A confirms, B goes back,
- * X plays the focused title (like PLAY_PAUSE on the remote).
+ * X plays the focused title (like PLAY_PAUSE on the remote), Y switches the sound of its trailer.
  */
 export function useGamepadNavigation(enabled = true): void {
   useEffect(() => {
@@ -43,6 +43,7 @@ export function useGamepadNavigation(enabled = true): void {
     let confirmHeld = false;
     let backHeld = false;
     let playHeld = false;
+    let soundHeld = false;
 
     const tick = (now: number): void => {
       const pads = navigator.getGamepads();
@@ -50,6 +51,7 @@ export function useGamepadNavigation(enabled = true): void {
       let confirmPressed = false;
       let backPressed = false;
       let playPressed = false;
+      let soundPressed = false;
 
       for (const gp of pads) {
         if (!gp || !gp.connected) continue;
@@ -57,6 +59,7 @@ export function useGamepadNavigation(enabled = true): void {
         if (gp.buttons[0]?.pressed) confirmPressed = true;
         if (gp.buttons[1]?.pressed) backPressed = true;
         if (gp.buttons[2]?.pressed) playPressed = true;
+        if (gp.buttons[3]?.pressed) soundPressed = true;
       }
 
       if (dir !== lastDir) {
@@ -78,6 +81,9 @@ export function useGamepadNavigation(enabled = true): void {
 
       if (playPressed && !playHeld) dispatchSyntheticKey("MediaPlayPause");
       playHeld = playPressed;
+
+      if (soundPressed && !soundHeld) dispatchSyntheticKey("m");
+      soundHeld = soundPressed;
 
       rafId = window.requestAnimationFrame(tick);
     };

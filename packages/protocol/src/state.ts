@@ -176,6 +176,18 @@ export interface TrailerSyncState {
   disk_budget_mb: number;
 }
 
+export const PREVIEW_PHASES = ["idle", "loading", "playing", "cinema"] as const;
+export type PreviewPhase = (typeof PREVIEW_PHASES)[number];
+
+/** Trailer behind the focused card, as reported by the launcher. */
+export interface PreviewState {
+  phase: PreviewPhase;
+  item_id: string | null;
+  muted: boolean;
+  /** Start of the phase. */
+  since: string;
+}
+
 /** State document as accepted by clients (tolerant towards older daemons). */
 export interface SystemState {
   active_app: AppId;
@@ -199,6 +211,8 @@ export interface SystemState {
   steam_switch?: SteamSwitchState | null;
   /** Absent in simulate mode and on older daemons. */
   trailers?: TrailerSyncState;
+  /** Absent until the launcher played a trailer and on older daemons. */
+  preview?: PreviewState;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -304,6 +318,13 @@ export const trailerSyncStateSchema = z.object({
   disk_budget_mb: wholeNumber,
 });
 
+export const previewStateSchema = z.object({
+  phase: z.enum(PREVIEW_PHASES),
+  item_id: nullableString,
+  muted: z.boolean(),
+  since: z.string(),
+});
+
 export const activityStateSchema = z.object({ manual_inhibitor: z.boolean() });
 
 const vpnBase = {
@@ -344,6 +365,7 @@ export const systemStateSchema = z.object({
   gaming: gamingStateSchema.nullable().optional(),
   steam_switch: steamSwitchStateSchema.nullable().optional(),
   trailers: trailerSyncStateSchema.optional(),
+  preview: previewStateSchema.optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

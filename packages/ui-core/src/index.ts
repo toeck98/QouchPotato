@@ -27,6 +27,7 @@ export * from "./pairing.js";
 export * from "./state-helpers.js";
 export * from "./react.js";
 export * from "./updates.js";
+export * from "./trailers.js";
 export * from "./settings.js";
 export * from "./catalog.js";
 export * from "./catalog-format.js";
