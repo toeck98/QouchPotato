@@ -39,6 +39,8 @@ namespace Qp.Common.Json;
 [JsonSerializable(typeof(BrokerResponse))]
 [JsonSerializable(typeof(BrokerServiceStatus))]
 [JsonSerializable(typeof(BrokerUpdateApplyResult))]
+[JsonSerializable(typeof(BrokerVpnStatus))]
+[JsonSerializable(typeof(BrokerFirewallStatus))]
 // Updater
 [JsonSerializable(typeof(UpdateStatusReport))]
 [JsonSerializable(typeof(UpdateStatusFile))]

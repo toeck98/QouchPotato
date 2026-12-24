@@ -110,6 +110,25 @@ public sealed class BrokerUpdateApplyResult
     public int UpdaterPid { get; set; }
 }
 
+/// <summary>Result of <c>vpn_connect</c>, <c>vpn_disconnect</c> and <c>vpn_status</c>.</summary>
+public sealed class BrokerVpnStatus
+{
+    public bool Connected { get; set; }
+
+    /// <summary>Profile of the running tunnel.</summary>
+    public string? Profile { get; set; }
+}
+
+/// <summary>Result of <c>firewall_status</c>: which rules of the installer are active.</summary>
+public sealed class BrokerFirewallStatus
+{
+    /// <summary>TCP 8080: phone and Home Assistant.</summary>
+    public bool Api { get; set; }
+
+    /// <summary>UDP 5353: Home Assistant finds the appliance by itself.</summary>
+    public bool Discovery { get; set; }
+}
+
 public sealed class BrokerResponse
 {
     public long? Id { get; set; }
@@ -132,6 +151,7 @@ public sealed class BrokerServiceStatus
 
     public long UptimeSeconds { get; set; }
 
+    /// <summary>Commands that work on this computer, not everything the protocol knows.</summary>
     public IReadOnlyList<string> Commands { get; set; } = [];
 }
 

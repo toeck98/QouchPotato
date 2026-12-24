@@ -18,22 +18,28 @@ public interface IBrokerCommandHandler
 }
 
 /// <summary>
-/// Default handler: <c>service_status</c> reports the broker itself; <c>update_apply</c> is delegated to the
-/// optional <see cref="IUpdateApplyService"/> (copies <c>qp-updater.exe</c> into protected staging and starts it
-/// detached); the other privileged operations (VPN tunnel service, firewall inspection) answer
-/// <c>not_supported</c> until their dedicated, argv-only implementations land. Nothing here can execute an
-/// arbitrary program.
+/// Default handler: <c>service_status</c> reports the broker itself, everything else is delegated to one service per
+/// privilege. A command without its service answers <c>not_supported</c> and is missing from the reported commands.
+/// Nothing here can execute an arbitrary program.
 /// </summary>
 public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
 {
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
     private readonly string _mode;
     private readonly IUpdateApplyService? _updates;
+    private readonly IVpnTunnelService? _vpn;
+    private readonly Func<BrokerFirewallStatus>? _firewall;
 
-    public DefaultBrokerCommandHandler(string mode = "console", IUpdateApplyService? updates = null)
+    public DefaultBrokerCommandHandler(
+        string mode = "console",
+        IUpdateApplyService? updates = null,
+        IVpnTunnelService? vpn = null,
+        Func<BrokerFirewallStatus>? firewall = null)
     {
         _mode = mode;
         _updates = updates;
+        _vpn = vpn;
+        _firewall = firewall;
     }
 
     public static string Version { get; } =
@@ -44,28 +50,53 @@ public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
     public Task<JsonElement> HandleAsync(ValidatedBrokerCommand command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        if (command.Kind == BrokerCommandKind.ServiceStatus)
+        return Task.FromResult(command.Kind switch
         {
-            var status = new BrokerServiceStatus
-            {
-                Service = BrokerServer.ServiceName,
-                Version = Version,
-                Mode = _mode,
-                UptimeSeconds = (long)_uptime.Elapsed.TotalSeconds,
-                Commands = BrokerCommands.All,
-            };
-            return Task.FromResult(JsonSerializer.SerializeToElement(status, QpJsonContext.Default.BrokerServiceStatus));
+            BrokerCommandKind.ServiceStatus => JsonSerializer.SerializeToElement(
+                new BrokerServiceStatus
+                {
+                    Service = BrokerServer.ServiceName,
+                    Version = Version,
+                    Mode = _mode,
+                    UptimeSeconds = (long)_uptime.Elapsed.TotalSeconds,
+                    Commands = SupportedCommands(),
+                },
+                QpJsonContext.Default.BrokerServiceStatus),
+            BrokerCommandKind.UpdateApply when _updates is not null
+                && command.Version is { } version && command.Pid is { } pid => JsonSerializer.SerializeToElement(
+                    _updates.Apply(version, pid), QpJsonContext.Default.BrokerUpdateApplyResult),
+            BrokerCommandKind.VpnConnect when _vpn is not null && command.Profile is { } profile => Vpn(_vpn.Connect(profile)),
+            BrokerCommandKind.VpnDisconnect when _vpn is not null => Vpn(_vpn.Disconnect()),
+            BrokerCommandKind.VpnStatus when _vpn is not null => Vpn(_vpn.Status()),
+            BrokerCommandKind.FirewallStatus when _firewall is not null => JsonSerializer.SerializeToElement(
+                _firewall(), QpJsonContext.Default.BrokerFirewallStatus),
+            _ => throw RpcException.NotSupported(
+                $"Broker command '{BrokerCommands.ToWire(command.Kind)}' is not available."),
+        });
+    }
+
+    private static JsonElement Vpn(BrokerVpnStatus status) =>
+        JsonSerializer.SerializeToElement(status, QpJsonContext.Default.BrokerVpnStatus);
+
+    private List<string> SupportedCommands()
+    {
+        List<string> commands = [BrokerCommands.ServiceStatus];
+        if (_vpn is { IsSupported: true })
+        {
+            commands.AddRange([BrokerCommands.VpnConnect, BrokerCommands.VpnDisconnect, BrokerCommands.VpnStatus]);
         }
 
-        if (command.Kind == BrokerCommandKind.UpdateApply && _updates is not null
-            && command.Version is { } version && command.Pid is { } pid)
+        if (_firewall is not null)
         {
-            var result = _updates.Apply(version, pid);
-            return Task.FromResult(JsonSerializer.SerializeToElement(result, QpJsonContext.Default.BrokerUpdateApplyResult));
+            commands.Add(BrokerCommands.FirewallStatus);
         }
 
-        throw RpcException.NotSupported(
-            $"Broker command '{BrokerCommands.ToWire(command.Kind)}' is not implemented in this build.");
+        if (_updates is not null)
+        {
+            commands.Add(BrokerCommands.UpdateApply);
+        }
+
+        return commands;
     }
 }
 
