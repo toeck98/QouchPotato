@@ -1,6 +1,7 @@
 import type {
   ActivityState,
   GamingState,
+  MusicState,
   AmbientState,
   PreviewState,
   ProfilesState,
@@ -273,8 +274,22 @@ export class StateStore {
     return this.setOptionalBlock("ambient", value);
   }
 
+  /** Replaces the state of the background music (`state.music`). */
+  setMusic(value: MusicState): StateDiff | null {
+    return this.setOptionalBlock("music", value);
+  }
+
   private setOptionalBlock<
-    K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch" | "trailers" | "preview" | "ambient",
+    K extends
+      | "updates"
+      | "activity"
+      | "profiles"
+      | "gaming"
+      | "steam_switch"
+      | "trailers"
+      | "preview"
+      | "ambient"
+      | "music",
   >(key: K, value: Exclude<SystemState[K], undefined>): StateDiff | null {
     if (valuesEqual(this.state[key], value)) return null;
     const previous = this.state;

@@ -13,7 +13,7 @@ QouchPotato selbst steht unter der [MIT-Lizenz](LICENSE) (Copyright (c) 2026 toe
   Projekte in das Datenverzeichnis. Sie sind nicht Teil des Release-Bundles und laufen als externe Prozesse.
   Abschaltbar mit `trailers.tools.auto_install: false`.
 - Dasselbe wie für `mpv` gilt für Microsoft Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC/`cec-client`,
-  Hyperion.NG und HyperHDR: Sie werden nicht verteilt, sondern vom Anwender installiert.
+  Hyperion.NG, HyperHDR und Pear Desktop: Sie werden nicht verteilt, sondern vom Anwender installiert.
 - Die Weboberflächen (`ui-launcher`, `ui-remote`) werden mit Vite gebündelt; die Laufzeit-Bibliotheken sind unten
   aufgeführt. Entwicklungswerkzeuge (TypeScript, Vitest, Vite, …) gehören nicht zum Release-Bundle.
 

@@ -58,6 +58,8 @@ export const API_PERMISSIONS = [
   "trailers",
   /** see the Immich albums and choose those of the slideshow (connecting the server is master-only) */
   "photos",
+  /** control the background music, change its favourites (connecting the app is master-only) */
+  "music",
   /** start pairing, list and revoke devices */
   "pairing.manage",
 ] as const;
@@ -82,6 +84,7 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | activity          |   ✓    |   ✓    | ✓  |
  * | trailers          |   ✓    |   ✓    | ✓  |
  * | photos            |   ✓    |   ✓    |    |
+ * | music             |   ✓    |   ✓    | ✓  |
  * | pairing.manage    |   ✓    |        |    |
  *
  * `device` keeps `power` because the phone remote's TV on/standby and PC power buttons are core remote functions
@@ -106,6 +109,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "activity",
     "trailers",
     "photos",
+    "music",
   ]),
   ha: new Set<ApiPermission>([
     "state.read",
@@ -120,6 +124,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "updates",
     "activity",
     "trailers",
+    "music",
   ]),
 });
 
@@ -174,6 +179,13 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "GET /api/v1/immich/status": "photos",
   "GET /api/v1/immich/albums": "photos",
   "POST /api/v1/immich/selection": "photos",
+  "GET /api/v1/music/library": "music",
+  "PUT /api/v1/music/favorites": "music",
+  "GET /api/v1/music/search": "music",
+  "POST /api/v1/music/transport": "music",
+  "POST /api/v1/music/volume": "music",
+  "POST /api/v1/music/mode": "music",
+  "POST /api/v1/music/play": "music",
   "POST /api/v1/steam/switch-account": "apps",
   "POST /api/v1/steam/switch-account/cancel": "apps",
 });

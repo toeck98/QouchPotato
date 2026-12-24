@@ -80,6 +80,16 @@ import {
   ambientColorRequestSchema,
   ambientRequestSchema,
   immichConnectRequestSchema,
+  musicFavoritesRequestSchema,
+  type MusicLibraryResponse,
+  musicModeRequestSchema,
+  musicPlayRequestSchema,
+  musicSearchQuerySchema,
+  type MusicSearchResponse,
+  type MusicState,
+  type MusicStateResponse,
+  musicTransportRequestSchema,
+  musicVolumeRequestSchema,
   type ImmichStatus,
   type ImmichStatusResponse,
   type PhotoAlbumsResponse,
@@ -126,6 +136,8 @@ import { CatalogError, CatalogService } from "../services/catalog/catalog-servic
 import { type JellyfinAccountManager, PIN_PATTERN } from "../services/catalog/jellyfin-account-manager.js";
 import { JellyfinError } from "../services/catalog/jellyfin-client.js";
 import { AmbientBlockedError, type AmbientService } from "../services/ambient-service.js";
+import { MusicError } from "../services/music/music-backend.js";
+import type { MusicService } from "../services/music/music-service.js";
 import { ImmichError } from "../services/photos/immich-client.js";
 import type { PhotoLibrary } from "../services/photos/photo-library.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -407,11 +419,18 @@ export interface DaemonApiDeps {
   ambient?: Pick<AmbientService, "begin" | "finish" | "setColor">;
   /** `/api/v1/immich/*` and `/api/v1/photos/playlist` (absent: 503 `photos_unavailable`). */
   photos?: ApiPhotos;
+  /** `/api/v1/music/*` (absent: 503 `music_unavailable`). */
+  music?: ApiMusic;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
   wolMac?: (localAddress?: string) => string | null;
 }
+
+export type ApiMusic = Pick<
+  MusicService,
+  "library" | "setFavorites" | "search" | "setup" | "transport" | "setVolume" | "setMode" | "play"
+>;
 
 export type ApiPhotos = Pick<PhotoLibrary, "status" | "connect" | "disconnect" | "albums" | "select" | "playlist">;
 
@@ -718,6 +737,7 @@ export function mapError(err: unknown): MappedError {
   if (err instanceof CatalogError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof JellyfinError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof AmbientBlockedError) return { status: err.status, code: err.code, message: err.message };
+  if (err instanceof MusicError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImmichError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
@@ -897,6 +917,10 @@ const REQUEST_METHOD_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Obje
   "updates.cancel": "updates",
   "jellyfin.set_active_profile": "apps",
   "steam.switch_account": "apps",
+  "music.transport": "music",
+  "music.volume": "music",
+  "music.mode": "music",
+  "music.play": "music",
 });
 
 /**
@@ -1040,6 +1064,7 @@ export class DaemonApiServer {
         trailers: deps.trailers !== undefined,
         immich: deps.photos !== undefined,
         ambient: deps.ambient !== undefined,
+        ytmusic: deps.music !== undefined,
         ...deps.identity?.features,
       } as FeatureFlags,
     };
@@ -1886,6 +1911,7 @@ export class DaemonApiServer {
     this.registerImageRoute(app, limited);
     this.registerTrailerRoutes(app, limited);
     this.registerPhotoRoutes(app, limited);
+    this.registerMusicRoutes(app, limited);
     this.registerUpdateRoutes(app, limiters?.updatesCheck ?? null);
     this.registerCatalogRoutes(app);
   }
@@ -2180,6 +2206,55 @@ export class DaemonApiServer {
         return sendFile(req, reply, { ...file, contentType: "video/mp4", etag }, maxAge);
       },
     });
+  }
+
+  private requireMusic(): ApiMusic {
+    if (!this.deps.music) throw new ApiError(503, "music_unavailable", "Music is not available");
+    return this.deps.music;
+  }
+
+  private registerMusicRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {
+    const answer = (music: MusicState): MusicStateResponse => ({ ok: true, music });
+
+    app.get(
+      "/api/v1/music/library",
+      async (): Promise<MusicLibraryResponse> => ({ ok: true, ...this.requireMusic().library() }),
+    );
+
+    app.put(
+      "/api/v1/music/favorites",
+      limited("settings"),
+      async (req): Promise<MusicLibraryResponse> => ({
+        ok: true,
+        ...(await this.requireMusic().setFavorites(parse(musicFavoritesRequestSchema, req.body).favorites)),
+      }),
+    );
+
+    app.get("/api/v1/music/search", async (req): Promise<MusicSearchResponse> => {
+      const { q } = parse(musicSearchQuerySchema, req.query, "query");
+      return { ok: true, items: await this.requireMusic().search(q) };
+    });
+
+    app.post("/api/v1/music/setup", limited("settings"), async (req) => {
+      requireEmptyBody(req.body);
+      return answer(await this.requireMusic().setup());
+    });
+
+    app.post("/api/v1/music/transport", async (req) =>
+      answer(await this.requireMusic().transport(parse(musicTransportRequestSchema, req.body))),
+    );
+
+    app.post("/api/v1/music/volume", async (req) =>
+      answer(await this.requireMusic().setVolume(parse(musicVolumeRequestSchema, req.body))),
+    );
+
+    app.post("/api/v1/music/mode", async (req) =>
+      answer(await this.requireMusic().setMode(parse(musicModeRequestSchema, req.body))),
+    );
+
+    app.post("/api/v1/music/play", async (req) =>
+      answer(await this.requireMusic().play(parse(musicPlayRequestSchema, req.body))),
+    );
   }
 
   private registerPhotoRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {
@@ -2569,6 +2644,14 @@ export class DaemonApiServer {
       case "ambient.stop":
         requireEmptyBody(p, "params");
         return this.ambientAction(req.method === "ambient.start" ? "start" : "stop");
+      case "music.transport":
+        return this.requireMusic().transport(parse(musicTransportRequestSchema, p, "params"));
+      case "music.volume":
+        return this.requireMusic().setVolume(parse(musicVolumeRequestSchema, p, "params"));
+      case "music.mode":
+        return this.requireMusic().setMode(parse(musicModeRequestSchema, p, "params"));
+      case "music.play":
+        return this.requireMusic().play(parse(musicPlayRequestSchema, p, "params"));
       case "system.power": {
         const { action } = parse(powerBodySchema, p, "params");
         this.consumeWsPowerBudget(client.ip);

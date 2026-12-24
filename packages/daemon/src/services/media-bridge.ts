@@ -148,6 +148,9 @@ const defaultSmtcRunner: SmtcPowerShellRunner = (script, timeoutMs) =>
     );
   });
 
+/** The background music has its own controls (`state.music`) and must not hide what is in the foreground. */
+const MUSIC_APP_ID = "com.github.th-ch.youtube-music";
+
 /** Shared WinRT preamble: loads the SMTC types and defines `Await` for `IAsyncOperation<T>`. */
 const SMTC_PREAMBLE = `
 $ErrorActionPreference = 'Stop'
@@ -163,6 +166,11 @@ function Await($op, [Type]$type) {
 }
 $manager = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 $session = $manager.GetCurrentSession()
+if ($null -ne $session -and $session.SourceAppUserModelId -eq '${MUSIC_APP_ID}') {
+  $others = @($manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -ne '${MUSIC_APP_ID}' })
+  $session = $others | Where-Object { [string]$_.GetPlaybackInfo().PlaybackStatus -eq 'Playing' } | Select-Object -First 1
+  if ($null -eq $session) { $session = $others | Select-Object -First 1 }
+}
 `;
 
 const SMTC_POLL_SCRIPT = `${SMTC_PREAMBLE}

@@ -140,6 +140,10 @@ import {
 import { generateMediaSigningKey, loadOrCreateMediaSigningKey, MediaUrlSigner } from "./security/media-signer.js";
 import { DEVICES_FILE_NAME, DeviceStore, PairingService, pairingLimitsFromSettings } from "./security/pairing.js";
 import { ImageProxy, type ImageProxyOptions } from "./services/image-proxy.js";
+import { MusicService } from "./services/music/music-service.js";
+import { WindowsPearApp } from "./services/music/pear-app.js";
+import { PearBackend } from "./services/music/pear-backend.js";
+import { SimulatedMusicBackend } from "./services/music/simulated-music.js";
 import { PhotoLibrary } from "./services/photos/photo-library.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
@@ -1013,6 +1017,24 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     log,
   });
 
+  const music = new MusicService({
+    backend: native
+      ? new PearBackend({
+          app: new WindowsPearApp({ env, helper: winHelper }),
+          secrets,
+          env,
+          ...(hasRedaction(log) ? { onKey: (key: string) => log.addRedactedValues([key]) } : {}),
+          log,
+        })
+      : new SimulatedMusicBackend(),
+    settings,
+    state,
+    imageProxy,
+    signer: mediaSigner,
+    recentFile: memoryOnly ? null : path.join(installContext.dirs.state, "music-recent.json"),
+    log,
+  });
+
   // Simulate mode neither loads tools nor trailers.
   const trailers: TrailerIntegration | null = native
     ? createTrailerIntegration({
@@ -1080,6 +1102,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
       ...(trailers ? { trailers: trailers.api } : {}),
       ...(immichFetch ? { photos } : {}),
+      music,
       ambient,
       integrations: { mqtt_discovery: config.mqtt.enabled },
       wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
@@ -1258,6 +1281,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("playback", () => jellyfin.player?.dispose());
       await step("trailers", () => trailers?.stop());
       await step("photos", () => photos.stop());
+      await step("music", () => music.stop());
       await step("jellyfin", () => jellyfin.stop());
       await step("steam", () => steam.stop());
       await step("media", () => media.dispose());
@@ -1339,6 +1363,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         jellyfin.start();
         await steam.start();
         photos.start();
+        await music.start();
         ambient.start();
         const info = await api.start();
         await tls?.start();
