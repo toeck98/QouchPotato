@@ -414,6 +414,47 @@ export class JellyfinClient {
     }
   }
 
+  /** Trailers stored next to the film or show. */
+  async getLocalTrailers(
+    itemId: string,
+    userId: string,
+    token: string,
+    deviceId: string,
+  ): Promise<{ Id: string; Name?: string; RunTimeTicks?: number }[]> {
+    return itemsOf(
+      await this.withFallback(
+        () => this.request(`/Items/${enc(itemId)}/LocalTrailers`, { deviceId, token, query: { userId } }),
+        () => this.request(`/Users/${enc(userId)}/Items/${enc(itemId)}/LocalTrailers`, { deviceId, token }),
+      ),
+    );
+  }
+
+  /** Request for the original file, or for an H.264 / AAC version converted by the server. */
+  videoDownload(
+    itemId: string,
+    token: string,
+    deviceId: string,
+    converted?: { maxHeight: number },
+  ): { url: string; headers: Record<string, string> } {
+    const url = new URL(`${this.baseUrl()}/Videos/${enc(itemId)}/${converted ? "stream.mp4" : "stream"}`);
+    if (!this.tokenAllowed(token, url.origin)) {
+      throw new JellyfinError("auth_failed", "This account belongs to another Jellyfin server, sign in again");
+    }
+    const query: Record<string, string> = converted
+      ? {
+          static: "false",
+          videoCodec: "h264",
+          audioCodec: "aac",
+          maxHeight: String(converted.maxHeight),
+          videoBitRate: "20000000",
+          audioBitRate: "192000",
+          deviceId,
+        }
+      : { static: "true" };
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+    return { url: url.toString(), headers: { Authorization: this.authorization(deviceId, token) } };
+  }
+
   async getSessions(token: string, deviceId: string): Promise<unknown[]> {
     const body = await this.request("/Sessions", { deviceId, token });
     return Array.isArray(body) ? body : [];

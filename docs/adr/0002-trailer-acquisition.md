@@ -50,6 +50,15 @@ weder Spiele noch laufende Wiedergabe beeinträchtigen.
       werden).
 - [ ] Verhalten des Circuit Breakers bei einem erzwungenen Fehler (z. B. gesperrtes Netz).
 
+## Auf dem Entwicklungsrechner geprüft (2026-12-24, Linux, Heimanschluss)
+
+- `yt-dlp` 2026.12.12 mit `deno` 2.9.10 wählt ohne Cookies und ohne Konto 2160p60 AV1 (`--simulate`, ein Video). Ein
+  vollständiger Download und das Verhalten bei vielen Abrufen sind weiter offen.
+- Der Steam-Store liefert HLS und DASH in H.264 (DASH auch in AV1), beim geprüften Spiel bis 1080p. Der HLS-Stream
+  lässt sich ohne Neukodierung in MP4 übernehmen: 107 MB für 150 s Laufzeit, zusammen mit der Lautheit in etwa 15 s.
+- Für die Lautheit genügt eine Messung (`loudnorm`) und eine feste Verstärkung (`volume`). Das entspricht dem linearen
+  Modus von `loudnorm`, fällt aber nie auf die dynamische Regelung zurück.
+
 ## Verworfene Alternativen (vorläufig)
 
 - **Streaming ohne Cache:** instabil bei Netzschwankungen, hoher Bandbreitenbedarf bei jedem Fokuswechsel.
