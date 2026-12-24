@@ -107,6 +107,7 @@ import {
   WindowsSmtcAdapter,
   type MediaTelemetryAdapter,
 } from "./services/media-bridge.js";
+import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
 import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
 import {
@@ -232,6 +233,11 @@ export interface CreateDaemonOptions {
   mediaAdapters?: MediaTelemetryAdapter[];
   mqttClientFactory?: MqttClientFactory;
   /**
+   * mDNS advertisement (`_qouchpotato._tcp.local.`, Home Assistant discovery). Default: `@homebridge/ciao` on native
+   * Windows, a no-op advertiser in simulate mode.
+   */
+  mdns?: MdnsAdvertiser;
+  /**
    * `media.url_signing_key` (`bootstrapDaemon()` loads/creates it in the SecretStore). Default: an ephemeral random
    * key, i.e. signed media URLs do not survive a restart.
    */
@@ -297,6 +303,7 @@ export interface QouchPotatoDaemon {
   readonly bluetooth: BluetoothService;
   readonly media: MediaBridgeService;
   readonly mqtt: HomeAssistantMqttService;
+  readonly mdns: MdnsAdvertiser;
   readonly api: DaemonApiServer;
   /** Where the effective API token came from (the token itself is deliberately not exposed). */
   readonly apiToken: { readonly source: ApiTokenSource; readonly path?: string; readonly created?: boolean };
@@ -742,6 +749,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...(options.mqttClientFactory ? { clientFactory: options.mqttClientFactory } : {}),
   });
 
+  const mdns: MdnsAdvertiser = options.mdns ?? (native ? new CiaoMdnsAdvertiser({ log }) : new NoopMdnsAdvertiser());
+
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
   const api = new DaemonApiServer(
@@ -915,6 +924,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("updates", () => updates.stop());
       await step("activity", () => activity.stop());
       await step("hotkeys", () => hotkeyAdapter?.stop());
+      await step("mdns", () => mdns.stop());
       await step("api", () => api.stop());
       await step("pairing", () => pairing.close());
       await step("mqtt", () => mqtt.dispose());
@@ -994,6 +1004,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         mqtt.start();
         const info = await api.start();
         logApiToken();
+        // Background: probing the service name takes about a second and must neither delay nor fail the start.
+        mdns
+          .start({ instanceId, version: DAEMON_VERSION, host: info.host, port: info.port })
+          .catch((e) => log.warn(`[mdns] advertising failed: ${errMsg(e)}`));
         startHotkeys();
         // Reads the updater's result files and schedules the first release check (~2 min); never fails start.
         await updates.start().catch((e) => log.warn(`[updates] start failed: ${errMsg(e)}`));
@@ -1085,6 +1099,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     bluetooth,
     media,
     mqtt,
+    mdns,
     api,
     apiToken: {
       source: tokenInfo.source,

@@ -16,3 +16,13 @@ artifacts/
 native/**/bin/
 native/**/obj/
 native/out/
+
+# Python (Home Assistant integration)
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+__pycache__/
+*.pyc

@@ -1,0 +1,34 @@
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: The integration does not register service actions.
+  appropriate-polling:
+    status: exempt
+    comment: >-
+      The daemon pushes its state. Only the health of the native Windows components is
+      read every five minutes.
+  brands:
+    status: todo
+    comment: Needs a pull request in home-assistant/brands.
+  common-modules: done
+  config-flow-test-coverage:
+    status: todo
+    comment: Tests exist; set to done once a run has confirmed 100% coverage.
+  config-flow: done
+  dependency-transparency:
+    status: exempt
+    comment: The integration has no requirements.
+  docs-actions:
+    status: exempt
+    comment: The integration does not register service actions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry: done

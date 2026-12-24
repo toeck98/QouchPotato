@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   API_TOKEN_ENV,
+  DAEMON_VERSION,
   DaemonApiServer,
   MissingApiTokenError,
   StateStore,
@@ -248,6 +249,12 @@ describe("API token auth (REST)", () => {
     expect(health.statusCode).toBe(200);
     expect(health.json()).toMatchObject({ ok: true, status: "ok" });
     expect(typeof health.json().uptime_sec).toBe("number");
+    // Identity for the Home Assistant config flow – and nothing else (no install mode, platform, paths, token).
+    expect(health.json()).toMatchObject({ version: DAEMON_VERSION, instance_id: api.instanceId, protocol_version: 2 });
+    expect(Object.keys(health.json()).sort()).toEqual(
+      ["instance_id", "ok", "protocol_version", "status", "uptime_sec", "version"].sort(),
+    );
+    expect(health.body).not.toContain(TOKEN);
     const preflight = await api.app.inject({
       method: "OPTIONS",
       url: "/api/v1/apps/launch",

@@ -48,6 +48,11 @@
           "type": "json",
           "path": "packages/ui-remote/package.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "custom_components/qouchpotato/manifest.json",
+          "jsonpath": "$.version"
         }
       ]
     }

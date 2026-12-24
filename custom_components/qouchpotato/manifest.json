@@ -1,0 +1,13 @@
+{
+  "domain": "qouchpotato",
+  "name": "QouchPotato",
+  "codeowners": ["@toeck98"],
+  "config_flow": true,
+  "documentation": "https://github.com/toeck98/QouchPotato",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/toeck98/QouchPotato/issues",
+  "requirements": [],
+  "version": "0.2.9",
+  "zeroconf": ["_qouchpotato._tcp.local."]
+}

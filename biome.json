@@ -12,7 +12,10 @@
       "!packages/protocol/schema",
       "!native/**/bin",
       "!native/**/obj",
-      "!native/out"
+      "!native/out",
+      "!**/.venv",
+      "!custom_components",
+      "!tests/ha"
     ]
   },
   "formatter": {

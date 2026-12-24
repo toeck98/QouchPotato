@@ -1,0 +1,29 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "connection": {
+        "default": "mdi:lan-disconnect",
+        "state": {
+          "on": "mdi:lan-connect"
+        }
+      },
+      "broker_problem": {
+        "default": "mdi:shield-check",
+        "state": {
+          "on": "mdi:shield-alert"
+        }
+      },
+      "helper_problem": {
+        "default": "mdi:monitor-dashboard",
+        "state": {
+          "on": "mdi:monitor-off"
+        }
+      }
+    },
+    "update": {
+      "update": {
+        "default": "mdi:sofa"
+      }
+    }
+  }
+}
