@@ -12,6 +12,8 @@ export type TrailerPriority = 0 | 1 | 2 | 3 | 4;
 export interface WantedTrailer {
   title: TrailerTitle;
   priority: TrailerPriority;
+  /** Cards that show this trailer. */
+  items: string[];
 }
 
 export interface TrailerViews {
@@ -33,8 +35,12 @@ export function planTrailers(views: TrailerViews): WantedTrailer[] {
     const title = titleOf(item);
     if (!title) return;
     const known = wanted.get(title.id);
-    if (!known) wanted.set(title.id, { title, priority });
-    else known.title.accounts = [...new Set([...known.title.accounts, ...title.accounts])];
+    if (!known) {
+      wanted.set(title.id, { title, priority, items: [item.id] });
+      return;
+    }
+    if (!known.items.includes(item.id)) known.items.push(item.id);
+    known.title.accounts = [...new Set([...known.title.accounts, ...title.accounts])];
   };
   // Best priority first: a title keeps the first one it gets.
   for (const row of views.home.rows) for (const item of row.items.slice(0, FIRST_CARDS)) add(item, 1);

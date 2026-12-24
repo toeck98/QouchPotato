@@ -10,5 +10,6 @@ export * from "./diagnostics.js";
 export * from "./commands.js";
 export * from "./ws.js";
 export * from "./pairing.js";
+export * from "./trailers.js";
 export * from "./updates.js";
 export * from "./json-schema.js";

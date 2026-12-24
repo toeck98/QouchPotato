@@ -414,12 +414,46 @@ describe("TrailerSync", () => {
       result: (c) => (c.ref === "m0" ? new Promise<number>((r) => (release = r)) : 1),
     });
     await waitFor(() => t.loads.length === 1);
-    await t.sync.request("jf:new");
+    expect(await t.sync.preview("jf:new")).toEqual({ status: "pending" });
     await waitFor(() => t.resolve.mock.calls.some(([title]) => title.ref === "new"));
     await new Promise((r) => setTimeout(r, 20));
     release(1);
     await waitFor(() => t.state.getState().trailers?.ready === 7);
     expect(t.loads.slice(0, 3)).toEqual(["m0", "new", "m1"]);
+  });
+
+  it("answers for a card and tells when its trailer is ready", async () => {
+    let release = (_size: number): void => {};
+    const episode = (id: string) =>
+      movie(id, "a", {
+        kind: "episode",
+        episode: { series: "S", season: 1, episode: 1 },
+        meta: { series_id: "show" },
+      });
+    const t = await setup({
+      views: { home: view("home", [episode("e1"), episode("e2"), movie("none")]) },
+      candidates: ({ ref }) => ({ candidates: ref === "none" ? [] : [{ lane: "jellyfin", ref }], complete: true }),
+      result: () => new Promise<number>((r) => (release = r)),
+    });
+    const ready = vi.fn();
+    t.sync.on("ready", ready);
+    await waitFor(() => t.loads.length === 1);
+    expect(await t.sync.preview("jf:e1")).toEqual({ status: "pending" });
+    expect(await t.sync.preview("jf:e2")).toEqual({ status: "pending" });
+    await waitFor(() => (t.index.titles.get("jf:none")?.resolve_at ?? 0) > 0);
+    expect(await t.sync.preview("jf:none")).toEqual({ status: "unavailable" });
+    release(1);
+    await waitFor(() => ready.mock.calls.length === 1);
+    expect(ready).toHaveBeenCalledWith(["jf:e1", "jf:e2"]);
+    const key = t.keyOf({ lane: "jellyfin", ref: "show" });
+    expect(await t.sync.preview("jf:e2")).toEqual({ status: "ready", key });
+    expect(t.store.get(key)?.last_served_at).toBeGreaterThan(0);
+
+    await t.sync.broken(key);
+    expect(t.store.get(key)).toBeUndefined();
+    expect(await t.sync.preview("jf:e2")).toEqual({ status: "unavailable" });
+    t.env.settings = { ...t.env.settings, enabled: false };
+    expect(await t.sync.preview("jf:e2")).toEqual({ status: "disabled" });
   });
 
   it("loads the stock of accounts that are not shown only when nobody is there", async () => {

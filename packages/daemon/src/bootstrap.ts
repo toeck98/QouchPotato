@@ -1032,6 +1032,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       capabilityProbe: capabilities,
       updates,
       // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
+      ...(trailers ? { trailers: trailers.api } : {}),
       integrations: { mqtt_discovery: config.mqtt.enabled },
       wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
     },

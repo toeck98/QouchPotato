@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import type { TrailerCodec } from "@qouchpotato/protocol";
+import type { ApiTrailers } from "../../api/server.js";
 import type { MetadataConfig, TrailersConfig } from "../../config/schema.js";
 import type { SecretKey } from "../../core/secret-store.js";
 import type { SettingsStore } from "../../core/settings-store.js";
@@ -44,6 +46,7 @@ export interface TrailerIntegrationOptions {
 }
 
 export interface TrailerIntegration {
+  api: ApiTrailers;
   sync: TrailerSync;
   store: TrailerStore;
   start(): Promise<void>;
@@ -84,6 +87,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
   const idle = (): boolean =>
     activity.isIdleFor(IDLE_MS) || activity.getSnapshot().hard_inhibitors.some((h) => h.kind === "tv_standby");
   let displayHeight: number | null = null;
+  let decoders: readonly TrailerCodec[] | null = null;
   const stopped = new AbortController();
   const store = new TrailerStore({
     dir: dirs.trailers,
@@ -95,6 +99,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
     tools,
     store,
     ytDlpCacheDir: dirs.ytDlp,
+    decoders: () => decoders,
     displayHeight: () => displayHeight,
     heightLimit: () => settings.get().trailers.max_height,
     allowSoftwareEncoder: idle,
@@ -152,6 +157,26 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
 
   let unsubscribe: (() => void) | null = null;
   return {
+    api: {
+      preview: async (itemId, codecs) => {
+        if (codecs) decoders = codecs;
+        const { status, key } = await sync.preview(itemId);
+        const file = key ? store.get(key) : undefined;
+        return key && file ? { status, file: { key, ...file } } : { status };
+      },
+      file: (key) => {
+        const file = store.get(key);
+        const filePath = store.pathOf(key);
+        if (!file || !filePath) return null;
+        store.touch(key);
+        return { path: filePath, bytes: file.bytes, sha256: file.sha256 };
+      },
+      broken: (key) => sync.broken(key),
+      onReady: (listener) => {
+        sync.on("ready", listener);
+        return () => sync.off("ready", listener);
+      },
+    },
     sync,
     store,
     async start() {
