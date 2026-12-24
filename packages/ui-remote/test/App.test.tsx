@@ -54,7 +54,7 @@ describe("Remote App: header & app switcher", () => {
 });
 
 describe("Remote App: remote control", () => {
-  it("D-pad, navigation, transport, volume and colour keys send the right remote keys", async () => {
+  it("D-pad, navigation, stop, volume and colour keys send the right remote keys", async () => {
     await renderLive();
     const labels: [string, string][] = [
       ["Hoch", "UP"],
@@ -64,10 +64,7 @@ describe("Remote App: remote control", () => {
       ["Runter", "DOWN"],
       ["Zurück", "BACK"],
       ["Home", "HOME"],
-      ["Zurück-Titel", "PREV"],
-      ["Play/Pause", "PLAY_PAUSE"],
       ["Stop", "STOP"],
-      ["Nächster Titel", "NEXT"],
       ["Leiser", "VOL_DOWN"],
       ["Stumm", "MUTE"],
       ["Lauter", "VOL_UP"],
@@ -80,6 +77,48 @@ describe("Remote App: remote control", () => {
     const remote = within(section("Fernbedienung"));
     for (const [label] of labels) fireEvent.click(remote.getByRole("button", { name: label }));
     expect(keys()).toEqual(labels.map(([, k]) => k));
+  });
+
+  describe("transport buttons", () => {
+    const TRANSPORT: [string, string, string][] = [
+      ["Zurück-Titel", "previous", "PREV"],
+      ["Play/Pause", "toggle", "PLAY_PAUSE"],
+      ["Nächster Titel", "next", "NEXT"],
+    ];
+    const answer = (status: number, body: object) =>
+      fakes.fetchMock.mockImplementation(
+        async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }),
+      );
+
+    it("use the media transport API", async () => {
+      await renderLive();
+      for (const [label] of TRANSPORT) fireEvent.click(button(label));
+      await flushAsync();
+      expect(fakes.posts.map((p) => [new URL(p.url).pathname, p.body])).toEqual(
+        TRANSPORT.map(([, action]) => ["/api/v1/media/transport", { action }]),
+      );
+      expect(keys()).toEqual([]);
+    });
+
+    it("fall back to the media keys on an older daemon (404)", async () => {
+      await renderLive();
+      answer(404, { ok: false, error: "not_found", message: "Route not found" });
+      for (const [label] of TRANSPORT) {
+        fireEvent.click(button(label));
+        await flushAsync();
+      }
+      expect(keys()).toEqual(TRANSPORT.map(([, , key]) => key));
+      expect(screen.queryByText("Route not found")).toBeNull();
+    });
+
+    it("report other errors instead of pressing a key", async () => {
+      await renderLive();
+      answer(429, { ok: false, error: "rate_limited", message: "Zu viele Anfragen" });
+      fireEvent.click(button("Play/Pause"));
+      await flushAsync();
+      expect(screen.getByText(/Zu viele Anfragen/)).toBeInTheDocument();
+      expect(keys()).toEqual([]);
+    });
   });
 
   it("gives haptic feedback on every press", async () => {

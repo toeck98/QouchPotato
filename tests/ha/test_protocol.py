@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from custom_components.qouchpotato import const
 from custom_components.qouchpotato.protocol import (
     Bye,
     ErrorMessage,
@@ -33,7 +34,7 @@ from custom_components.qouchpotato.protocol import (
     summarize_release_notes,
 )
 
-from .common import INSTANCE_ID, TOKEN, capabilities_doc, state_doc, update_doc
+from .common import INSTANCE_ID, TOKEN, WOL_MAC, capabilities_doc, state_doc, update_doc
 from .json_schema import load_schema, schema_errors
 
 LAST_RESULT = {
@@ -97,6 +98,15 @@ SERVER_MESSAGES: list[tuple[dict[str, Any], type]] = [
         },
         Event,
     ),
+    (
+        {
+            "type": "EVENT",
+            "name": "remote_key",
+            "payload": {"key": "RED", "source": "cec"},
+            "ts": "2026-12-02T10:00:00Z",
+        },
+        Event,
+    ),
     ({"type": "BYE", "reason": "update"}, Bye),
     ({"type": "PONG"}, Ignored),
 ]
@@ -107,7 +117,11 @@ SERVER_MESSAGES: list[tuple[dict[str, Any], type]] = [
 
 def test_documents_match_the_schemas() -> None:
     updates = update_doc(last_result=LAST_RESULT, progress_pct=12.5)
+    capabilities = capabilities_doc(
+        integrations={"mqtt_discovery": True}, network={"wol_mac": WOL_MAC}
+    )
     assert schema_errors(load_schema("capabilities"), capabilities_doc()) == []
+    assert schema_errors(load_schema("capabilities"), capabilities) == []
     assert schema_errors(load_schema("update-status"), updates) == []
     assert schema_errors(load_schema("daemon-state"), state_doc(updates)) == []
 
@@ -126,10 +140,26 @@ def test_server_messages(message: dict[str, Any], expected: type) -> None:
         hello_message("0.2.9"),
         subscribe_message(),
         request_message(1, "updates.install"),
+        request_message(2, "media.transport", {"action": "seek", "position_s": 1.5}),
+        request_message(3, "input.key", {"key": "MUTE", "target": "cec"}),
+        request_message(4, "system.power", {"action": "tv_standby"}),
+        request_message(5, "apps.launch", {"app": "steam"}),
+        request_message(
+            6, "activity.set_manual_inhibitor", {"active": True, "reason": "test"}
+        ),
     ],
 )
 def test_client_messages_match_the_schema(message: dict[str, Any]) -> None:
     assert schema_errors(load_schema("ws-client-message"), message) == []
+
+
+def test_constants_match_the_schemas() -> None:
+    state = load_schema("daemon-state")["properties"]
+    assert state["active_app"]["enum"] == list(const.APPS)
+    capabilities = load_schema("capabilities")["properties"]
+    assert set(capabilities["install_mode"]["enum"]) == set(const.INSTALL_MODES)
+    client = json.dumps(load_schema("ws-client-message"))
+    assert json.dumps(list(const.REMOTE_KEYS)) in client
 
 
 def test_validator_detects_violations() -> None:
@@ -166,6 +196,24 @@ def test_hello_ack() -> None:
     assert message.capabilities.instance_id == INSTANCE_ID
     assert message.capabilities.features["pairing"] is True
     assert message.capabilities.entries["cec"]["available"] is True
+
+
+def test_optional_capabilities() -> None:
+    capabilities = parse_capabilities(capabilities_doc())
+    assert capabilities.mqtt_discovery is None
+    assert capabilities.wol_mac is None
+    capabilities = parse_capabilities(
+        capabilities_doc(
+            integrations={"mqtt_discovery": True}, network={"wol_mac": WOL_MAC}
+        )
+    )
+    assert capabilities.mqtt_discovery is True
+    assert capabilities.wol_mac == WOL_MAC
+    capabilities = parse_capabilities(
+        capabilities_doc(integrations={}, network={"wol_mac": None})
+    )
+    assert capabilities.mqtt_discovery is None
+    assert capabilities.wol_mac is None
 
 
 def test_error_message() -> None:

@@ -12,6 +12,17 @@
       ],
       "type": "string"
     },
+    "activity": {
+      "properties": {
+        "manual_inhibitor": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "manual_inhibitor"
+      ],
+      "type": "object"
+    },
     "ambilight": {
       "properties": {
         "active_effect": {
@@ -190,6 +201,17 @@
         "position_sec": {
           "minimum": 0,
           "type": "number"
+        },
+        "source": {
+          "default": "none",
+          "enum": [
+            "smtc",
+            "jellyfin",
+            "mpv",
+            "ytmusic",
+            "none"
+          ],
+          "type": "string"
         },
         "state": {
           "enum": [

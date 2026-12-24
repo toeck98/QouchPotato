@@ -48,6 +48,8 @@ export const API_PERMISSIONS = [
   "bluetooth",
   /** self-update status / check / install / cancel (remote + HA installs are deferred until the box is quiet) */
   "updates",
+  /** block / release ambient mode and automatic updates (manual inhibitor) */
+  "activity",
   /** start pairing, list and revoke devices */
   "pairing.manage",
 ] as const;
@@ -67,6 +69,7 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | power             |   ✓    |   ✓    | ✓  |
  * | bluetooth         |   ✓    |   ✓    |    |
  * | updates           |   ✓    |   ✓    | ✓  |
+ * | activity          |   ✓    |   ✓    | ✓  |
  * | pairing.manage    |   ✓    |        |    |
  *
  * `device` keeps `power` because the phone remote's TV on/standby and PC power buttons are core remote functions
@@ -85,6 +88,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "power",
     "bluetooth",
     "updates",
+    "activity",
   ]),
   ha: new Set<ApiPermission>([
     "state.read",
@@ -96,6 +100,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "ambilight",
     "power",
     "updates",
+    "activity",
   ]),
 });
 
@@ -106,6 +111,8 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/apps/launch": "apps",
   "POST /api/v1/input/key": "input",
   "POST /api/v1/input/text": "input",
+  "POST /api/v1/media/transport": "input",
+  "POST /api/v1/activity/manual-inhibitor": "activity",
   "POST /api/v1/vpn/connect": "vpn",
   "POST /api/v1/vpn/disconnect": "vpn",
   "POST /api/v1/ambilight/state": "ambilight",

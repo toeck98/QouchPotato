@@ -95,7 +95,7 @@
         "data_description": {
           "turn_off_mode": "What happens when Home Assistant turns the appliance off.",
           "volume_mode": "How Home Assistant changes the volume.",
-          "wol_mac": "Used to switch the appliance on. Leave empty to turn this off."
+          "wol_mac": "Used to switch the appliance on. Leave empty to use the address the appliance reports."
         }
       }
     },
@@ -106,15 +106,26 @@
   "selector": {
     "turn_off_mode": {
       "options": {
-        "tv_standby": "Switch the TV to standby",
-        "suspend": "Suspend the appliance",
+        "cec_standby": "Switch the TV to standby",
+        "pc_sleep": "Suspend the appliance",
+        "both": "Switch the TV to standby and suspend the appliance",
         "poweroff": "Shut the appliance down"
       }
     },
     "volume_mode": {
       "options": {
-        "keys": "Volume keys",
+        "windows": "Volume of the appliance",
+        "cec": "Volume of the TV or receiver (HDMI-CEC)",
         "none": "No volume control"
+      }
+    },
+    "app": {
+      "options": {
+        "launcher": "Launcher",
+        "youtube": "YouTube",
+        "jellyfin": "Jellyfin",
+        "steam": "Steam",
+        "emulationstation": "EmulationStation"
       }
     }
   },
@@ -128,6 +139,111 @@
       },
       "helper_problem": {
         "name": "Windows helper"
+      },
+      "tv_on": {
+        "name": "TV"
+      },
+      "gaming": {
+        "name": "Gaming"
+      },
+      "ambient_active": {
+        "name": "Ambient mode"
+      }
+    },
+    "button": {
+      "check_updates": {
+        "name": "Check for updates"
+      },
+      "tv_standby": {
+        "name": "TV standby"
+      },
+      "start_ambient": {
+        "name": "Start ambient mode"
+      },
+      "restart_daemon": {
+        "name": "Restart daemon"
+      }
+    },
+    "event": {
+      "remote_key": {
+        "name": "Remote key"
+      }
+    },
+    "light": {
+      "ambilight": {
+        "name": "Ambilight",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "ambilight": "Screen colors",
+              "bias_light": "Bias light"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "ambient_idle_timeout": {
+        "name": "Ambient idle timeout"
+      },
+      "trailer_cache_budget": {
+        "name": "Trailer cache budget"
+      }
+    },
+    "remote": {
+      "remote": {
+        "name": "Remote"
+      }
+    },
+    "select": {
+      "vpn_country": {
+        "name": "VPN country"
+      },
+      "ambilight_mode": {
+        "name": "Ambilight mode",
+        "state": {
+          "ambilight": "Screen colors",
+          "bias_light": "Bias light",
+          "effect": "Effect",
+          "off": "Off"
+        }
+      },
+      "ambilight_effect": {
+        "name": "Ambilight effect"
+      }
+    },
+    "sensor": {
+      "active_app": {
+        "name": "Active app",
+        "state": {
+          "launcher": "Launcher",
+          "youtube": "YouTube",
+          "jellyfin": "Jellyfin",
+          "steam": "Steam",
+          "emulationstation": "EmulationStation"
+        }
+      },
+      "install_mode": {
+        "name": "Installation type",
+        "state": {
+          "system": "System service",
+          "user": "User installation",
+          "dev": "Development"
+        }
+      },
+      "public_ip": {
+        "name": "Public IP address"
+      }
+    },
+    "switch": {
+      "vpn": {
+        "name": "VPN"
+      },
+      "ambient_inhibitor": {
+        "name": "Ambient inhibitor"
+      },
+      "auto_update": {
+        "name": "Automatic updates"
       }
     },
     "update": {
@@ -162,6 +278,39 @@
     },
     "update_refused": {
       "message": "QouchPotato refused to install the update: {reason}"
+    },
+    "request_refused": {
+      "message": "QouchPotato refused the command: {reason}"
+    },
+    "settings_read_only": {
+      "message": "The access of Home Assistant does not permit changing QouchPotato settings. Change this setting on the appliance."
+    },
+    "unknown_source": {
+      "message": "QouchPotato has no app named {source}."
+    },
+    "no_wol_mac": {
+      "message": "The appliance is switched off and its MAC address is unknown. Enter the address in the options of the integration."
+    },
+    "wol_failed": {
+      "message": "The Wake-on-LAN packet could not be sent: {error}"
+    },
+    "unknown_command": {
+      "message": "The remote has no key {command}. Known keys: {commands}"
+    },
+    "no_effect": {
+      "message": "Hyperion does not offer any effect."
+    },
+    "no_vpn_country": {
+      "message": "No VPN country is configured on the appliance."
+    },
+    "entry_not_found": {
+      "message": "There is no such QouchPotato appliance."
+    },
+    "entry_ambiguous": {
+      "message": "There is more than one QouchPotato appliance. Choose one."
+    },
+    "entry_not_loaded": {
+      "message": "{name} is not set up at the moment."
     }
   },
   "issues": {
@@ -172,6 +321,40 @@
     "mqtt_duplicate": {
       "title": "{name} is set up twice",
       "description": "The same appliance is also available through MQTT discovery. Turn off MQTT in the QouchPotato settings or remove this integration, otherwise all its entities exist twice."
+    }
+  },
+  "services": {
+    "send_text": {
+      "name": "Send text",
+      "description": "Types a text on the appliance, for example into a search field.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "The text to type."
+        },
+        "submit": {
+          "name": "Submit",
+          "description": "Press Enter after the text."
+        },
+        "config_entry_id": {
+          "name": "Appliance",
+          "description": "Only needed if there is more than one appliance."
+        }
+      }
+    },
+    "launch_app": {
+      "name": "Launch app",
+      "description": "Brings an app to the foreground.",
+      "fields": {
+        "app": {
+          "name": "App",
+          "description": "The app to launch."
+        },
+        "config_entry_id": {
+          "name": "Appliance",
+          "description": "Only needed if there is more than one appliance."
+        }
+      }
     }
   }
 }

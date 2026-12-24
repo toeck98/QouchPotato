@@ -11,11 +11,17 @@ import {
   defaultSettings,
   diagnosticsResponseSchema,
   FEATURE_FLAGS,
+  keyBodySchema,
+  MEDIA_TRANSPORT_ACTIONS,
+  manualInhibitorBodySchema,
+  mediaTransportActionSchema,
   PROTOCOL_VERSION,
+  powerBodySchema,
   serializeJsonSchema,
   serverMessageSchema,
   settingsSchema,
   systemStateSchema,
+  VOLUME_KEYS,
 } from "../src/index.js";
 
 export function sampleState(): DaemonState {
@@ -30,6 +36,7 @@ export function sampleState(): DaemonState {
       duration_sec: 3600,
       position_at: "2026-01-01T00:00:00.000Z",
       playback_rate: 1,
+      source: "smtc",
     },
     vpn: {
       connected: false,
@@ -91,9 +98,24 @@ describe("state schemas", () => {
     expect(daemonStateSchema.safeParse(legacy).success).toBe(false);
   });
 
+  it("media.source defaults to 'none' for daemons that do not send it", () => {
+    const s = sampleState();
+    const { source: _source, ...media } = s.media;
+    expect(systemStateSchema.parse({ ...s, media }).media.source).toBe("none");
+  });
+
+  it("activity is optional and strictly typed", () => {
+    const s = sampleState();
+    expect(daemonStateSchema.parse({ ...s, activity: { manual_inhibitor: true } }).activity).toEqual({
+      manual_inhibitor: true,
+    });
+    expect(daemonStateSchema.safeParse({ ...s, activity: { manual_inhibitor: "yes" } }).success).toBe(false);
+  });
+
   it("rejects invalid values", () => {
     const s = sampleState();
     for (const bad of [
+      { ...s, media: { ...s.media, source: "vlc" } },
       { ...s, active_app: "netflix" },
       { ...s, media: { ...s.media, state: "buffering" } },
       { ...s, ambilight: { ...s.ambilight, brightness: 101 } },
@@ -123,6 +145,50 @@ describe("capabilities", () => {
     expect(capabilitiesResponseSchema.parse(future).features["karaoke"]).toBe(true);
     expect(capabilitiesResponseSchema.safeParse({ ...caps, features: { pairing: "yes" } }).success).toBe(false);
     expect(capabilitiesResponseSchema.safeParse({ ...caps, install_mode: "portable" }).success).toBe(false);
+
+    const extended = { ...caps, integrations: { mqtt_discovery: true }, network: { wol_mac: "02:00:00:00:00:01" } };
+    expect(capabilitiesResponseSchema.parse(extended)).toEqual(extended);
+    expect(capabilitiesResponseSchema.safeParse({ ...caps, network: { wol_mac: null } }).success).toBe(true);
+    expect(capabilitiesResponseSchema.safeParse({ ...caps, network: { wol_mac: "02-00-00" } }).success).toBe(false);
+    expect(capabilitiesResponseSchema.safeParse({ ...caps, integrations: {} }).success).toBe(false);
+  });
+});
+
+describe("command bodies", () => {
+  it("media transport: every action, position_s only with seek", () => {
+    for (const action of MEDIA_TRANSPORT_ACTIONS) {
+      const body = action === "seek" ? { action, position_s: 42.5 } : { action };
+      expect(mediaTransportActionSchema.parse(body)).toEqual(body);
+    }
+    for (const bad of [
+      {},
+      { action: "rewind" },
+      { action: "seek" },
+      { action: "seek", position_s: -1 },
+      { action: "seek", position_s: Number.POSITIVE_INFINITY },
+      { action: "seek", position_s: 604_801 },
+      { action: "seek", position_s: "10" },
+      { action: "play", position_s: 1 },
+      { action: "play", extra: true },
+    ]) {
+      expect(mediaTransportActionSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("key target 'cec' is limited to volume keys", () => {
+    for (const key of VOLUME_KEYS) expect(keyBodySchema.safeParse({ key, target: "cec" }).success).toBe(true);
+    expect(keyBodySchema.safeParse({ key: "HOME", target: "windows" }).success).toBe(true);
+    expect(keyBodySchema.safeParse({ key: "HOME", target: "cec" }).success).toBe(false);
+    expect(keyBodySchema.safeParse({ key: "MUTE", target: "tv" }).success).toBe(false);
+  });
+
+  it("power and manual inhibitor bodies are strict", () => {
+    expect(powerBodySchema.safeParse({ action: "tv_on" }).success).toBe(true);
+    expect(powerBodySchema.safeParse({ action: "explode" }).success).toBe(false);
+    expect(manualInhibitorBodySchema.safeParse({ active: true, reason: "Party" }).success).toBe(true);
+    expect(manualInhibitorBodySchema.safeParse({}).success).toBe(false);
+    expect(manualInhibitorBodySchema.safeParse({ active: true, reason: "x".repeat(129) }).success).toBe(false);
+    expect(manualInhibitorBodySchema.safeParse({ active: true, minutes: 5 }).success).toBe(false);
   });
 });
 

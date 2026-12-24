@@ -55,6 +55,21 @@ export const ACKED_UI_COMMANDS: readonly UiCommand[] = ["PREVIEW_RELEASE"];
 export const MEDIA_PLAYBACK_STATES = ["idle", "playing", "paused"] as const;
 export type MediaPlaybackState = (typeof MEDIA_PLAYBACK_STATES)[number];
 
+/** `state.media.source`: which backend supplies the mirrored playback (`none` while idle / unknown). */
+export const MEDIA_SOURCES = ["smtc", "jellyfin", "mpv", "ytmusic", "none"] as const;
+export type MediaSource = (typeof MEDIA_SOURCES)[number];
+
+/** Actions of `POST /api/v1/media/transport` and the `media.transport` REQUEST. */
+export const MEDIA_TRANSPORT_ACTIONS = ["play", "pause", "toggle", "stop", "next", "previous", "seek"] as const;
+export type MediaTransportActionName = (typeof MEDIA_TRANSPORT_ACTIONS)[number];
+
+/** Remote keys that change the volume (the only ones that may be sent with `target: "cec"`). */
+export const VOLUME_KEYS = ["VOL_UP", "VOL_DOWN", "MUTE"] as const satisfies readonly RemoteKey[];
+export type VolumeKey = (typeof VOLUME_KEYS)[number];
+/** Where a key press goes: `windows` = injected on the appliance (default), `cec` = sent to the TV / AV receiver. */
+export const KEY_TARGETS = ["windows", "cec"] as const;
+export type KeyTarget = (typeof KEY_TARGETS)[number];
+
 export const VPN_MODES = ["wireguard_service", "nordvpn_cli"] as const;
 export type VpnMode = (typeof VPN_MODES)[number];
 
@@ -113,6 +128,11 @@ export type CapabilityKey = (typeof CAPABILITY_KEYS)[number];
 
 /** `EVENT.name` of a UI command push. */
 export const UI_COMMAND_EVENT = "ui_command";
+/**
+ * `EVENT.name` of a key pressed on the physical TV remote (HDMI-CEC), payload `{ key: RemoteKey, source: "cec" }`.
+ * Keys sent through the API are not echoed.
+ */
+export const REMOTE_KEY_EVENT = "remote_key";
 
 /**
  * Fallback VPN countries for UIs talking to a daemon that does not report `vpn.countries` yet (≤ 0.2.x).

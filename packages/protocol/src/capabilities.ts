@@ -40,6 +40,20 @@ export interface CapabilitiesResponse {
   features: FeatureFlags;
   /** Probed runtime capabilities (daemons ≥ 0.3; absent on older daemons). */
   capabilities?: CapabilityEntries;
+  /** Other channels this appliance is reachable through (absent on older daemons). */
+  integrations?: IntegrationsInfo;
+  /** Network facts clients need while the appliance is off (absent on older daemons). */
+  network?: NetworkInfo;
+}
+
+export interface IntegrationsInfo {
+  /** The daemon publishes Home Assistant MQTT discovery (the same entities would exist twice). */
+  mqtt_discovery: boolean;
+}
+
+export interface NetworkInfo {
+  /** MAC address for Wake-on-LAN (`aa:bb:cc:dd:ee:ff`), `null` if unknown. */
+  wol_mac: string | null;
 }
 
 const featureShape = Object.fromEntries(FEATURE_FLAGS.map((f) => [f, z.boolean()])) as Record<
@@ -58,6 +72,12 @@ export const capabilityEntrySchema = z.object({
 
 export const capabilityEntriesSchema = z.record(z.string().min(1).max(64), capabilityEntrySchema);
 
+export const integrationsInfoSchema = z.object({ mqtt_discovery: z.boolean() });
+
+/** Canonical MAC address: lower-case hex pairs separated by colons. */
+export const MAC_ADDRESS_PATTERN = /^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/;
+export const networkInfoSchema = z.object({ wol_mac: z.string().regex(MAC_ADDRESS_PATTERN).nullable() });
+
 export const capabilitiesResponseSchema = z.object({
   protocol_version: z.number().int().min(1),
   instance_id: z.string().min(1).max(128),
@@ -67,6 +87,8 @@ export const capabilitiesResponseSchema = z.object({
   auth_required: z.boolean(),
   features: featureFlagsSchema,
   capabilities: capabilityEntriesSchema.optional(),
+  integrations: integrationsInfoSchema.optional(),
+  network: networkInfoSchema.optional(),
 });
 
 /** Feature flags of a daemon without any optional module (PR 09 baseline). */

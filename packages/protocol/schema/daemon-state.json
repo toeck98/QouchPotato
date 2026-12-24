@@ -13,6 +13,18 @@
       ],
       "type": "string"
     },
+    "activity": {
+      "additionalProperties": false,
+      "properties": {
+        "manual_inhibitor": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "manual_inhibitor"
+      ],
+      "type": "object"
+    },
     "ambilight": {
       "additionalProperties": false,
       "properties": {
@@ -196,6 +208,17 @@
           "minimum": 0,
           "type": "number"
         },
+        "source": {
+          "default": "none",
+          "enum": [
+            "smtc",
+            "jellyfin",
+            "mpv",
+            "ytmusic",
+            "none"
+          ],
+          "type": "string"
+        },
         "state": {
           "enum": [
             "idle",
@@ -218,7 +241,8 @@
         "position_sec",
         "duration_sec",
         "position_at",
-        "playback_rate"
+        "playback_rate",
+        "source"
       ],
       "type": "object"
     },

@@ -79,6 +79,17 @@ def clear_mqtt_duplicate_issue(hass: HomeAssistant, entry_id: str) -> None:
     ir.async_delete_issue(hass, DOMAIN, _issue_id(ISSUE_MQTT_DUPLICATE, entry_id))
 
 
+@callback
+def async_check_mqtt_duplicate(
+    hass: HomeAssistant, entry: QouchPotatoConfigEntry, capabilities: Capabilities
+) -> None:
+    """Create or clear the MQTT issue for what the daemon reports."""
+    if capabilities.mqtt_discovery:
+        create_mqtt_duplicate_issue(hass, entry)
+    else:
+        clear_mqtt_duplicate_issue(hass, entry.entry_id)
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, str | int | float | None] | None
 ) -> RepairsFlow:

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { MEDIA_SOURCES, type MediaSource, type MediaTransportActionName } from "@qouchpotato/protocol";
 import type { QouchPotatoConfig } from "../config/index.js";
 import type { StateStore } from "../state/state-store.js";
 import type { MediaPlaybackState, MediaState } from "../state/types.js";
@@ -32,6 +33,16 @@ export const MEDIA_TRANSPORT_COMMANDS: readonly MediaTransportCommand[] = [
   "prev",
 ];
 
+/** Public API action (`media.transport`) → adapter command. `seek` carries a position and is handled separately. */
+const ACTION_COMMANDS: Readonly<Record<Exclude<MediaTransportActionName, "seek">, MediaTransportCommand>> = {
+  play: "play",
+  pause: "pause",
+  toggle: "play_pause",
+  stop: "stop",
+  next: "next",
+  previous: "prev",
+};
+
 export interface MediaTelemetrySnapshot {
   state: MediaPlaybackState;
   title: string | null;
@@ -48,6 +59,8 @@ export interface MediaTelemetryAdapter {
   poll(): Promise<MediaTelemetrySnapshot | null>;
   /** Sends a transport command to the player behind this adapter. `false` = not handled. */
   sendTransport?(command: MediaTransportCommand): Promise<boolean>;
+  /** Jumps to an absolute position (seconds). `false` = not handled. */
+  seek?(positionSec: number): Promise<boolean>;
   dispose?(): Promise<void> | void;
 }
 
@@ -65,7 +78,13 @@ function idleSnapshot(): MediaTelemetrySnapshot {
 
 /** Full `state.media` block for idle (no playback, no interpolation basis). */
 function idleMediaState(): MediaState {
-  return { ...IDLE_MEDIA, position_at: null, playback_rate: 0 };
+  return { ...IDLE_MEDIA, position_at: null, playback_rate: 0, source: "none" };
+}
+
+/** Public `media.source` of a snapshot: internal adapters (e.g. `simulated`) are reported as `none`. */
+function mediaSourceOf(snapshot: MediaTelemetrySnapshot): MediaSource {
+  if (snapshot.state === "idle") return "none";
+  return MEDIA_SOURCES.find((s) => s === snapshot.source) ?? "none";
 }
 
 const isActive = (s: MediaTelemetrySnapshot | null | undefined): s is MediaTelemetrySnapshot =>
@@ -88,6 +107,10 @@ function secondsOf(v: unknown): number {
 }
 
 const errorOf = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
+
+/** 100-ns ticks, the time unit of both WinRT and Jellyfin. */
+const TICKS_PER_SECOND = 10_000_000;
+const secondsToTicks = (seconds: number): number => Math.round(Math.max(0, seconds) * TICKS_PER_SECOND);
 
 // ---------------------------------------------------------------------------
 // Windows SMTC adapter (PowerShell + WinRT)
@@ -173,6 +196,18 @@ if ($ok) { 'true' } else { 'false' }
 `;
 }
 
+function smtcSeekScript(positionSec: number): string {
+  // The number is formatted by us (integer ticks), nothing from the request reaches the script verbatim.
+  return `${SMTC_PREAMBLE}
+if ($null -eq $session) { 'false'; exit 0 }
+$ok = Await ($session.TryChangePlaybackPositionAsync([long]${secondsToTicks(positionSec)})) ([bool])
+if ($ok) { 'true' } else { 'false' }
+`;
+}
+
+/** Last output line of a transport / seek script is `true` when the player accepted the command. */
+const smtcAccepted = (stdout: string): boolean => /^true$/i.test(stdout.trim().split(/\r?\n/).at(-1)?.trim() ?? "");
+
 /**
  * Parses the compact JSON printed by the SMTC poll script. Returns `null` when there is no media session (or
  * the output is not usable). `Stopped`/`Closed`/other statuses map to `"idle"`.
@@ -238,8 +273,12 @@ export class WindowsSmtcAdapter implements MediaTelemetryAdapter {
 
   async sendTransport(command: MediaTransportCommand): Promise<boolean> {
     if (this.platform !== "win32") return false;
-    const out = await this.run(smtcTransportScript(command), this.timeoutMs);
-    return /^true$/im.test(out.trim().split(/\r?\n/).at(-1) ?? "");
+    return smtcAccepted(await this.run(smtcTransportScript(command), this.timeoutMs));
+  }
+
+  async seek(positionSec: number): Promise<boolean> {
+    if (this.platform !== "win32") return false;
+    return smtcAccepted(await this.run(smtcSeekScript(positionSec), this.timeoutMs));
   }
 }
 
@@ -248,8 +287,6 @@ export class WindowsSmtcAdapter implements MediaTelemetryAdapter {
 // ---------------------------------------------------------------------------
 
 export type MediaFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
-
-const TICKS_PER_SECOND = 10_000_000;
 
 const ticksToSeconds = (ticks: unknown): number =>
   typeof ticks === "number" && Number.isFinite(ticks) ? Math.max(0, Math.floor(ticks / TICKS_PER_SECOND)) : 0;
@@ -383,12 +420,21 @@ export class JellyfinMediaAdapter implements MediaTelemetryAdapter {
   }
 
   async sendTransport(command: MediaTransportCommand): Promise<boolean> {
+    return this.postPlaystate(JELLYFIN_PLAYSTATE_COMMANDS[command]);
+  }
+
+  async seek(positionSec: number): Promise<boolean> {
+    return this.postPlaystate(`Seek?seekPositionTicks=${secondsToTicks(positionSec)}`);
+  }
+
+  private async postPlaystate(command: string): Promise<boolean> {
     const id = this.sessionId;
     if (id === null || this.baseUrl === "") return false;
-    const res = await this.fetchFn(
-      `${this.baseUrl}/Sessions/${encodeURIComponent(id)}/Playing/${JELLYFIN_PLAYSTATE_COMMANDS[command]}`,
-      { method: "POST", headers: this.headers(), signal: AbortSignal.timeout(this.timeoutMs) },
-    );
+    const res = await this.fetchFn(`${this.baseUrl}/Sessions/${encodeURIComponent(id)}/Playing/${command}`, {
+      method: "POST",
+      headers: this.headers(),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
     return res.ok;
   }
 
@@ -408,6 +454,7 @@ export class JellyfinMediaAdapter implements MediaTelemetryAdapter {
 export class SimulatedMediaAdapter implements MediaTelemetryAdapter {
   readonly name = "simulated";
   readonly sentCommands: MediaTransportCommand[] = [];
+  readonly seeks: number[] = [];
   private current: MediaTelemetrySnapshot | null = null;
 
   constructor(initial: MediaTelemetrySnapshot | null = null) {
@@ -448,6 +495,13 @@ export class SimulatedMediaAdapter implements MediaTelemetryAdapter {
         cur.position_sec = 0;
         break;
     }
+    return true;
+  }
+
+  async seek(positionSec: number): Promise<boolean> {
+    this.seeks.push(positionSec);
+    const cur = this.current;
+    if (cur !== null) cur.position_sec = cur.duration_sec > 0 ? Math.min(positionSec, cur.duration_sec) : positionSec;
     return true;
   }
 }
@@ -654,6 +708,7 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
       duration_sec: normalized.duration_sec,
       position_at: normalized.state === "idle" ? null : new Date(now).toISOString(),
       playback_rate: normalized.state === "playing" ? 1 : 0,
+      source: mediaSourceOf(normalized),
     });
     this.emit("updated", { ...normalized });
   }
@@ -684,16 +739,36 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
    * Forwards a transport command to the player: the adapter that currently supplies the state first, then the
    * others. Resolves `true` as soon as one adapter handled it; failures are reported as `media_error`.
    */
-  async sendTransport(command: MediaTransportCommand): Promise<boolean> {
+  sendTransport(command: MediaTransportCommand): Promise<boolean> {
+    return this.dispatch((adapter) => adapter.sendTransport?.(command));
+  }
+
+  /**
+   * Transport action of the public API (`POST /api/v1/media/transport`, WS `media.transport`). Same routing as
+   * {@link sendTransport}; a handled action triggers a poll so that clients see the result without waiting for
+   * the (possibly relaxed) poll interval. `false` = no player took it, the caller may fall back to a media key.
+   */
+  async transport(action: MediaTransportActionName, positionSec?: number): Promise<boolean> {
+    let handled: boolean;
+    if (action === "seek") {
+      if (positionSec === undefined) return false;
+      handled = await this.dispatch((adapter) => adapter.seek?.(positionSec));
+    } else {
+      handled = await this.sendTransport(ACTION_COMMANDS[action]);
+    }
+    if (handled) void this.pollNow();
+    return handled;
+  }
+
+  private async dispatch(send: (adapter: MediaTelemetryAdapter) => Promise<boolean> | undefined): Promise<boolean> {
     if (this.disposed || !this.cfg.enabled) return false;
     const ordered = [
       ...(this.activeAdapter ? [this.activeAdapter] : []),
       ...this.adapters.filter((a) => a !== this.activeAdapter),
     ];
     for (const adapter of ordered) {
-      if (!adapter.sendTransport) continue;
       try {
-        if (await adapter.sendTransport(command)) return true;
+        if ((await send(adapter)) === true) return true;
       } catch (err) {
         this.reportAdapterError(adapter, err);
       }

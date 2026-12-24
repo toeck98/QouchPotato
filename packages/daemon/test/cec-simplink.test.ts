@@ -501,8 +501,16 @@ describe("Cec: control commands", () => {
     expect(proc.stdin).toEqual(["pow 0", "on 0", "standby 0", "as"]);
   });
 
+  it("sends volume keys to the TV / AV receiver", () => {
+    const ctx = setup();
+    const proc = startReady(ctx);
+    for (const key of ["VOL_UP", "VOL_DOWN", "MUTE"] as const) expect(ctx.service.sendVolumeKey(key)).toBe(true);
+    expect(proc.stdin).toEqual(["pow 0", "volup", "voldown", "mute"]);
+  });
+
   it("refuses commands while not running", () => {
     const ctx = setup();
+    expect(ctx.service.sendVolumeKey("MUTE")).toBe(false);
     expect(ctx.service.powerOnTv()).toBe(false);
     ctx.service.start(); // spawned but not ready yet
     expect(ctx.service.standbyTv()).toBe(false);

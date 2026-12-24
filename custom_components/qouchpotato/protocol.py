@@ -112,6 +112,10 @@ class Capabilities:
     platform: str
     features: Mapping[str, bool]
     entries: Mapping[str, JsonObject]
+    #: The daemon also publishes MQTT discovery (None: older daemon).
+    mqtt_discovery: bool | None = None
+    #: MAC address for Wake-on-LAN (None: unknown or older daemon).
+    wol_mac: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +267,9 @@ def parse_capabilities(value: Any) -> Capabilities:
     _boolean(data, "auth_required")
     features = _object(data.get("features"), "features")
     entries = _object(data.get("capabilities", {}), "capability entries")
+    integrations = _object(data.get("integrations", {}), "integrations")
+    network = _object(data.get("network", {}), "network")
+    mqtt_discovery = integrations.get("mqtt_discovery")
     return Capabilities(
         protocol_version=_integer(data, "protocol_version"),
         instance_id=_string(data, "instance_id"),
@@ -271,6 +278,8 @@ def parse_capabilities(value: Any) -> Capabilities:
         platform=_string(data, "platform"),
         features={k: v for k, v in features.items() if isinstance(v, bool)},
         entries={k: v for k, v in entries.items() if isinstance(v, dict)},
+        mqtt_discovery=mqtt_discovery if isinstance(mqtt_discovery, bool) else None,
+        wol_mac=_optional_string(network, "wol_mac") or None,
     )
 
 
@@ -410,9 +419,14 @@ def subscribe_message() -> JsonObject:
     return {"type": "SUBSCRIBE", "topics": list(WS_TOPICS)}
 
 
-def request_message(request_id: int, method: str) -> JsonObject:
-    """Build a parameterless REQUEST."""
-    return {"type": "REQUEST", "id": request_id, "method": method}
+def request_message(
+    request_id: int, method: str, params: JsonObject | None = None
+) -> JsonObject:
+    """Build a REQUEST."""
+    message: JsonObject = {"type": "REQUEST", "id": request_id, "method": method}
+    if params is not None:
+        message["params"] = params
+    return message
 
 
 # ---------------------------------------------------------------------------

@@ -148,6 +148,9 @@ export const REQUEST_METHODS = [
   "vpn.connect",
   "vpn.disconnect",
   "ambilight.set",
+  "media.transport",
+  "activity.set_manual_inhibitor",
+  "system.power",
   /** PR 15 self-update: all three are strictly parameterless (`params` absent or `{}`). */
   "updates.check",
   "updates.install",

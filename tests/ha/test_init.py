@@ -10,21 +10,28 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from custom_components.qouchpotato.client import CannotConnectError, InvalidAuthError
+from custom_components.qouchpotato.client import (
+    CannotConnectError,
+    HostNotAllowedError,
+    InvalidAuthError,
+)
 from custom_components.qouchpotato.const import DOMAIN
 from custom_components.qouchpotato.protocol import Event, parse_capabilities
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .common import (
+    ENTRY_DATA,
     HOST,
     INSTANCE_ID,
     OTHER_INSTANCE_ID,
     PORT,
+    REPORTED_MAC,
     TOKEN,
+    WOL_MAC,
     FakeClient,
     capabilities_doc,
 )
@@ -86,6 +93,109 @@ async def test_setup_retries_while_offline(
     mock_capabilities.side_effect = CannotConnectError()
     assert not await hass.config_entries.async_setup(mock_entry.entry_id)
     assert mock_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_setup_while_offline_with_a_known_appliance(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_capabilities: AsyncMock,
+    setup_integration: Setup,
+) -> None:
+    """The media player must exist to turn the appliance on."""
+    client = await setup_integration()
+    client.connect(network={"wol_mac": REPORTED_MAC})
+    assert mock_entry.data["last_seen"] == {
+        "protocol_version": 2,
+        "version": "0.2.9",
+        "install_mode": "system",
+        "platform": "win32",
+        "wol_mac": REPORTED_MAC,
+    }
+    assert await hass.config_entries.async_unload(mock_entry.entry_id)
+
+    mock_capabilities.side_effect = CannotConnectError()
+    with patch.object(FakeClient, "connect", lambda _client: None):
+        offline = await setup_integration()
+    assert mock_entry.state is ConfigEntryState.LOADED
+    assert offline is not client
+    assert offline.instance_id == INSTANCE_ID
+    assert mock_entry.runtime_data.wol_mac == WOL_MAC
+    state = hass.states.get("media_player.qouchpotato")
+    assert state is not None
+    assert state.state == STATE_OFF
+
+    offline.connect()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get("media_player.qouchpotato")
+    assert state is not None
+    assert state.state == "playing"
+    # A daemon that does not know its address does not delete the known one.
+    assert mock_entry.data["last_seen"]["wol_mac"] == REPORTED_MAC
+
+
+async def test_other_errors_do_not_use_the_known_appliance(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, mock_capabilities: AsyncMock
+) -> None:
+    last_seen = {
+        "protocol_version": 2,
+        "version": "0.2.9",
+        "install_mode": "system",
+        "platform": "win32",
+        "wol_mac": None,
+    }
+    hass.config_entries.async_update_entry(
+        mock_entry, data={**mock_entry.data, "last_seen": last_seen}
+    )
+    mock_capabilities.side_effect = HostNotAllowedError()
+    assert not await hass.config_entries.async_setup(mock_entry.entry_id)
+    assert mock_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            {"turn_off_mode": "tv_standby", "volume_mode": "keys"},
+            {"turn_off_mode": "cec_standby", "volume_mode": "windows"},
+        ),
+        (
+            {"turn_off_mode": "suspend", "volume_mode": "none", "wol_mac": WOL_MAC},
+            {"turn_off_mode": "pc_sleep", "volume_mode": "none", "wol_mac": WOL_MAC},
+        ),
+        ({"turn_off_mode": "poweroff"}, {"turn_off_mode": "poweroff"}),
+        ({}, {}),
+    ],
+)
+async def test_migration_renames_options(
+    hass: HomeAssistant,
+    clients: list[FakeClient],
+    old: dict[str, str],
+    new: dict[str, str],
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=INSTANCE_ID,
+        data=ENTRY_DATA,
+        options=old,
+        version=1,
+        minor_version=1,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.minor_version == 2
+    assert entry.options == new
+
+
+async def test_entry_of_a_newer_version(
+    hass: HomeAssistant, clients: list[FakeClient]
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=INSTANCE_ID, data=ENTRY_DATA, version=2
+    )
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
 
 
 async def test_setup_with_another_instance(
@@ -160,6 +270,7 @@ async def test_services_are_refreshed_periodically(
 ) -> None:
     client = await setup_integration()
     client.async_get_diagnostics.assert_awaited_once()
+    client.async_get_settings.assert_awaited_once()
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5, seconds=1))
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -169,6 +280,7 @@ async def test_services_are_refreshed_periodically(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=10, seconds=2))
     await hass.async_block_till_done(wait_background_tasks=True)
     assert client.async_get_diagnostics.await_count == 2
+    assert client.async_get_settings.await_count == 2
 
 
 @pytest.mark.parametrize("protocol", [0, 4])

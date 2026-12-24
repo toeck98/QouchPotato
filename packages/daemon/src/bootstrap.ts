@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { REMOTE_KEY_EVENT } from "@qouchpotato/protocol";
 import {
   DaemonApiServer,
   WindowsSystemPowerController,
@@ -53,6 +54,7 @@ import {
   type SecretStore,
 } from "./core/secret-store.js";
 import { SETTINGS_FILE_NAME, SettingsStore } from "./core/settings-store.js";
+import { resolveWolMac } from "./core/wol-mac.js";
 import {
   ACTION_LAUNCH_JELLYFIN,
   ACTION_LAUNCH_YOUTUBE,
@@ -770,6 +772,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ambilight: hyperion,
       cec,
       bluetooth,
+      media,
       power,
       settings,
       diagnostics: () => diagnostics(),
@@ -781,6 +784,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       imageProxy,
       capabilityProbe: capabilities,
       updates,
+      // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
+      integrations: { mqtt_discovery: config.mqtt.enabled },
+      wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
     },
   );
   apiRef = api;
@@ -890,6 +896,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   cec.on("action", onAction);
   // Physical activity: CEC remote keys and native global hotkeys (API / MQTT / UI are recorded at their entry).
   cec.on("action", () => activity.recordActivity("cec"));
+  // Physical TV remote → automations (Home Assistant event entity). Phones have no use for it.
+  cec.on("remote_key", (key) =>
+    api.broadcastEvent(REMOTE_KEY_EVENT, { key, source: "cec" }, (c) => c.role !== "device"),
+  );
   hotkeyListener.on("action", () => activity.recordActivity("hotkey"));
   // TV standby is a hard inhibitor until the TV wakes up again.
   cec.on("tv_standby", () => activity.setInhibitor("tv_standby", true, "TV in standby"));

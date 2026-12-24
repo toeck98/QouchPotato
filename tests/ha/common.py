@@ -16,7 +16,14 @@ from custom_components.qouchpotato.protocol import (
     parse_capabilities,
     parse_state,
 )
-from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TOKEN, CONF_VERIFY_SSL
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_HOST,
+    CONF_PORT,
+    CONF_TOKEN,
+    CONF_VERIFY_SSL,
+)
+from homeassistant.core import HomeAssistant, State
 
 INSTANCE_ID = "test-instance"
 OTHER_INSTANCE_ID = "other-instance"
@@ -26,6 +33,7 @@ PORT = 8080
 TOKEN = "test-" + "tok-" * 4 + "end"
 NEW_TOKEN = "test-" + "new-" * 4 + "end"
 WOL_MAC = ":".join(["02"] * 6)
+REPORTED_MAC = ":".join(["06"] * 6)
 
 ENDPOINT_INPUT = {
     CONF_HOST: HOST,
@@ -35,8 +43,8 @@ ENDPOINT_INPUT = {
 }
 ENTRY_DATA = {**ENDPOINT_INPUT, CONF_TOKEN: TOKEN, CONF_PAIRED_DEVICE_ID: "device-1"}
 ENTRY_OPTIONS = {
-    "turn_off_mode": "suspend",
-    "volume_mode": "keys",
+    "turn_off_mode": "pc_sleep",
+    "volume_mode": "windows",
     CONF_WOL_MAC: WOL_MAC,
 }
 
@@ -103,6 +111,7 @@ def state_doc(
             "duration_sec": 2,
             "position_at": None,
             "playback_rate": 1,
+            "source": "smtc",
         },
         "vpn": {
             "connected": True,
@@ -167,6 +176,15 @@ def diagnostics_doc(
     }
 
 
+def settings_doc(**updates: Any) -> dict[str, Any]:
+    """Return the part of the runtime settings the integration uses."""
+    return {
+        "updates": {"auto_install": False, **updates},
+        "immich": {"idle_start_minutes": 10},
+        "trailers": {"max_cache_gb": 5},
+    }
+
+
 def hello_ack(**overrides: Any) -> HelloAck:
     """Return the parsed HELLO_ACK."""
     capabilities = parse_capabilities(capabilities_doc(**overrides))
@@ -176,6 +194,25 @@ def hello_ack(**overrides: Any) -> HelloAck:
         server_version=capabilities.version,
         capabilities=capabilities,
     )
+
+
+async def call_entity(
+    hass: HomeAssistant, entity_id: str, service: str, **data: Any
+) -> None:
+    """Call an action of the platform the entity belongs to."""
+    await hass.services.async_call(
+        entity_id.partition(".")[0],
+        service,
+        {ATTR_ENTITY_ID: entity_id, **data},
+        blocking=True,
+    )
+
+
+def get_state(hass: HomeAssistant, entity_id: str) -> State:
+    """Return the state of an entity that must exist."""
+    state = hass.states.get(entity_id)
+    assert state is not None, entity_id
+    return state
 
 
 class FakeClient:
@@ -192,7 +229,15 @@ class FakeClient:
             return_value={"status": "started", "updates": update_doc()}
         )
         self.async_get_diagnostics = AsyncMock(return_value=diagnostics_doc())
+        self.async_get_settings = AsyncMock(return_value=settings_doc())
+        self.async_patch_settings = AsyncMock(return_value=settings_doc())
+        self.async_request = AsyncMock(return_value={})
         self.on_start: Callable[[FakeClient], None] = FakeClient.connect
+
+    @property
+    def requests(self) -> list[tuple[Any, ...]]:
+        """Return method and parameters of every REQUEST."""
+        return [call.args for call in self.async_request.call_args_list]
 
     def start(
         self,
@@ -205,6 +250,10 @@ class FakeClient:
         self.listener.on_connected(hello_ack(**hello))
         self.push(update_doc() if updates is None else updates)
 
-    def push(self, updates: dict[str, Any] | None) -> None:
+    def push(self, updates: dict[str, Any] | None = None, **state: Any) -> None:
         """Simulate a state change."""
-        self.listener.on_state(parse_state(state_doc(updates)))
+        self.listener.on_state(parse_state(state_doc(updates, **state)))
+
+    def disconnect(self) -> None:
+        """Simulate an appliance that was switched off."""
+        self.listener.on_disconnected(updating=False)

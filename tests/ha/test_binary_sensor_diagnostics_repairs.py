@@ -6,18 +6,22 @@ from pathlib import Path
 import re
 from typing import Any
 
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.qouchpotato as integration
 from custom_components.qouchpotato.client import CannotConnectError
 from custom_components.qouchpotato.config_flow import ERRORS
-from custom_components.qouchpotato.const import DOMAIN, TURN_OFF_MODES, VOLUME_MODES
-from custom_components.qouchpotato.diagnostics import async_get_config_entry_diagnostics
-from custom_components.qouchpotato.repairs import (
-    async_create_fix_flow,
-    clear_mqtt_duplicate_issue,
-    create_mqtt_duplicate_issue,
+from custom_components.qouchpotato.const import (
+    APPS,
+    DOMAIN,
+    INSTALL_MODES,
+    TURN_OFF_MODES,
+    VOLUME_MODES,
 )
+from custom_components.qouchpotato.diagnostics import async_get_config_entry_diagnostics
+from custom_components.qouchpotato.repairs import async_create_fix_flow
+from custom_components.qouchpotato.select import AMBILIGHT_MODES
 from homeassistant.components.repairs import ConfirmRepairFlow
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
@@ -28,6 +32,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util.yaml import load_yaml_dict
 
 from .common import (
     HOST,
@@ -42,6 +47,9 @@ from .common import (
 CONNECTION = "binary_sensor.qouchpotato_connection"
 BROKER = "binary_sensor.qouchpotato_broker_service"
 HELPER = "binary_sensor.qouchpotato_windows_helper"
+TV = "binary_sensor.qouchpotato_tv"
+GAMING = "binary_sensor.qouchpotato_gaming"
+AMBIENT = "binary_sensor.qouchpotato_ambient_mode"
 INTEGRATION_DIR = Path(integration.__file__).parent
 
 type Setup = Callable[[], Awaitable[FakeClient]]
@@ -107,6 +115,34 @@ async def test_service_sensors_are_only_added_when_configured(
     assert state_of(hass, BROKER) == STATE_UNAVAILABLE
 
 
+@pytest.mark.parametrize(
+    ("entity_id", "state", "expected"),
+    [
+        (TV, {"tv_cec_connected": True}, STATE_ON),
+        (TV, {"tv_cec_connected": False}, STATE_OFF),
+        (GAMING, {"active_app": "launcher"}, STATE_OFF),
+        (GAMING, {"active_app": "steam"}, STATE_ON),
+        (GAMING, {"active_app": "emulationstation"}, STATE_ON),
+        # No daemon reports the ambient mode yet.
+        (AMBIENT, {}, STATE_OFF),
+        (AMBIENT, {"ambient": {"active": True}}, STATE_ON),
+        (AMBIENT, {"ambient": "broken"}, STATE_OFF),
+    ],
+)
+async def test_state_sensors(
+    hass: HomeAssistant,
+    setup_integration: Setup,
+    entity_id: str,
+    state: dict[str, Any],
+    expected: str,
+) -> None:
+    client = await setup_integration()
+    client.push(**state)
+    assert state_of(hass, entity_id) == expected
+    client.disconnect()
+    assert state_of(hass, entity_id) == STATE_UNAVAILABLE
+
+
 # ---- diagnostics -------------------------------------------------------------
 
 
@@ -122,7 +158,9 @@ async def test_diagnostics_contain_no_private_data(
     assert result["services"]["broker"]["reachable"] is True
     assert result["updates"]["latest_version"] == "0.3.0"
     assert result["state"]["vpn"] == {"connected": True, "mode": "wireguard_service"}
-    assert result["entry"]["options"]["turn_off_mode"] == "suspend"
+    assert result["entry"]["options"]["turn_off_mode"] == "pc_sleep"
+    assert result["state"]["media"] == {"state": "playing", "source": "smtc"}
+    assert result["daemon"]["wol_mac_known"] is False
 
     dump = json.dumps(result)
     for private in (
@@ -151,15 +189,41 @@ async def test_diagnostics_without_state(
 # ---- repairs -----------------------------------------------------------------
 
 
-async def test_mqtt_duplicate_issue(
-    hass: HomeAssistant, mock_entry: MockConfigEntry, issue_registry: ir.IssueRegistry
+async def test_mqtt_duplicate_issue_follows_the_daemon(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    setup_integration: Setup,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     issue_id = f"mqtt_duplicate_{mock_entry.entry_id}"
-    create_mqtt_duplicate_issue(hass, mock_entry)
+    client = await setup_integration()
+    # An older daemon does not report whether it uses MQTT.
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    client.disconnect()
+    client.connect(integrations={"mqtt_discovery": True})
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.severity is ir.IssueSeverity.WARNING
-    clear_mqtt_duplicate_issue(hass, mock_entry.entry_id)
+    assert issue.translation_placeholders == {"name": "QouchPotato"}
+
+    client.disconnect()
+    client.connect(integrations={"mqtt_discovery": False})
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_mqtt_duplicate_issue_is_removed_with_the_entry(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    setup_integration: Setup,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    issue_id = f"mqtt_duplicate_{mock_entry.entry_id}"
+    client = await setup_integration()
+    client.connect(integrations={"mqtt_discovery": True})
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert await hass.config_entries.async_remove(mock_entry.entry_id)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
@@ -209,6 +273,11 @@ def test_every_key_used_in_the_code_is_translated() -> None:
     selectors = strings["selector"]
     assert selectors["turn_off_mode"]["options"].keys() == set(TURN_OFF_MODES)
     assert selectors["volume_mode"]["options"].keys() == set(VOLUME_MODES)
+    assert selectors["app"]["options"].keys() == APPS.keys()
+    entities = strings["entity"]
+    assert entities["sensor"]["active_app"]["state"].keys() == APPS.keys()
+    assert entities["sensor"]["install_mode"]["state"].keys() == set(INSTALL_MODES)
+    assert entities["select"]["ambilight_mode"]["state"].keys() == set(AMBILIGHT_MODES)
 
     python = "".join(
         path.read_text(encoding="utf-8") for path in INTEGRATION_DIR.glob("*.py")
@@ -217,11 +286,23 @@ def test_every_key_used_in_the_code_is_translated() -> None:
     assert used == strings["exceptions"].keys()
 
 
-def test_icons_belong_to_entities() -> None:
-    entities = load_json("strings.json")["entity"]
-    icons = load_json("icons.json")["entity"]
-    for platform, keys in icons.items():
-        assert keys.keys() == entities[platform].keys()
+def test_icons_belong_to_entities_and_actions() -> None:
+    strings = load_json("strings.json")
+    icons = load_json("icons.json")
+    assert icons["entity"].keys() == strings["entity"].keys()
+    for platform, keys in icons["entity"].items():
+        assert keys.keys() == strings["entity"][platform].keys()
+    assert icons["services"].keys() == strings["services"].keys()
+
+
+def test_actions_are_described() -> None:
+    described = load_yaml_dict(str(INTEGRATION_DIR / "services.yaml"))
+    strings = load_json("strings.json")["services"]
+    assert described.keys() == strings.keys()
+    for name, action in described.items():
+        assert action["fields"].keys() == strings[name]["fields"].keys()
+    options = described["launch_app"]["fields"]["app"]["selector"]["select"]["options"]
+    assert options == list(APPS)
 
 
 def test_manifest_version_matches_the_release() -> None:

@@ -110,6 +110,21 @@ export const updatesConfigSchema = z
   })
   .strict();
 
+/** Network facts the daemon reports to its clients. */
+export const networkSchema = z
+  .object({
+    /**
+     * MAC address for Wake-on-LAN (`aa:bb:cc:dd:ee:ff`, `-` / no separators are fine). Empty = the interface the
+     * client is connected through is detected automatically.
+     */
+    wol_mac: z
+      .string()
+      .trim()
+      .regex(/^$|^[0-9a-f]{2}(?:[:-]?[0-9a-f]{2}){5}$/i, "must be empty or a MAC address")
+      .default(""),
+  })
+  .strict();
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -213,6 +228,7 @@ export const configSchema = z
       .strict(),
     media: mediaSchema.prefault({}),
     updates: updatesConfigSchema.prefault({}),
+    network: networkSchema.prefault({}),
     mqtt: z
       .object({
         enabled: z.boolean(),
@@ -249,13 +265,15 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  * (`server.auth_token`, `server.allow_insecure_no_auth`, `server.cors_origins`, `server.allowed_hosts`,
  * `server.max_ws_per_ip`, `apps.launcher.auto_launch`).
  */
-export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" | "media" | "updates"> & {
+export type QouchPotatoConfigInput = Omit<QouchPotatoConfig, "server" | "apps" | "media" | "updates" | "network"> & {
   server: ServerConfigInput;
   apps: Omit<QouchPotatoConfig["apps"], "launcher"> & { launcher: z.input<typeof launcherSchema> };
   /** Optional: a missing `media` section (or missing fields in it) falls back to the schema defaults. */
   media?: z.input<typeof mediaSchema>;
   /** Optional: a missing `updates` section falls back to `{ policy: "enabled", repo: "toeck98/QouchPotato" }`. */
   updates?: z.input<typeof updatesConfigSchema>;
+  /** Optional: a missing `network` section means automatic Wake-on-LAN MAC detection. */
+  network?: z.input<typeof networkSchema>;
 };
 
 /** Fills the schema defaults of {@link QouchPotatoConfigInput} without re-validating the rest. */
@@ -266,6 +284,7 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
   return {
     ...config,
     updates,
+    network: { wol_mac: config.network?.wol_mac ?? "" },
     media: {
       enabled: media?.enabled ?? true,
       poll_interval_ms: media?.poll_interval_ms ?? 2000,

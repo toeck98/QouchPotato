@@ -51,6 +51,7 @@ const media = (patch: Partial<MediaState> = {}): MediaState => ({
   duration_sec: 600,
   position_at: new Date(Date.now()).toISOString(),
   playback_rate: 1,
+  source: "smtc",
   ...patch,
 });
 

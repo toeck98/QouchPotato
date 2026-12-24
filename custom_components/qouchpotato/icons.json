@@ -18,12 +18,111 @@
         "state": {
           "on": "mdi:monitor-off"
         }
+      },
+      "tv_on": {
+        "default": "mdi:television-off",
+        "state": {
+          "on": "mdi:television"
+        }
+      },
+      "gaming": {
+        "default": "mdi:controller-off",
+        "state": {
+          "on": "mdi:controller"
+        }
+      },
+      "ambient_active": {
+        "default": "mdi:image-off-outline",
+        "state": {
+          "on": "mdi:image-multiple"
+        }
+      }
+    },
+    "button": {
+      "check_updates": {
+        "default": "mdi:update"
+      },
+      "tv_standby": {
+        "default": "mdi:television-off"
+      },
+      "start_ambient": {
+        "default": "mdi:image-multiple"
+      },
+      "restart_daemon": {
+        "default": "mdi:restart"
+      }
+    },
+    "event": {
+      "remote_key": {
+        "default": "mdi:remote-tv"
+      }
+    },
+    "light": {
+      "ambilight": {
+        "default": "mdi:television-ambient-light"
+      }
+    },
+    "number": {
+      "ambient_idle_timeout": {
+        "default": "mdi:timer-sand"
+      },
+      "trailer_cache_budget": {
+        "default": "mdi:harddisk"
+      }
+    },
+    "remote": {
+      "remote": {
+        "default": "mdi:remote"
+      }
+    },
+    "select": {
+      "vpn_country": {
+        "default": "mdi:earth"
+      },
+      "ambilight_mode": {
+        "default": "mdi:television-ambient-light"
+      },
+      "ambilight_effect": {
+        "default": "mdi:creation"
+      }
+    },
+    "sensor": {
+      "active_app": {
+        "default": "mdi:application"
+      },
+      "install_mode": {
+        "default": "mdi:package-variant-closed"
+      },
+      "public_ip": {
+        "default": "mdi:ip-network"
+      }
+    },
+    "switch": {
+      "vpn": {
+        "default": "mdi:vpn"
+      },
+      "ambient_inhibitor": {
+        "default": "mdi:sleep",
+        "state": {
+          "on": "mdi:sleep-off"
+        }
+      },
+      "auto_update": {
+        "default": "mdi:update"
       }
     },
     "update": {
       "update": {
         "default": "mdi:sofa"
       }
+    }
+  },
+  "services": {
+    "send_text": {
+      "service": "mdi:keyboard"
+    },
+    "launch_app": {
+      "service": "mdi:rocket-launch"
     }
   }
 }

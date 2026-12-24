@@ -179,6 +179,13 @@
                     "BLUE"
                   ],
                   "type": "string"
+                },
+                "target": {
+                  "enum": [
+                    "windows",
+                    "cec"
+                  ],
+                  "type": "string"
                 }
               },
               "required": [

@@ -95,7 +95,7 @@
         "data_description": {
           "turn_off_mode": "Was passiert, wenn Home Assistant das Gerät ausschaltet.",
           "volume_mode": "Wie Home Assistant die Lautstärke ändert.",
-          "wol_mac": "Wird zum Einschalten des Geräts verwendet. Leer lassen, um dies auszuschalten."
+          "wol_mac": "Wird zum Einschalten des Geräts verwendet. Leer lassen, um die vom Gerät gemeldete Adresse zu verwenden."
         }
       }
     },
@@ -106,15 +106,26 @@
   "selector": {
     "turn_off_mode": {
       "options": {
-        "tv_standby": "Fernseher in Standby schalten",
-        "suspend": "Gerät in den Energiesparmodus versetzen",
+        "cec_standby": "Fernseher in Standby schalten",
+        "pc_sleep": "Gerät in den Energiesparmodus versetzen",
+        "both": "Fernseher in Standby schalten und Gerät in den Energiesparmodus versetzen",
         "poweroff": "Gerät herunterfahren"
       }
     },
     "volume_mode": {
       "options": {
-        "keys": "Lautstärketasten",
+        "windows": "Lautstärke des Geräts",
+        "cec": "Lautstärke des Fernsehers oder Receivers (HDMI-CEC)",
         "none": "Keine Lautstärkeregelung"
+      }
+    },
+    "app": {
+      "options": {
+        "launcher": "Launcher",
+        "youtube": "YouTube",
+        "jellyfin": "Jellyfin",
+        "steam": "Steam",
+        "emulationstation": "EmulationStation"
       }
     }
   },
@@ -128,6 +139,111 @@
       },
       "helper_problem": {
         "name": "Windows-Helper"
+      },
+      "tv_on": {
+        "name": "Fernseher"
+      },
+      "gaming": {
+        "name": "Gaming"
+      },
+      "ambient_active": {
+        "name": "Ambient-Modus"
+      }
+    },
+    "button": {
+      "check_updates": {
+        "name": "Nach Updates suchen"
+      },
+      "tv_standby": {
+        "name": "Fernseher in Standby"
+      },
+      "start_ambient": {
+        "name": "Ambient-Modus starten"
+      },
+      "restart_daemon": {
+        "name": "Daemon neu starten"
+      }
+    },
+    "event": {
+      "remote_key": {
+        "name": "Fernbedienungstaste"
+      }
+    },
+    "light": {
+      "ambilight": {
+        "name": "Ambilight",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "ambilight": "Bildschirmfarben",
+              "bias_light": "Hintergrundlicht"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "ambient_idle_timeout": {
+        "name": "Leerlaufzeit bis zum Ambient-Modus"
+      },
+      "trailer_cache_budget": {
+        "name": "Speicherplatz für Trailer"
+      }
+    },
+    "remote": {
+      "remote": {
+        "name": "Fernbedienung"
+      }
+    },
+    "select": {
+      "vpn_country": {
+        "name": "VPN-Land"
+      },
+      "ambilight_mode": {
+        "name": "Ambilight-Modus",
+        "state": {
+          "ambilight": "Bildschirmfarben",
+          "bias_light": "Hintergrundlicht",
+          "effect": "Effekt",
+          "off": "Aus"
+        }
+      },
+      "ambilight_effect": {
+        "name": "Ambilight-Effekt"
+      }
+    },
+    "sensor": {
+      "active_app": {
+        "name": "Aktive App",
+        "state": {
+          "launcher": "Launcher",
+          "youtube": "YouTube",
+          "jellyfin": "Jellyfin",
+          "steam": "Steam",
+          "emulationstation": "EmulationStation"
+        }
+      },
+      "install_mode": {
+        "name": "Installationsart",
+        "state": {
+          "system": "Systemdienst",
+          "user": "Benutzerinstallation",
+          "dev": "Entwicklung"
+        }
+      },
+      "public_ip": {
+        "name": "Öffentliche IP-Adresse"
+      }
+    },
+    "switch": {
+      "vpn": {
+        "name": "VPN"
+      },
+      "ambient_inhibitor": {
+        "name": "Ambient-Sperre"
+      },
+      "auto_update": {
+        "name": "Automatische Updates"
       }
     },
     "update": {
@@ -162,6 +278,39 @@
     },
     "update_refused": {
       "message": "QouchPotato hat die Installation des Updates abgelehnt: {reason}"
+    },
+    "request_refused": {
+      "message": "QouchPotato hat den Befehl abgelehnt: {reason}"
+    },
+    "settings_read_only": {
+      "message": "Der Zugriff von Home Assistant erlaubt keine Änderung der QouchPotato-Einstellungen. Ändere diese Einstellung am Gerät."
+    },
+    "unknown_source": {
+      "message": "QouchPotato hat keine App namens {source}."
+    },
+    "no_wol_mac": {
+      "message": "Das Gerät ist ausgeschaltet und seine MAC-Adresse unbekannt. Trage die Adresse in den Optionen der Integration ein."
+    },
+    "wol_failed": {
+      "message": "Das Wake-on-LAN-Paket konnte nicht gesendet werden: {error}"
+    },
+    "unknown_command": {
+      "message": "Die Fernbedienung hat keine Taste {command}. Bekannte Tasten: {commands}"
+    },
+    "no_effect": {
+      "message": "Hyperion bietet keinen Effekt an."
+    },
+    "no_vpn_country": {
+      "message": "Auf dem Gerät ist kein VPN-Land eingerichtet."
+    },
+    "entry_not_found": {
+      "message": "Dieses QouchPotato-Gerät gibt es nicht."
+    },
+    "entry_ambiguous": {
+      "message": "Es gibt mehr als ein QouchPotato-Gerät. Wähle eines aus."
+    },
+    "entry_not_loaded": {
+      "message": "{name} ist im Moment nicht eingerichtet."
     }
   },
   "issues": {
@@ -172,6 +321,40 @@
     "mqtt_duplicate": {
       "title": "{name} ist doppelt eingerichtet",
       "description": "Dasselbe Gerät ist auch über MQTT-Discovery verfügbar. Schalte MQTT in den QouchPotato-Einstellungen aus oder entferne diese Integration, sonst gibt es alle Entitäten doppelt."
+    }
+  },
+  "services": {
+    "send_text": {
+      "name": "Text senden",
+      "description": "Tippt einen Text auf dem Gerät ein, zum Beispiel in ein Suchfeld.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "Der Text, der eingegeben wird."
+        },
+        "submit": {
+          "name": "Absenden",
+          "description": "Nach dem Text die Eingabetaste drücken."
+        },
+        "config_entry_id": {
+          "name": "Gerät",
+          "description": "Nur nötig, wenn es mehr als ein Gerät gibt."
+        }
+      }
+    },
+    "launch_app": {
+      "name": "App starten",
+      "description": "Bringt eine App in den Vordergrund.",
+      "fields": {
+        "app": {
+          "name": "App",
+          "description": "Die App, die gestartet wird."
+        },
+        "config_entry_id": {
+          "name": "Gerät",
+          "description": "Nur nötig, wenn es mehr als ein Gerät gibt."
+        }
+      }
     }
   }
 }

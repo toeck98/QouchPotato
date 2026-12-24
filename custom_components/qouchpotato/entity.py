@@ -1,6 +1,7 @@
 """Base entity of the QouchPotato integration."""
 
-from typing import override
+from collections.abc import Mapping
+from typing import Any, override
 
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -45,3 +46,38 @@ class QouchPotatoEntity(Entity):
         """Follow the runtime data."""
         await super().async_added_to_hass()
         self.async_on_remove(self.runtime.async_add_listener(self.async_write_ha_state))
+
+
+class QouchPotatoAmbilightEntity(QouchPotatoEntity):
+    """Entity that controls the Ambilight."""
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True while the daemon reaches Hyperion."""
+        return super().available and self.ambilight.get("reachable") is True
+
+    @property
+    def ambilight(self) -> Mapping[str, Any]:
+        """Return the Ambilight part of the state."""
+        return self.runtime.block("ambilight")
+
+    @property
+    def mode(self) -> str:
+        """Return the active mode, ``off`` while the LEDs are switched off."""
+        mode = self.ambilight.get("mode")
+        if self.ambilight.get("enabled") is not True or not isinstance(mode, str):
+            return "off"
+        return mode
+
+    @property
+    def effects(self) -> list[str]:
+        """Return the names of the effects Hyperion offers."""
+        effects = self.ambilight.get("effects")
+        return list(effects) if isinstance(effects, list) else []
+
+    @property
+    def active_effect(self) -> str | None:
+        """Return the name of the running effect."""
+        effect = self.ambilight.get("active_effect")
+        return effect if self.mode == "effect" and isinstance(effect, str) else None

@@ -94,6 +94,7 @@ describe("Launcher App: now playing", () => {
           duration_sec: 2520,
           position_at: null,
           playback_rate: 0,
+          source: "smtc",
         },
       }),
     );
@@ -116,6 +117,7 @@ describe("Launcher App: now playing", () => {
           duration_sec: 0,
           position_at: null,
           playback_rate: 0,
+          source: "smtc",
         },
       }),
     );
@@ -132,6 +134,7 @@ describe("Launcher App: now playing", () => {
           duration_sec: 100,
           position_at: null,
           playback_rate: 0,
+          source: "smtc",
         },
       }),
     });

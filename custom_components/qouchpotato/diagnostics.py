@@ -18,10 +18,11 @@ from .runtime import QouchPotatoConfigEntry
 
 TO_REDACT: Final = {CONF_HOST, CONF_TOKEN, CONF_PAIRED_DEVICE_ID, CONF_WOL_MAC}
 STATE_FIELDS: Final = {
-    "media": ("state",),
+    "media": ("state", "source"),
     "vpn": ("connected", "mode"),
     "ambilight": ("reachable", "enabled", "mode"),
     "bluetooth": ("available", "powered", "scanning"),
+    "activity": ("manual_inhibitor",),
 }
 
 
@@ -79,6 +80,8 @@ async def async_get_config_entry_diagnostics(
             "install_mode": capabilities.install_mode,
             "platform": capabilities.platform,
             "features": dict(capabilities.features),
+            "mqtt_discovery": capabilities.mqtt_discovery,
+            "wol_mac_known": capabilities.wol_mac is not None,
             "capabilities": {
                 key: {
                     "available": value.get("available"),
@@ -94,6 +97,7 @@ async def async_get_config_entry_diagnostics(
     }
     secrets = (
         runtime.instance_id,
+        *filter(None, (runtime.wol_mac, capabilities.wol_mac)),
         *(
             value
             for key in TO_REDACT

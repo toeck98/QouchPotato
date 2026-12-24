@@ -1,0 +1,34 @@
+send_text:
+  fields:
+    text:
+      required: true
+      example: "Blade Runner"
+      selector:
+        text:
+    submit:
+      default: false
+      selector:
+        boolean:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: qouchpotato
+
+launch_app:
+  fields:
+    app:
+      required: true
+      example: youtube
+      selector:
+        select:
+          translation_key: app
+          options:
+            - launcher
+            - youtube
+            - jellyfin
+            - steam
+            - emulationstation
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: qouchpotato

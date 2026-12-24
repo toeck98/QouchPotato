@@ -109,6 +109,7 @@ describe("MediaBridgeService: position interpolation", () => {
       position_sec: 10,
       position_at: "2026-01-01T12:00:00.000Z",
       playback_rate: 1,
+      source: "smtc",
     });
 
     let broadcasts = 0;
@@ -145,6 +146,7 @@ describe("MediaBridgeService: position interpolation", () => {
       position_sec: 100,
       position_at: "2026-01-01T12:00:04.000Z",
       playback_rate: 1,
+      source: "smtc",
     });
 
     vi.advanceTimersByTime(2000);

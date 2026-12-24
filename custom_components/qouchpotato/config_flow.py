@@ -65,6 +65,7 @@ from .const import (
 )
 from .protocol import HealthInfo
 from .runtime import QouchPotatoConfigEntry
+from .wol import normalize_mac
 
 if TYPE_CHECKING:
     # Home Assistant 2026.10 replaced voluptuous by probatio and aliases the old name
@@ -74,7 +75,6 @@ else:
     import voluptuous as vol
 
 PAIRING_CODE: Final = re.compile(r"[0-9]{6}")
-MAC_ADDRESS: Final = re.compile(r"[0-9a-f]{12}")
 DEVICE_NAME_MAX: Final = 64
 
 ERRORS: Final[dict[type[QouchPotatoError], str]] = {
@@ -147,18 +147,12 @@ def normalize_endpoint(user_input: Mapping[str, Any]) -> Endpoint:
     return Endpoint(host.strip("[]"), port, use_tls, bool(user_input[CONF_VERIFY_SSL]))
 
 
-def normalize_mac(value: str) -> str | None:
-    """Return ``aa:bb:cc:dd:ee:ff``, None if the value is not a MAC address."""
-    digits = re.sub(r"[-:.\s]", "", value).lower()
-    if not MAC_ADDRESS.fullmatch(digits):
-        return None
-    return ":".join(digits[i : i + 2] for i in range(0, 12, 2))
-
-
 class QouchPotatoConfigFlow(ConfigFlow, domain=DOMAIN):
     """Discover, pair, re-pair and reconfigure an appliance."""
 
     VERSION = 1
+    # 2: options turn_off_mode and volume_mode were renamed.
+    MINOR_VERSION = 2
 
     _endpoint: Endpoint
     _instance_id: str

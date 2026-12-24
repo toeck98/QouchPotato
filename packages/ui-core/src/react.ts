@@ -4,6 +4,7 @@ import type {
   CapabilitiesResponse,
   ClientKind,
   ClientMessage,
+  MediaTransportActionName,
   PowerAction,
   RemoteKey,
   SystemState,
@@ -74,6 +75,19 @@ export function useCapabilities(client: DaemonClient): CapabilitiesResult {
   return { capabilities, error, loading: capabilities === null && error === null };
 }
 
+/** Transport actions of the UIs (seeking needs a position and has no key equivalent). */
+export type MediaControl = Exclude<MediaTransportActionName, "seek">;
+
+/** Media keys used when the daemon has no `POST /api/v1/media/transport` yet (older than PR 17). */
+const LEGACY_MEDIA_KEYS: Readonly<Record<MediaControl, RemoteKey>> = {
+  play: "PLAY_PAUSE",
+  pause: "PLAY_PAUSE",
+  toggle: "PLAY_PAUSE",
+  stop: "STOP",
+  next: "NEXT",
+  previous: "PREV",
+};
+
 export interface UseDaemonOptions {
   /** Daemon origin, e.g. `window.location.origin` or `VITE_DAEMON_URL`. */
   baseUrl: string;
@@ -112,6 +126,8 @@ export interface DaemonApi {
   launchApp(app: AppId): void;
   sendKey(key: RemoteKey): void;
   sendText(text: string, submit: boolean): void;
+  /** Controls the active player; falls back to the media key on daemons without the transport API (404). */
+  mediaTransport(action: MediaControl): Promise<void>;
   vpnConnect(country: string): void;
   vpnDisconnect(): void;
   ambilight(patch: AmbilightPatch): void;
@@ -252,6 +268,17 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
     const send = (msg: ClientMessage, rest: () => Promise<void>): void => {
       if (!client.send(msg)) void rest();
     };
+    const sendKey = (key: RemoteKey): void =>
+      send({ type: "INPUT_KEY", payload: { key } }, () => post("/api/v1/input/key", { key }));
+    const mediaTransport = async (action: MediaControl): Promise<void> => {
+      try {
+        await client.http.post("/api/v1/media/transport", { action });
+        clearError();
+      } catch (e) {
+        if (e instanceof DaemonHttpError && e.status === 404) sendKey(LEGACY_MEDIA_KEYS[action]);
+        else reportError(e instanceof DaemonHttpError ? e.message : DAEMON_UNREACHABLE);
+      }
+    };
     return {
       state,
       connected,
@@ -261,7 +288,8 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
       clearError,
       client,
       launchApp: (app) => send({ type: "LAUNCH_APP", payload: { app } }, () => post("/api/v1/apps/launch", { app })),
-      sendKey: (key) => send({ type: "INPUT_KEY", payload: { key } }, () => post("/api/v1/input/key", { key })),
+      sendKey,
+      mediaTransport,
       sendText: (text, submit) =>
         send({ type: "INPUT_TEXT", payload: { text, submit } }, () => post("/api/v1/input/text", { text, submit })),
       vpnConnect: (country) =>

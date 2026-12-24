@@ -33,6 +33,15 @@ server:
   max_ws_per_ip: 20
 
 # ---------------------------------------------------------------------------
+# Netzwerk
+# ---------------------------------------------------------------------------
+network:
+  # MAC-Adresse für Wake-on-LAN, z.B. "aa:bb:cc:dd:ee:ff". Home Assistant liest sie aus
+  # und weckt damit den ausgeschalteten HTPC. Leer = die MAC der Netzwerkkarte, über die
+  # sich der Client verbindet, wird automatisch ermittelt.
+  wol_mac: ""
+
+# ---------------------------------------------------------------------------
 # Fullscreen-TV-Apps
 # ---------------------------------------------------------------------------
 apps:
