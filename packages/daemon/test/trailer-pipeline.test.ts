@@ -8,7 +8,6 @@ import {
   classifyYoutubeError,
   findSteamTrailers,
   isSteamVideoUrl,
-  JellyfinClient,
   JsonClient,
   type LaneLimits,
   ProcessToolRunner,
@@ -26,6 +25,7 @@ import {
   trailersSchema,
   youtubeArgs,
 } from "../src/index.js";
+import { JellyfinClient } from "../src/services/catalog/jellyfin-client.js";
 
 const MASTER = ["env", "token", "value"].join("-");
 const VIDEO = "aqz-KE-bpKQ";
@@ -503,9 +503,10 @@ describe("TrailerPipeline", () => {
     expect(await codeOf(t.load())).toBe("FAILED");
     t.tools.truncate = false;
     t.tools.hang = true;
+    t.tools.calls.length = 0;
     const controller = new AbortController();
     const job = codeOf(t.pipeline.load(youtube, controller.signal));
-    await vi.waitFor(() => expect(t.lastFfmpeg().at(-1)).toContain("trailer.mp4"));
+    await vi.waitFor(() => expect(t.tools.calls.at(-1)?.args.at(-1)).toContain("trailer.mp4"));
     controller.abort();
     expect(await job).toBe("ABORTED");
     expect(t.store.entries().size).toBe(0);
