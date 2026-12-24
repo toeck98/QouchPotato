@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.2.13](https://github.com/toeck98/QouchPotato/compare/v0.2.12...v0.2.13) (2026-12-24)
+
+
+### Features
+
+* **twitch:** device login, helix, live row ([#104](https://github.com/toeck98/QouchPotato/issues/104)) ([4f12f7f](https://github.com/toeck98/QouchPotato/commit/4f12f7f092fca8945bee3c5790b0592354f7fcc4))
+* **twitch:** player, chat, cec keys ([#111](https://github.com/toeck98/QouchPotato/issues/111)) ([d95a646](https://github.com/toeck98/QouchPotato/commit/d95a646c2c86bc4972954f90642bec817a7ff8c0))
+* **ui,ha:** mini player, music drawer, music media_player ([#102](https://github.com/toeck98/QouchPotato/issues/102)) ([0c3b455](https://github.com/toeck98/QouchPotato/commit/0c3b455fd84022f6689a023b415fdd6cd8fe0d54))
+* **win:** vpn and firewall status through the broker ([#114](https://github.com/toeck98/QouchPotato/issues/114)) ([2a5b474](https://github.com/toeck98/QouchPotato/commit/2a5b47497bcbab39eab8fcd229bfdb6828b4cd2a))
+
+
+### Bug Fixes
+
+* **api:** allow PUT for configured CORS origins ([#116](https://github.com/toeck98/QouchPotato/issues/116)) ([2c602bd](https://github.com/toeck98/QouchPotato/commit/2c602bd16a00bc01fa37d508339ee80bcf2d1d04))
+* **win:** ship koffi with the installer ([#113](https://github.com/toeck98/QouchPotato/issues/113)) ([ebd37fa](https://github.com/toeck98/QouchPotato/commit/ebd37fad54a8c7cb19f1472484b3f8e5fcb7a5ba))
+
+
+### Tests & Quality
+
+* **e2e:** playwright suite and screenshots ([#112](https://github.com/toeck98/QouchPotato/issues/112)) ([4e8357b](https://github.com/toeck98/QouchPotato/commit/4e8357b78c7c02c4d23846db406195ebfd7ffe83))
+
+
+### Documentation
+
+* AGENT_PLAN v2, architecture, updates, HACS, install modes ([#115](https://github.com/toeck98/QouchPotato/issues/115)) ([4b97be8](https://github.com/toeck98/QouchPotato/commit/4b97be8d8fe033e616e79557d8b7e0b0f67a563f))
+
 ## [0.2.12](https://github.com/toeck98/QouchPotato/compare/v0.2.11...v0.2.12) (2026-12-24)
 
 
