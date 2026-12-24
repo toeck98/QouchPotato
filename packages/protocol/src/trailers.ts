@@ -53,6 +53,32 @@ export const previewReportSchema = z
   .strict();
 export type PreviewReport = z.output<typeof previewReportSchema>;
 
+/** `GET /api/v1/trailers/item/:id`: which trailer a card has and who chose it. */
+export const trailerItemResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.enum(TRAILER_STATUSES),
+  /** `video`: a YouTube video chosen by hand; `none`: this title should have no trailer. */
+  choice: z.enum(["auto", "video", "none"]),
+  source: z.enum(["jellyfin", "steam", "youtube"]).nullable(),
+  /** YouTube id of the trailer. */
+  video: z.string().nullable(),
+});
+export type TrailerItemResponse = z.output<typeof trailerItemResponseSchema>;
+
+/**
+ * `POST /api/v1/trailers/override`: another trailer for all cards that share it (e.g. the episodes of a season).
+ * `video`: link or id of a YouTube video, `null` = no trailer, absent = choose automatically again.
+ */
+export const trailerOverrideRequestSchema = z
+  .object({ item_id: itemId, video: z.string().trim().min(1).max(500).nullable().optional() })
+  .strict();
+export type TrailerOverrideRequest = z.output<typeof trailerOverrideRequestSchema>;
+
+/** `POST /api/v1/trailers/sync`. A pause ends with a restart at the latest; `clear` empties the cache. */
+export const TRAILER_SYNC_ACTIONS = ["refresh", "pause", "resume", "clear"] as const;
+export type TrailerSyncAction = (typeof TRAILER_SYNC_ACTIONS)[number];
+export const trailerSyncRequestSchema = z.object({ action: z.enum(TRAILER_SYNC_ACTIONS) }).strict();
+
 /** `EVENT.name`: trailers a client asked for are ready now. */
 export const TRAILER_READY_EVENT = "trailer_ready";
 export const trailerReadyPayloadSchema = z.object({ item_ids: z.array(itemId) });

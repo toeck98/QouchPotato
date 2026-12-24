@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { DaemonClient, useSettings } from "@qouchpotato/ui-core";
 import { describe, expect, it, vi } from "vitest";
 import { SettingsPage, type SettingsTab } from "../src/SettingsPage";
@@ -45,6 +45,33 @@ describe("SettingsPage", () => {
     expect(screen.queryByRole("status", { name: "Intervall" })).toBeNull();
   });
 
+  it("offers the options for trailers", async () => {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    const trailers = { enabled: true, start_muted: true, cinema_idle_s: 6, max_cache_gb: 50, pause_on_vpn: true };
+    routes.settings = { ...routes.settings, trailers } as typeof routes.settings;
+    await renderPage("trailers");
+    await press("Mit Ton starten");
+    await press("Wartezeit erhöhen");
+    await press("Speicherplatz verringern");
+    await press("Weiter laden");
+    fireEvent.click(within(screen.getByRole("region", { name: "Kinomodus" })).getByRole("button", { name: "Aus" }));
+    await settle();
+    expect(screen.queryByRole("status", { name: "Wartezeit" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("region", { name: "Trailer" })).getByRole("button", { name: "Aus" }));
+    await settle();
+    expect(routes.patches).toEqual(
+      [
+        { start_muted: false },
+        { cinema_idle_s: 7 },
+        { max_cache_gb: 40 },
+        { pause_on_vpn: false },
+        { cinema_idle_s: 0 },
+        { enabled: false },
+      ].map((patch) => ({ trailers: patch })),
+    );
+    expect(screen.queryByRole("region", { name: "Ton" })).toBeNull();
+  });
+
   it("embeds the updates and capabilities under „System & Funktionen“", async () => {
     const fakes = installDaemonFakes();
     fakes.capabilities = makeCapabilities();
@@ -61,11 +88,11 @@ describe("SettingsPage", () => {
     expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
   });
 
-  it("shows a placeholder on the steam tab", async () => {
+  it("says that Steam needs no setup", async () => {
     installCatalogRoutes(installDaemonFakes());
     await renderPage("steam");
     expect(screen.getByRole("heading", { name: "Steam" })).toBeInTheDocument();
-    expect(screen.getByText(/sobald das Update mit der Steam-Anbindung/)).toBeInTheDocument();
+    expect(screen.getByText(/nichts einzurichten/)).toBeInTheDocument();
   });
 });
 

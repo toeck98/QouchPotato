@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import type {
   CatalogSection,
   SystemState,
+  TrailerItemResponse,
   TrailerPauseReason,
   TrailerSettings,
   TrailerStatus,
@@ -217,12 +218,23 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     if (id === null) return { status: "disabled" };
     const entry = this.options.index.titles.get(id);
     if (!entry) return { status: "unavailable" };
-    this.updateKey(entry);
+    this.updateKey(id, entry);
     if (entry.key) {
       this.options.store.touch(entry.key);
       return { status: "ready", key: entry.key };
     }
-    if (entry.resolve_at > this.now() && !this.missing(entry)) return { status: "unavailable" };
+    if (this.hopeless(id, entry)) return { status: "unavailable" };
+    this.prefer(id, itemId);
+    return { status: "pending" };
+  }
+
+  /** Everything is known about the title and nothing of it can be loaded. */
+  private hopeless(id: string, entry: TitleEntry): boolean {
+    return (entry.resolve_at > this.now() || this.choice(id) !== null) && !this.missing(id, entry);
+  }
+
+  /** Loads the trailer of a card next. */
+  private prefer(id: string, itemId: string): void {
     const waiting = this.asked.get(id) ?? new Set();
     this.asked.set(id, waiting.add(itemId));
     this.focused.delete(id);
@@ -234,7 +246,47 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       this.asked.delete(old);
     }
     this.pump();
-    return { status: "pending" };
+  }
+
+  /** Which trailer a card has, without loading anything; `null`: its accounts do not want trailers. */
+  async describe(itemId: string): Promise<Omit<TrailerItemResponse, "ok"> & { title: string | null }> {
+    const id = this.opened ? (this.byItem.get(itemId) ?? (await this.adopt(itemId))) : null;
+    const entry = id === null ? undefined : this.options.index.titles.get(id);
+    if (id === null || !entry) return { title: null, status: "disabled", choice: "auto", source: null, video: null };
+    this.updateKey(id, entry);
+    const choice = this.choice(id);
+    const candidates = choice ?? this.usable(id, entry);
+    const used = candidates.find((c) => entry.key !== null && this.fileOf(c) === entry.key) ?? candidates[0];
+    return {
+      title: id,
+      status: !this.enabled ? "disabled" : entry.key ? "ready" : this.hopeless(id, entry) ? "unavailable" : "pending",
+      choice: choice === null ? "auto" : choice.length > 0 ? "video" : "none",
+      source: used?.lane ?? null,
+      video: used?.lane === "youtube" ? used.ref : null,
+    };
+  }
+
+  /** Somebody chose another trailer for the title of this card. */
+  chosen(id: string, itemId: string): void {
+    const entry = this.options.index.titles.get(id);
+    if (!entry) return;
+    // The video may have failed before; whoever chooses it wants another attempt.
+    for (const candidate of this.choice(id) ?? []) this.options.index.unblock(candidate);
+    Object.assign(entry, { failures: 0, retry_at: 0, bytes: 0 });
+    this.updateKey(id, entry);
+    this.options.index.changed();
+    if (!entry.key && !this.hopeless(id, entry)) this.prefer(id, itemId);
+    else this.pump();
+  }
+
+  /** Empties the cache. What is wanted is loaded again, unless that is paused. */
+  async clear(): Promise<void> {
+    const { store, index } = this.options;
+    if (!this.opened) return;
+    for (const job of this.jobs.values()) job.abort();
+    for (const key of [...store.entries().keys()]) await store.delete(key);
+    for (const [id, entry] of index.titles) this.updateKey(id, entry);
+    this.pump();
   }
 
   /** A file the launcher cannot play: never use this video again. */
@@ -242,13 +294,13 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     const { index, store } = this.options;
     const prefix = key.slice(0, key.lastIndexOf("-") + 1);
     if (!store.get(key)) return;
-    for (const entry of index.titles.values()) {
-      for (const candidate of entry.candidates) {
+    for (const [id, entry] of index.titles) {
+      for (const candidate of this.candidates(id, entry)) {
         if (this.options.pipeline.keyOf(candidate).startsWith(prefix)) index.block(candidate, 90 * DAY_MS);
       }
     }
     await store.delete(key);
-    for (const entry of index.titles.values()) if (entry.key === key) this.updateKey(entry);
+    for (const [id, entry] of index.titles) if (entry.key === key) this.updateKey(id, entry);
     this.pump();
   }
 
@@ -370,7 +422,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       stock: all ? [] : single,
     });
     if (this.stopped.signal.aborted) return;
-    for (const { title } of wanted) this.updateKey(this.options.index.seen(title.id, title.provider));
+    for (const { title } of wanted) this.updateKey(title.id, this.options.index.seen(title.id, title.provider));
     this.wanted = new Map(wanted.map((w) => [w.title.id, w]));
     this.byItem = new Map(wanted.flatMap((w) => w.items.map((item) => [item, w.title.id])));
     this.options.index.prune(this.options.settings().retention_days * DAY_MS);
@@ -392,14 +444,27 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     return null;
   }
 
-  private usable(entry: TitleEntry): StoredCandidate[] {
-    const { index, config } = this.options;
-    return entry.candidates.filter((c) => (c.lane !== "youtube" || config.youtube.enabled) && !index.isBlocked(c));
+  /** What somebody chose for the title, `null` = nothing. */
+  private choice(id: string): StoredCandidate[] | null {
+    const override = this.options.settings().overrides.find((o) => o.title === id);
+    if (!override) return null;
+    return override.video === null ? [] : [{ lane: "youtube", ref: override.video }];
   }
 
-  private updateKey(entry: TitleEntry): void {
+  private candidates(id: string, entry: TitleEntry): StoredCandidate[] {
+    return this.choice(id) ?? entry.candidates;
+  }
+
+  private usable(id: string, entry: TitleEntry): StoredCandidate[] {
+    const { index, config } = this.options;
+    return this.candidates(id, entry).filter(
+      (c) => (c.lane !== "youtube" || config.youtube.enabled) && !index.isBlocked(c),
+    );
+  }
+
+  private updateKey(id: string, entry: TitleEntry): void {
     let key: string | null = null;
-    for (const candidate of this.usable(entry)) {
+    for (const candidate of this.usable(id, entry)) {
       key = this.fileOf(candidate);
       if (key) break;
     }
@@ -409,8 +474,8 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   }
 
   /** What would have to be loaded for a title, `null` = nothing (more) to do. */
-  private missing(entry: TitleEntry): StoredCandidate | null {
-    const [best] = this.usable(entry);
+  private missing(id: string, entry: TitleEntry): StoredCandidate | null {
+    const [best] = this.usable(id, entry);
     return best && !this.fileOf(best) ? best : null;
   }
 
@@ -608,7 +673,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       this.options.log?.warn(`[trailers] looking for a trailer failed: ${errMsg(e)}`);
     }
     entry.resolve_at = this.now() + again;
-    this.updateKey(entry);
+    this.updateKey(title.id, entry);
     this.options.index.changed();
   }
 
@@ -647,7 +712,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       if (!entry || entry.retry_at > this.now()) continue;
       if (this.laterTitles.has(title.id) && !calm) continue;
       if (priority === 4 && !(calm && freeShare > STOCK_MIN_FREE_SHARE)) break;
-      const candidate = this.missing(entry);
+      const candidate = this.missing(title.id, entry);
       if (candidate?.lane !== lane) continue;
       const full = this.room(entry.bytes);
       await this.evict(full, priority);
@@ -689,8 +754,9 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     } else if (code !== "ABORTED") this.networkFailures.delete(lane);
     this.saveLane(lane);
     // Several titles can share a video.
-    for (const other of index.titles.values()) {
-      if (other.candidates.some((c) => c.lane === lane && c.ref === candidate.ref)) this.updateKey(other);
+    for (const [other, title] of index.titles) {
+      const same = (c: StoredCandidate): boolean => c.lane === lane && c.ref === candidate.ref;
+      if (this.candidates(other, title).some(same)) this.updateKey(other, title);
     }
     index.changed();
     const ready: string[] = [];
@@ -739,7 +805,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       const entry = this.options.index.titles.get(id);
       if (!entry) continue;
       if (entry.key) counts.ready += 1;
-      else if (entry.resolve_at === 0 || this.missing(entry)) counts.queued += 1;
+      else if (entry.resolve_at === 0 || this.missing(id, entry)) counts.queued += 1;
       else counts.failed += 1;
     }
     return counts;

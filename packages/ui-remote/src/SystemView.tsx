@@ -8,6 +8,8 @@ import {
   useCapabilities,
   type UseUpdates,
 } from "@qouchpotato/ui-core";
+import { TrailersSection } from "./Trailers";
+import type { SystemState } from "./types";
 import { StandaloneUpdatesSection, UpdatesSection } from "./UpdatesSection";
 
 const BADGE: Record<CapabilityStatus, string> = {
@@ -23,7 +25,15 @@ function StatusIcon({ status }: { status: CapabilityStatus }) {
 }
 
 /** System tab: compact „Funktionen“ card (daemon `CapabilityProbe`) with install mode and reasons. */
-export function SystemView({ client, updates }: { client: DaemonClient; updates?: UseUpdates }) {
+export function SystemView({
+  client,
+  updates,
+  state = null,
+}: {
+  client: DaemonClient;
+  updates?: UseUpdates;
+  state?: SystemState | null;
+}) {
   const { capabilities, error } = useCapabilities(client);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -47,6 +57,7 @@ export function SystemView({ client, updates }: { client: DaemonClient; updates?
   return (
     <>
       {updates ? <UpdatesSection client={client} updates={updates} /> : <StandaloneUpdatesSection client={client} />}
+      <TrailersSection client={client} state={state} />
       <section aria-labelledby="remote-features" className="rounded-3xl bg-white/5 p-4 ring-1 ring-white/10">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2

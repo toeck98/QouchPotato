@@ -341,7 +341,7 @@ function RemoteApp({
       ) : page === "library" ? (
         <LibraryView client={d.client} state={state} />
       ) : page === "system" ? (
-        <SystemView client={d.client} updates={updates} />
+        <SystemView client={d.client} updates={updates} state={d.state} />
       ) : (
         <>
           {/* App switcher */}

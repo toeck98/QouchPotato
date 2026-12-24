@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { TrailerCodec } from "@qouchpotato/protocol";
+import { TRAILER_MAX_OVERRIDES, type TrailerCodec } from "@qouchpotato/protocol";
 import type { ApiTrailers } from "../../api/server.js";
 import type { MetadataConfig, TrailersConfig } from "../../config/schema.js";
 import type { SecretKey } from "../../core/secret-store.js";
@@ -172,6 +172,28 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
         return { path: filePath, bytes: file.bytes, sha256: file.sha256 };
       },
       broken: (key) => sync.broken(key),
+      item: async (itemId) => {
+        const { title: _title, ...info } = await sync.describe(itemId);
+        return info;
+      },
+      override: async (itemId, video) => {
+        const { title } = await sync.describe(itemId);
+        if (title === null) return null;
+        const others = settings.get().trailers.overrides.filter((o) => o.title !== title);
+        const chosen = video === undefined ? [] : [{ title, video }];
+        // The oldest choice makes room.
+        const overrides = [...others, ...chosen].slice(-TRAILER_MAX_OVERRIDES);
+        await settings.patch({ trailers: { overrides } }, { flush: true });
+        sync.chosen(title, itemId);
+        const { title: _title, ...info } = await sync.describe(itemId);
+        return info;
+      },
+      sync: async (action) => {
+        if (action === "refresh") sync.refresh();
+        else if (action === "clear") await sync.clear();
+        else sync.pause(action === "pause");
+      },
+      youtube: config.youtube.enabled,
       onReady: (listener) => {
         sync.on("ready", listener);
         return () => sync.off("ready", listener);
