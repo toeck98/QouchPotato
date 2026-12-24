@@ -617,7 +617,7 @@ const IDLE = {
   duration_sec: 0,
 };
 
-const IDLE_STATE = { ...IDLE, position_at: null, playback_rate: 0 };
+const IDLE_STATE = { ...IDLE, position_at: null, playback_rate: 0, source: "none" };
 
 describe("MediaBridgeService: state sync", () => {
   it("stays idle (no state change, no event) while every adapter reports null / idle", async () => {
@@ -644,6 +644,7 @@ describe("MediaBridgeService: state sync", () => {
       duration_sec: 200,
       position_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       playback_rate: 1,
+      source: "smtc",
     });
     expect(ctx.updates).toEqual([{ ...playing(), source: "smtc" }]);
     expect(ctx.bridge.activeSource).toBe("smtc");
@@ -890,6 +891,7 @@ describe("MediaBridgeService: lifecycle", () => {
       duration_sec: 2,
       position_at: null,
       playback_rate: 0,
+      source: "none",
     });
     expect(ctx.bridge.enabled).toBe(false);
     await ctx.bridge.start();

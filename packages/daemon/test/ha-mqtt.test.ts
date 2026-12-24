@@ -209,11 +209,10 @@ describe("Mqtt auto-discovery", () => {
   const cfg = (component: string, id: string) =>
     s.client.json(`homeassistant/${component}/qouchpotato_win11/${id}/config`);
 
-  it("publishes all 7 entities retained under <prefix>/<component>/<node>/<object>/config", () => {
+  it("publishes all 6 entities retained under <prefix>/<component>/<node>/<object>/config", () => {
     const topics = s.client.published.filter((p) => p.topic.endsWith("/config"));
     expect(topics.map((t) => t.topic).sort()).toEqual(
       [
-        "homeassistant/media_player/qouchpotato_win11/player/config",
         "homeassistant/select/qouchpotato_win11/active_app/config",
         "homeassistant/switch/qouchpotato_win11/nordvpn/config",
         "homeassistant/select/qouchpotato_win11/nordvpn_country/config",
@@ -233,26 +232,20 @@ describe("Mqtt auto-discovery", () => {
       expect(p.payload_available).toBe("online");
       expect(p.payload_not_available).toBe("offline");
     }
-    expect(new Set(all.map((p) => p.unique_id)).size).toBe(7);
+    expect(new Set(all.map((p) => p.unique_id)).size).toBe(6);
   });
 
-  it("media_player", () => {
-    const p = cfg("media_player", "player");
-    expect(p.name).toBe("QouchPotato");
-    expect(p.source_list).toEqual(["Launcher", "YouTube", "Jellyfin", "Steam", "EmulationStation"]);
-    expect(p.supported_features).toEqual(
-      expect.arrayContaining([
-        "play",
-        "pause",
-        "stop",
-        "next_track",
-        "previous_track",
-        "volume_set",
-        "volume_mute",
-        "select_source",
-        "turn_off",
-      ]),
-    );
+  it("never emits a media_player discovery message (Home Assistant has no such MQTT platform)", () => {
+    s.client.emit("message", "homeassistant/status", Buffer.from("online"));
+    s.state.setActiveApp("youtube");
+    expect(s.client.published.filter((p) => p.topic.includes("media_player"))).toEqual([]);
+    // The plain state / command topics stay available for existing automations.
+    expect(s.client.published.some((p) => p.topic === "qouchpotato/media/state")).toBe(true);
+  });
+
+  it("offers no update command: neither discovery nor a subscribed topic mentions updates", () => {
+    expect(s.svc.buildDiscovery().filter((d) => /update|install/i.test(JSON.stringify(d)))).toEqual([]);
+    expect(s.client.subscribed.filter((t) => /update|install/i.test(t))).toEqual([]);
   });
 
   it("active_app select", () => {
@@ -613,7 +606,7 @@ describe("Mqtt command topics", () => {
     expect(s.client.published).toEqual([]);
     s.client.emit("message", "homeassistant/status", Buffer.from("online"));
     const topics = s.client.published.map((p) => p.topic);
-    expect(topics.filter((t) => t.endsWith("/config"))).toHaveLength(7);
+    expect(topics.filter((t) => t.endsWith("/config"))).toHaveLength(6);
     expect(topics).toEqual(
       expect.arrayContaining(["qouchpotato/status", "qouchpotato/app/state", "qouchpotato/ambilight/state"]),
     );

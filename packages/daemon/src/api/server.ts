@@ -21,13 +21,20 @@ import {
   type FeatureFlags,
   helloMessageSchema,
   type InstallMode,
+  type IntegrationsInfo,
+  type KeyTarget,
   keyBodySchema,
   launchBodySchema,
+  type MediaTransportAction,
+  type MediaTransportActionName,
+  manualInhibitorBodySchema,
+  mediaTransportActionSchema,
   PAIRING_COMPLETED_EVENT,
   PAIRING_REVOKED_EVENT,
   pairingCompleteBodySchema,
   PROTOCOL_VERSION,
   pingMessageSchema,
+  powerBodySchema,
   uiActivityMessageSchema,
   uiAckMessageSchema,
   type RequestMessage,
@@ -42,6 +49,7 @@ import {
   type UiCommand,
   type UpdateStatusDto,
   type UpdateTriggerSource,
+  type VolumeKey,
   vpnConnectBodySchema,
   WS_TOPICS,
   type WsTopic,
@@ -125,6 +133,14 @@ export interface ApiAmbilight {
 export interface ApiCec {
   powerOnTv(): boolean;
   standbyTv(): boolean;
+  /** Volume of the TV / AV receiver (`input.key` with `target: "cec"`). `false` = HDMI-CEC is not running. */
+  sendVolumeKey?(key: VolumeKey): boolean;
+}
+
+/** Media bridge (`MediaBridgeService`): controls the player whose playback is mirrored in `state.media`. */
+export interface ApiMedia {
+  /** Resolves `false` if no player handled the action. */
+  transport(action: MediaTransportActionName, positionSec?: number): Promise<boolean>;
 }
 
 export interface ApiBluetooth {
@@ -150,6 +166,8 @@ export interface ApiSettings {
 /** Idle tracking hook: authenticated control requests and WS `UI_ACTIVITY` feed it. */
 export interface ApiActivity {
   recordActivity(source: "api" | "ui"): void;
+  /** `manual`: blocks ambient mode and automatic updates until it is released. */
+  setInhibitor?(kind: "manual", active: boolean, reason?: string): void;
 }
 
 /** Builds the `GET /api/v1/diagnostics` report (secret names only, redacted log entries). */
@@ -248,6 +266,8 @@ export interface DaemonApiDeps {
   ambilight: ApiAmbilight;
   cec: ApiCec;
   bluetooth?: ApiBluetooth;
+  /** `media.transport` (absent: every action falls back to the media keys). */
+  media?: ApiMedia;
   /** Default: `WindowsSystemPowerController`. */
   power?: SystemPowerController;
   /** `GET/PATCH /api/v1/settings` (absent: 503 `settings_unavailable`). */
@@ -284,6 +304,10 @@ export interface DaemonApiDeps {
   capabilityProbe?: ApiCapabilityProbe;
   /** `/api/v1/updates/*` and the `updates.*` REQUEST methods (absent: 503 `updates_unavailable`). */
   updates?: ApiUpdates;
+  /** `capabilities.integrations` (absent: not reported). */
+  integrations?: IntegrationsInfo;
+  /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
+  wolMac?: (localAddress?: string) => string | null;
 }
 
 /** What the API needs from the `CapabilityProbe`. */
@@ -348,6 +372,9 @@ export const DEFAULT_RATE_LIMITS: Readonly<ApiRateLimits> = Object.freeze({
 /** Minimum pause between two `updates.check` REQUESTs over WebSocket (same budget as the REST route). */
 export const WS_UPDATE_CHECK_INTERVAL_MS = 60_000;
 
+/** Clients tracked for the `system.power` REQUEST budget before expired entries are dropped. */
+const WS_POWER_BUDGET_MAX_CLIENTS = 100;
+
 /** Body limit of `POST /api/v1/pairing/complete`. */
 export const PAIRING_BODY_LIMIT = 1024;
 
@@ -395,9 +422,17 @@ export type DaemonApiServerOptions = DaemonApiDeps;
 // ---------------------------------------------------------------------------
 
 // Command bodies are part of the wire protocol (shared by REST, WebSocket commands and v2 REQUEST params).
-export { ambilightBodySchema, keyBodySchema, launchBodySchema, textBodySchema, vpnConnectBodySchema };
+export {
+  ambilightBodySchema,
+  keyBodySchema,
+  launchBodySchema,
+  manualInhibitorBodySchema,
+  mediaTransportActionSchema,
+  powerBodySchema,
+  textBodySchema,
+  vpnConnectBodySchema,
+};
 
-export const powerBodySchema = z.object({ action: z.enum(SYSTEM_POWER_ACTIONS) }).strict();
 export const bluetoothScanBodySchema = z
   .object({
     action: z.enum(["start", "stop"]),
@@ -604,6 +639,10 @@ export interface WsClientInfo {
 
 interface WsClientState {
   auth: AuthContext;
+  /** Client address (key of per-client budgets). */
+  ip: string;
+  /** Our own address on this connection (selects the interface for `network.wol_mac`). */
+  localAddress?: string;
   protocol: 1 | 2;
   topics: Set<WsTopic>;
   /** `seq` of the last SNAPSHOT/PATCH this client received (`null`: not subscribed to `state`). */
@@ -643,6 +682,9 @@ const REQUEST_METHOD_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Obje
   "vpn.connect": "vpn",
   "vpn.disconnect": "vpn",
   "ambilight.set": "ambilight",
+  "media.transport": "input",
+  "activity.set_manual_inhibitor": "activity",
+  "system.power": "power",
   "updates.check": "updates",
   "updates.install": "updates",
   "updates.cancel": "updates",
@@ -748,6 +790,8 @@ export class DaemonApiServer {
   private listening: ListenInfo | null = null;
   /** Last accepted `updates.check` REQUEST (WebSocket counterpart of the REST rate limit). */
   private lastWsUpdateCheckAt = Number.NEGATIVE_INFINITY;
+  /** `system.power` REQUESTs per client IP (WebSocket counterpart of the REST rate limit). */
+  private readonly wsPowerBudget = new Map<string, { count: number; resetAt: number }>();
 
   constructor(config: DaemonApiConfig, deps: DaemonApiDeps) {
     this.server = config.server;
@@ -807,8 +851,9 @@ export class DaemonApiServer {
   /**
    * `GET /api/v1/capabilities` / `HELLO_ACK.capabilities` from the latest capability probe (synchronous: uses the
    * cached probe result; see {@link resolveCapabilities}). Explicit `identity.features` win over probed flags.
+   * `localAddress`: our address on the client's connection (Wake-on-LAN must target that interface).
    */
-  capabilities(): CapabilitiesResponse {
+  capabilities(localAddress?: string): CapabilitiesResponse {
     const probed = this.deps.capabilityProbe?.last ?? null;
     return {
       protocol_version: PROTOCOL_VERSION,
@@ -819,6 +864,8 @@ export class DaemonApiServer {
       auth_required: this.authEnabled,
       features: { ...this.identity.features, ...probed?.features, ...this.deps.identity?.features } as FeatureFlags,
       ...(probed ? { capabilities: structuredClone(probed.capabilities) } : {}),
+      ...(this.deps.integrations ? { integrations: { ...this.deps.integrations } } : {}),
+      ...(this.deps.wolMac ? { network: { wol_mac: this.deps.wolMac(localAddress) } } : {}),
     };
   }
 
@@ -826,7 +873,10 @@ export class DaemonApiServer {
    * Capabilities after (re-)probing if the probe's cache expired – waits at most `maxWaitMs`, then answers with
    * the cached result. Never throws.
    */
-  async resolveCapabilities(maxWaitMs = CAPABILITY_PROBE_WAIT_MS): Promise<CapabilitiesResponse> {
+  async resolveCapabilities(
+    localAddress?: string,
+    maxWaitMs = CAPABILITY_PROBE_WAIT_MS,
+  ): Promise<CapabilitiesResponse> {
     const probe = this.deps.capabilityProbe;
     if (probe) {
       let timer: NodeJS.Timeout | undefined;
@@ -839,7 +889,7 @@ export class DaemonApiServer {
       ]);
       clearTimeout(timer);
     }
-    return this.capabilities();
+    return this.capabilities(localAddress);
   }
 
   /**
@@ -1084,6 +1134,77 @@ export class DaemonApiServer {
 
   private launchApp(app: AppId): Promise<AppLaunchResult> {
     return this.deps.apps.launch(app);
+  }
+
+  private keyAction(key: RemoteKey, target?: KeyTarget): void {
+    if (target !== "cec") {
+      this.sendKey(key);
+      return;
+    }
+    // The schema only allows `target: "cec"` for volume keys.
+    if (this.deps.cec.sendVolumeKey?.(key as VolumeKey) !== true) {
+      throw new ApiError(503, "cec_unavailable", "HDMI-CEC is not running");
+    }
+  }
+
+  /**
+   * Player first; if none took the action, the media key every Windows player understands. There is only one
+   * play/pause key (a toggle), so it is not pressed if the player is known to be in the requested state already.
+   */
+  private async transportAction({ action, position_s }: MediaTransportAction): Promise<Record<string, unknown>> {
+    if (await this.deps.media?.transport(action, position_s)) return { action, via: "media" };
+    const playback = this.deps.state.getState().media.state;
+    switch (action) {
+      case "seek":
+        throw new ApiError(501, "seek_unsupported", "The active player does not support seeking");
+      case "play":
+      case "pause":
+        if (playback === (action === "play" ? "playing" : "paused")) return { action, via: "none" };
+        this.sendKey("PLAY_PAUSE");
+        break;
+      case "toggle":
+        this.sendKey("PLAY_PAUSE");
+        break;
+      case "stop":
+        this.sendKey("STOP");
+        break;
+      case "next":
+        this.sendKey("NEXT");
+        break;
+      case "previous":
+        this.sendKey("PREV");
+        break;
+    }
+    return { action, via: "key" };
+  }
+
+  private manualInhibitorAction(active: boolean, reason?: string): { manual_inhibitor: boolean } {
+    const activity = this.deps.activity;
+    if (!activity?.setInhibitor) {
+      throw new ApiError(503, "activity_unavailable", "Activity tracking is not available");
+    }
+    activity.setInhibitor("manual", active, reason);
+    this.deps.state.setActivity({ manual_inhibitor: active });
+    return { manual_inhibitor: active };
+  }
+
+  /** Same budget as `POST /api/v1/system/power`, counted per client IP in fixed windows. */
+  private consumeWsPowerBudget(ip: string): void {
+    const limits = this.rateLimits;
+    if (!limits) return;
+    const now = Date.now();
+    let budget = this.wsPowerBudget.get(ip);
+    if (!budget || budget.resetAt <= now) {
+      if (this.wsPowerBudget.size >= WS_POWER_BUDGET_MAX_CLIENTS) {
+        for (const [key, b] of this.wsPowerBudget) if (b.resetAt <= now) this.wsPowerBudget.delete(key);
+      }
+      budget = { count: 0, resetAt: now + limits.timeWindowMs };
+      this.wsPowerBudget.set(ip, budget);
+    }
+    if (budget.count >= limits.power) {
+      throw new ApiError(429, "rate_limited", "Too many power requests, retry later");
+    }
+    budget.count++;
   }
 
   private sendKey(key: RemoteKey): void {
@@ -1348,7 +1469,7 @@ export class DaemonApiServer {
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
     // Authenticated like every /api/v1/* route: install mode, platform and features are not for unpaired devices.
-    app.get("/api/v1/capabilities", async () => this.resolveCapabilities());
+    app.get("/api/v1/capabilities", async (req) => this.resolveCapabilities(req.socket.localAddress));
 
     app.post("/api/v1/apps/launch", async (req) => {
       const { app: target } = parse(launchBodySchema, req.body);
@@ -1356,9 +1477,19 @@ export class DaemonApiServer {
     });
 
     app.post("/api/v1/input/key", limited("input"), async (req) => {
-      const { key } = parse(keyBodySchema, req.body);
-      this.sendKey(key);
+      const { key, target } = parse(keyBodySchema, req.body);
+      this.keyAction(key, target);
       return { ok: true };
+    });
+
+    app.post("/api/v1/media/transport", limited("input"), async (req) => ({
+      ok: true,
+      ...(await this.transportAction(parse(mediaTransportActionSchema, req.body))),
+    }));
+
+    app.post("/api/v1/activity/manual-inhibitor", limited("input"), async (req) => {
+      const { active, reason } = parse(manualInhibitorBodySchema, req.body);
+      return { ok: true, ...this.manualInhibitorAction(active, reason) };
     });
 
     app.post("/api/v1/input/text", limited("input"), async (req) => {
@@ -1638,7 +1769,15 @@ export class DaemonApiServer {
       ws.on("message", (data, isBinary) => void this.onMessage(ws, data.toString(), isBinary));
       // Every connection starts in protocol v1: legacy clients expect the full state right away. v2 clients
       // switch with HELLO and then receive SNAPSHOT/PATCH instead of STATE_UPDATED.
-      this.wsClients.set(ws, { auth, protocol: 1, topics: new Set(), stateSeq: null });
+      const localAddress = req?.socket.localAddress;
+      this.wsClients.set(ws, {
+        auth,
+        ip: req?.socket.remoteAddress ?? "unknown",
+        ...(localAddress !== undefined ? { localAddress } : {}),
+        protocol: 1,
+        topics: new Set(),
+        stateSeq: null,
+      });
       this.sendTo(ws, { type: "STATE_UPDATED", payload: this.deps.state.getState() });
     });
   }
@@ -1717,7 +1856,7 @@ export class DaemonApiServer {
       switch (msg.type) {
         case "INPUT_KEY":
           this.requirePermission(client, "input");
-          this.sendKey(msg.payload.key);
+          this.keyAction(msg.payload.key, msg.payload.target);
           break;
         case "INPUT_TEXT":
           this.requirePermission(client, "input");
@@ -1772,7 +1911,7 @@ export class DaemonApiServer {
           client.stateSeq = null;
         }
         // Clients wait for HELLO_ACK before SUBSCRIBE, so a short (bounded) re-probe cannot reorder anything.
-        const capabilities = await this.resolveCapabilities();
+        const capabilities = await this.resolveCapabilities(client.localAddress);
         this.sendTo(ws, {
           type: "HELLO_ACK",
           protocol_version: negotiated,
@@ -1859,12 +1998,14 @@ export class DaemonApiServer {
         return this.deps.state.getState();
       case "capabilities.get":
         parse(emptyParamsSchema, p, "params");
-        return this.resolveCapabilities();
+        return this.resolveCapabilities(client.localAddress);
       case "apps.launch":
         return this.launchApp(parse(launchBodySchema, p, "params").app);
-      case "input.key":
-        this.sendKey(parse(keyBodySchema, p, "params").key);
+      case "input.key": {
+        const { key, target } = parse(keyBodySchema, p, "params");
+        this.keyAction(key, target);
         return undefined;
+      }
       case "input.text": {
         const { text, submit } = parse(textBodySchema, p, "params");
         this.sendText(text, submit ?? false);
@@ -1878,6 +2019,17 @@ export class DaemonApiServer {
       case "ambilight.set":
         await this.ambilightAction(parse(ambilightBodySchema, p, "params") as AmbilightPatch);
         return this.deps.state.getState().ambilight;
+      case "media.transport":
+        return this.transportAction(parse(mediaTransportActionSchema, p, "params"));
+      case "activity.set_manual_inhibitor": {
+        const { active, reason } = parse(manualInhibitorBodySchema, p, "params");
+        return this.manualInhibitorAction(active, reason);
+      }
+      case "system.power": {
+        const { action } = parse(powerBodySchema, p, "params");
+        this.consumeWsPowerBudget(client.ip);
+        return { action, ...(await this.powerAction(action)) };
+      }
       case "updates.check": {
         requireEmptyBody(p, "params");
         const updates = this.requireUpdates();

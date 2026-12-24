@@ -29,6 +29,7 @@ def mock_entry(hass: HomeAssistant) -> MockConfigEntry:
         unique_id=INSTANCE_ID,
         data=ENTRY_DATA,
         options=ENTRY_OPTIONS,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
     return entry
@@ -70,6 +71,16 @@ def setup_integration(
         return clients[-1]
 
     return setup
+
+
+@pytest.fixture
+def entity_registry_enabled_by_default() -> Generator[None]:
+    """Enable all entities, also those that are disabled by default."""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        return_value=True,
+    ):
+        yield
 
 
 @pytest.fixture

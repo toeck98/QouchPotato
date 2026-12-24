@@ -28,7 +28,7 @@ NordVPN, Ambilight und Home-Assistant-Anbindung – bedienbar per TV-Fernbedienu
 - 🔒 **NordVPN mit LAN-Bypass** – NordLynx/WireGuard-Tunnel, Heimnetz (Home Assistant, Jellyfin, Hyperion) bleibt außerhalb des Tunnels.
 - 💡 **Ambilight** – Hyperion.NG / HyperHDR per JSON-RPC, automatisch synchron zu TV-Standby, Wiedergabe und Gaming.
 - 🎶 **MediaBridgeService** – Mediatelemetrie (Titel, Position, Play/Pause) aus Windows **SMTC** und **Jellyfin Sessions** für UIs, MQTT und Ambilight.
-- 🏠 **Home Assistant** – MQTT mit Auto-Discovery, REST-API (`/api/v1/*`) und WebSocket (`/ws`).
+- 🏠 **Home Assistant** – eigene Integration (HACS), REST-API (`/api/v1/*`), WebSocket (`/ws`) und MQTT-Auto-Discovery (eingefroren).
 
 ## Architektur
 
@@ -185,6 +185,7 @@ Wichtige Abschnitte von `config/default.yaml`:
 | `media`     | `enabled`, `poll_interval_ms`, `smtc.enabled`, `jellyfin.{enabled,server_url,api_key,device_name}`                               |
 | `mqtt`      | `enabled`, `broker_url`, `username`, `password`, `client_id`, `home_assistant.{discovery_prefix,node_id}`                        |
 | `keymaps`   | `global_intercept_keys`, `navigation_and_media_keys` (Bluetooth-HID und CEC)                                                     |
+| `network`   | `wol_mac` (MAC-Adresse für Wake-on-LAN; leer = automatisch die Karte, über die der Client verbunden ist)                         |
 
 Beispiel-Override:
 
@@ -220,10 +221,7 @@ media:
 
 **Smartphone PWA** – im Launcher **„Handy koppeln“** wählen: der QR-Code (enthält URL und Zugangs-Token) erscheint für 60 Sekunden (Zurück/Escape schließt ihn sofort). Scannen öffnet `http://<htpc-ip>:8080/remote/` bereits authentifiziert; danach „Zum Startbildschirm hinzufügen“.
 
-**Home Assistant (MQTT)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem Präfix `homeassistant`.
-
-**Home Assistant (HACS-Integration)** – zeigt neue QouchPotato-Versionen als Update-Entität an, installiert sie auf Knopfdruck
-und meldet Verbindung, Broker-Dienst und Windows-Helper als Diagnose-Sensoren. Benötigt Home Assistant 2026.3 oder neuer.
+**Home Assistant (HACS-Integration, empfohlen)** – steuert den HTPC lokal per WebSocket. Benötigt Home Assistant 2026.3 oder neuer.
 
 1. _Installieren:_ In HACS `https://github.com/toeck98/QouchPotato` als benutzerdefiniertes Repository (Typ „Integration“)
    hinzufügen, **QouchPotato** herunterladen und Home Assistant neu starten.
@@ -232,6 +230,37 @@ und meldet Verbindung, Broker-Dienst und Windows-Helper als Diagnose-Sensoren. B
    Launcher „Handy koppeln“ wählen und den 6-stelligen Code eingeben (alternativ ein vorhandenes API-Token).
 3. _Entfernen:_ Den Eintrag unter _Geräte & Dienste_ löschen, danach QouchPotato in HACS entfernen und Home Assistant neu
    starten. Das Gerät zusätzlich im Launcher unter „Handy koppeln“ entfernen, damit das Token ungültig wird.
+
+| Plattform       | Entitäten                                                                                                                     |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `media_player`  | Wiedergabe, Lautstärke, App-Auswahl (Quelle), Ein/Aus. Ist der HTPC aus, bleibt die Entität `off` und lässt sich einschalten  |
+| `remote`        | `remote.send_command` mit `up`, `down`, `left`, `right`, `ok`, `back`, `home`, `red`, `green`, `yellow`, `blue`, Medientasten |
+| `light`         | Ambilight: an/aus, Helligkeit, Effekte                                                                                        |
+| `select`        | VPN-Land, Ambilight-Modus, Ambilight-Effekt                                                                                   |
+| `switch`        | VPN, Ambient-Sperre, automatische Updates¹                                                                                    |
+| `number`        | Leerlaufzeit bis zum Ambient-Modus¹ ², Speicherplatz für Trailer¹ ²                                                           |
+| `sensor`        | Aktive App, Installationsart², öffentliche IP-Adresse²                                                                        |
+| `binary_sensor` | Verbindung, Broker-Dienst, Windows-Helper, Fernseher (CEC), Gaming, Ambient-Modus                                             |
+| `button`        | Nach Updates suchen, Fernseher in Standby, Ambient-Modus starten³, Daemon neu starten³                                        |
+| `event`         | Tasten der TV-Fernbedienung (HDMI-CEC)²                                                                                       |
+| `update`        | Neue QouchPotato-Versionen anzeigen und installieren                                                                          |
+
+¹ Ändern erfordert ein API-Token mit Vollzugriff; ein per Code gekoppeltes Home Assistant darf Einstellungen nur lesen.
+² Standardmäßig deaktiviert. ³ Nicht verfügbar, bis der Daemon die Funktion unterstützt.
+
+_Optionen_ (_Geräte & Dienste → QouchPotato → Konfigurieren_):
+
+- **Aktion beim Ausschalten:** Fernseher in Standby (Standard), HTPC in den Energiesparmodus, beides oder herunterfahren.
+- **Lautstärkeregelung:** Lautstärke des HTPC (Standard), des Fernsehers/Receivers per HDMI-CEC oder keine.
+- **MAC-Adresse für Wake-on-LAN:** leer lassen, um die vom HTPC gemeldete Adresse zu verwenden. Wake-on-LAN muss im BIOS
+  und in Windows aktiviert sein; Home Assistant muss im selben Netz stehen.
+
+_Aktionen:_ `qouchpotato.send_text` (`text`, optional `submit`) tippt einen Text, `qouchpotato.launch_app` (`app`: `launcher`,
+`youtube`, `jellyfin`, `steam`, `emulationstation`) startet eine App. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
+
+**Home Assistant (MQTT, eingefroren)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem
+Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine neuen Funktionen und enthält keinen
+`media_player` mehr. Sind MQTT und die Integration gleichzeitig aktiv, weist Home Assistant unter _Reparaturen_ darauf hin.
 
 ## Sicherheit & Hinweise
 
@@ -291,7 +320,7 @@ Die Roadmap und der Entwicklungsplan stehen in [`AGENT_PLAN.md`](AGENT_PLAN.md).
 **QouchPotato** turns an x86 Windows 11 PC into a modular home-theater appliance. A Node.js daemon combines a
 10-foot launcher, YouTube TV, Jellyfin (mpv, HDR10/Dolby Vision/Atmos), Steam Big Picture and ES-DE, Bluetooth
 controllers, LG SIMPLINK (HDMI-CEC, including colour keys), NordVPN with LAN bypass, Hyperion/HyperHDR Ambilight,
-media telemetry (Windows SMTC + Jellyfin sessions), a smartphone companion PWA and Home Assistant (MQTT).
+media telemetry (Windows SMTC + Jellyfin sessions), a smartphone companion PWA and a Home Assistant integration.
 
 **Features:** 10-foot launcher · YouTube TV · Jellyfin TV · Steam/ES-DE · Bluetooth & gamepad navigation ·
 LG SIMPLINK remote · phone PWA at `/remote/` · NordVPN (NordLynx/WireGuard) · Ambilight auto-sync · MediaBridgeService ·
@@ -320,12 +349,21 @@ support snapshot: `GET /api/v1/diagnostics` (secret names only, redacted errors)
 `HELLO` keep the v1 `STATE_UPDATED` stream).
 Run it on your LAN only — see [SECURITY.md](SECURITY.md).
 
-**Home Assistant integration (HACS):** shows new QouchPotato releases as an update entity, installs them on request and
-reports the connection and the native Windows components as diagnostic sensors. Requires Home Assistant 2026.3 or newer.
+**Home Assistant integration (HACS):** controls the appliance locally: media player (playback, volume, apps, power with
+Wake-on-LAN), remote, Ambilight light, selects (VPN country, Ambilight mode/effect), switches (VPN, ambient inhibitor,
+automatic updates), numbers, sensors, buttons, a `remote_key` event and the update entity. Requires Home Assistant 2026.3
+or newer. While the appliance is unreachable the media player is `off` (so it can be turned on), everything else is
+unavailable.
 _Install:_ add this repository to HACS as a custom repository (type "Integration"), download **QouchPotato** and restart
 Home Assistant. The appliance is discovered through mDNS, or add the integration manually with its address and port
 (`8080`); then choose “Handy koppeln” in the launcher and enter the 6-digit code (or use an existing API token). _Remove:_ delete the entry under _Devices &
 services_, remove QouchPotato from HACS, restart Home Assistant and revoke the paired device in QouchPotato.
+_Options:_ turn off action (TV standby, suspend the appliance, both, shut down), volume control (appliance, TV/receiver through
+HDMI-CEC, none) and the MAC address for Wake-on-LAN (empty: the address the appliance reports).
+_Actions:_ `qouchpotato.send_text` (`text`, optional `submit`) and `qouchpotato.launch_app` (`app`); add `config_entry_id` if
+there is more than one appliance. Changing daemon settings (automatic updates, numbers) needs a full-access API token; a
+paired Home Assistant can only read them. MQTT discovery is frozen: it keeps working, but gets no new features and no longer
+contains a media player.
 
 **Breaking change (secure defaults):** authentication is always on. Precedence: `QOUCHPOTATO_API_TOKEN` >
 `server.auth_token` > a random 256-bit token generated on first start and stored with mode `0600` at

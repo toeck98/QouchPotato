@@ -3,6 +3,7 @@
   "name": "QouchPotato",
   "codeowners": ["@toeck98"],
   "config_flow": true,
+  "dependencies": ["network"],
   "documentation": "https://github.com/toeck98/QouchPotato",
   "integration_type": "device",
   "iot_class": "local_push",

@@ -70,6 +70,7 @@ export function makeState(patch: Partial<SystemState> = {}): SystemState {
       duration_sec: 0,
       position_at: null,
       playback_rate: 0,
+      source: "none",
     },
     vpn: {
       connected: false,

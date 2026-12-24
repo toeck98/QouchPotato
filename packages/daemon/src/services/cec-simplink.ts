@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import type { RemoteKey, VolumeKey } from "@qouchpotato/protocol";
 import type { QouchPotatoConfig } from "../config/index.js";
 import {
   isGlobalAction,
@@ -169,6 +170,37 @@ export const CEC_KEY_CODE_TOKENS: Readonly<Record<number, string>> = {
   145: "AN_RETURN", // LG SIMPLINK "BACK"
 };
 
+/** CEC token → key name of the public API (`EVENT remote_key`). Other tokens are not forwarded. */
+export const CEC_REMOTE_KEYS: Readonly<Record<string, RemoteKey>> = {
+  UP: "UP",
+  DOWN: "DOWN",
+  LEFT: "LEFT",
+  RIGHT: "RIGHT",
+  SELECT: "ENTER",
+  AN_RETURN: "BACK",
+  EXIT: "BACK",
+  ROOT_MENU: "HOME",
+  PLAY: "PLAY_PAUSE",
+  PAUSE: "PLAY_PAUSE",
+  STOP: "STOP",
+  FORWARD: "NEXT",
+  BACKWARD: "PREV",
+  VOLUME_UP: "VOL_UP",
+  VOLUME_DOWN: "VOL_DOWN",
+  MUTE: "MUTE",
+  F1_BLUE: "BLUE",
+  F2_RED: "RED",
+  F3_GREEN: "GREEN",
+  F4_YELLOW: "YELLOW",
+};
+
+/** cec-client console commands for the volume of the TV / AV receiver. */
+const CEC_VOLUME_COMMANDS: Readonly<Record<VolumeKey, string>> = {
+  VOL_UP: "volup",
+  VOL_DOWN: "voldown",
+  MUTE: "mute",
+};
+
 const NAME_ALIASES: Readonly<Record<string, string>> = {
   RETURN: "AN_RETURN",
   BACK: "AN_RETURN",
@@ -281,6 +313,8 @@ export interface CecSimplinkEvents {
   key: [event: CecKeyEvent];
   /** Key without (valid) mapping. */
   unmapped_key: [token: string];
+  /** Every known key of the TV remote, in addition to the events above (for `EVENT remote_key`). */
+  remote_key: [key: RemoteKey];
   /** TV went to standby (hook for Hyperion auto-sync). */
   tv_standby: [];
   /** TV woke up (hook for Hyperion auto-sync). */
@@ -410,6 +444,11 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   /** `standby 0` */
   standbyTv(): boolean {
     return this.command(`standby ${CEC_TV_ADDRESS}`);
+  }
+
+  /** `volup` / `voldown` / `mute` (toggle) – handled by the AV receiver or the TV. */
+  sendVolumeKey(key: VolumeKey): boolean {
+    return this.command(CEC_VOLUME_COMMANDS[key]);
   }
 
   /** `as` – claims the active source (switches the TV to our HDMI input). */
@@ -544,6 +583,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
 
   private handleKey(token: string): void {
     const full = `${CEC_KEY_PREFIX}${token}`;
+    if (Object.hasOwn(CEC_REMOTE_KEYS, token)) this.emit("remote_key", CEC_REMOTE_KEYS[token] as RemoteKey);
     const action = this.keymaps.global_intercept_keys[full];
     if (action !== undefined && isGlobalAction(action)) {
       this.emit("action", action, full);

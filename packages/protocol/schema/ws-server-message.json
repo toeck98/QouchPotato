@@ -90,6 +90,36 @@
               "minLength": 1,
               "type": "string"
             },
+            "integrations": {
+              "properties": {
+                "mqtt_discovery": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "mqtt_discovery"
+              ],
+              "type": "object"
+            },
+            "network": {
+              "properties": {
+                "wol_mac": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "wol_mac"
+              ],
+              "type": "object"
+            },
             "platform": {
               "maxLength": 64,
               "minLength": 1,
@@ -162,6 +192,17 @@
                 "emulationstation"
               ],
               "type": "string"
+            },
+            "activity": {
+              "properties": {
+                "manual_inhibitor": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "manual_inhibitor"
+              ],
+              "type": "object"
             },
             "ambilight": {
               "properties": {
@@ -341,6 +382,17 @@
                 "position_sec": {
                   "minimum": 0,
                   "type": "number"
+                },
+                "source": {
+                  "default": "none",
+                  "enum": [
+                    "smtc",
+                    "jellyfin",
+                    "mpv",
+                    "ytmusic",
+                    "none"
+                  ],
+                  "type": "string"
                 },
                 "state": {
                   "enum": [
@@ -936,6 +988,17 @@
               ],
               "type": "string"
             },
+            "activity": {
+              "properties": {
+                "manual_inhibitor": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "manual_inhibitor"
+              ],
+              "type": "object"
+            },
             "ambilight": {
               "properties": {
                 "active_effect": {
@@ -1114,6 +1177,17 @@
                 "position_sec": {
                   "minimum": 0,
                   "type": "number"
+                },
+                "source": {
+                  "default": "none",
+                  "enum": [
+                    "smtc",
+                    "jellyfin",
+                    "mpv",
+                    "ytmusic",
+                    "none"
+                  ],
+                  "type": "string"
                 },
                 "state": {
                   "enum": [

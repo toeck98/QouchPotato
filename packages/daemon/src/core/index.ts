@@ -8,3 +8,4 @@ export * from "./logger.js";
 export * from "./repair.js";
 export * from "./secret-store.js";
 export * from "./settings-store.js";
+export * from "./wol-mac.js";

@@ -148,6 +148,7 @@ describe("createDaemon: media bridge wiring", () => {
       duration_sec: 0,
       position_at: null,
       playback_rate: 0,
+      source: "none",
     });
     expect(d.media.activeSource).toBeNull();
   });

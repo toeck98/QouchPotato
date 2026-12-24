@@ -10,8 +10,9 @@ import type { MediaTransportCommand } from "./media-bridge.js";
 /**
  * Home Assistant MQTT Auto-Discovery publisher and command subscriber.
  *
- * Note: Home Assistant core currently has no MQTT `media_player` platform; the discovery message is published
- * as specified in AGENT_PLAN.yaml (consumable by custom integrations / future HA versions).
+ * FROZEN (PR 17): legacy channel, bug fixes only. New entities and commands belong into the native integration
+ * (`custom_components/qouchpotato`, WebSocket v2). There is deliberately no `media_player` discovery (Home
+ * Assistant has no MQTT `media_player` platform) and no way to trigger an update install over MQTT.
  */
 
 // ---------------------------------------------------------------------------
@@ -36,7 +37,6 @@ export const MQTT_TOPICS = {
   mediaSourceSet: "qouchpotato/media/source/set",
 } as const;
 
-export const SOURCE_LIST = ["Launcher", "YouTube", "Jellyfin", "Steam", "EmulationStation"] as const;
 export const EFFECT_AMBILIGHT = "Ambilight (Screen Grabber)";
 export const EFFECT_BIAS_LIGHT = "Cinema Bias Light";
 export const AMBILIGHT_EFFECT_LIST = [EFFECT_AMBILIGHT, EFFECT_BIAS_LIGHT, "Knight Rider", "Rainbow Swirl"] as const;
@@ -257,26 +257,6 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
     });
 
     return [
-      entry("media_player", "player", {
-        ...base("player", "QouchPotato"),
-        state_topic: MQTT_TOPICS.mediaState,
-        command_topic: MQTT_TOPICS.mediaSet,
-        volume_set_topic: MQTT_TOPICS.mediaVolumeSet,
-        volume_mute_topic: MQTT_TOPICS.mediaMuteSet,
-        select_source_topic: MQTT_TOPICS.mediaSourceSet,
-        source_list: [...SOURCE_LIST],
-        supported_features: [
-          "play",
-          "pause",
-          "stop",
-          "next_track",
-          "previous_track",
-          "volume_set",
-          "volume_mute",
-          "select_source",
-          "turn_off",
-        ],
-      }),
       entry("select", "active_app", {
         ...base("active_app", "QouchPotato Active App"),
         options: [...APP_IDS],

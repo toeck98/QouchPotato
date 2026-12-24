@@ -1,4 +1,4 @@
-import type { UpdateStatusDto } from "@qouchpotato/protocol";
+import type { ActivityState, UpdateStatusDto } from "@qouchpotato/protocol";
 import type {
   AmbilightState,
   AppId,
@@ -25,6 +25,7 @@ export function createInitialState(): SystemState {
       duration_sec: 0,
       position_at: null,
       playback_rate: 0,
+      source: "none",
     },
     vpn: {
       connected: false,
@@ -203,10 +204,22 @@ export class StateStore {
    * update service published a status – so it bypasses the strict known-fields check of {@link update}.
    */
   setUpdates(updates: UpdateStatusDto): StateDiff | null {
-    if (valuesEqual(this.state.updates, updates)) return null;
+    return this.setOptionalBlock("updates", updates);
+  }
+
+  /** Replaces the optional activity block (`state.activity`: manual inhibitor). */
+  setActivity(activity: ActivityState): StateDiff | null {
+    return this.setOptionalBlock("activity", activity);
+  }
+
+  private setOptionalBlock<K extends "updates" | "activity">(
+    key: K,
+    value: NonNullable<SystemState[K]>,
+  ): StateDiff | null {
+    if (valuesEqual(this.state[key], value)) return null;
     const previous = this.state;
-    this.state = deepFreeze({ ...previous, updates: clone(updates) } as SystemState);
-    const diff = { updates: clone(updates) } as StateDiff;
+    this.state = deepFreeze({ ...previous, [key]: clone(value) } as SystemState);
+    const diff = { [key]: clone(value) } as StateDiff;
     this.emit({ previous, state: this.state, diff });
     return diff;
   }

@@ -461,7 +461,10 @@ async def test_options_without_mac(
     result = await options.async_init(mock_entry.entry_id)
     result = await options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert mock_entry.options == {"turn_off_mode": "tv_standby", "volume_mode": "keys"}
+    assert mock_entry.options == {
+        "turn_off_mode": "cec_standby",
+        "volume_mode": "windows",
+    }
     await hass.async_block_till_done()
 
 

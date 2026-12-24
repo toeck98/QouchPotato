@@ -7,7 +7,9 @@ import {
   BLUETOOTH_DEVICE_CATEGORIES,
   type BluetoothDeviceCategory,
   MEDIA_PLAYBACK_STATES,
+  MEDIA_SOURCES,
   type MediaPlaybackState,
+  type MediaSource,
   VPN_MODES,
   type VpnMode,
 } from "./constants.js";
@@ -55,6 +57,14 @@ export interface MediaState {
   position_at: string | null;
   /** Playback speed (1.0 normal, 0 while paused/idle): `position_sec + (now - position_at) * playback_rate`. */
   playback_rate: number;
+  /** Backend that supplies this block (`none` while idle; older daemons omit it, parsers default to `none`). */
+  source: MediaSource;
+}
+
+/** Activity / inhibitor block (only what clients can control or need to display). */
+export interface ActivityState {
+  /** The user blocks ambient mode and automatic updates (`activity.set_manual_inhibitor`). */
+  manual_inhibitor: boolean;
 }
 
 /** VPN block as clients see it (`countries` is absent on daemons ≤ 0.2.x). */
@@ -100,6 +110,8 @@ export interface SystemState {
    * older daemons; drives Home Assistant's `update` entity and the launcher's update banner.
    */
   updates?: UpdateStatusDto;
+  /** Absent until the manual inhibitor was set for the first time and on older daemons (= not inhibited). */
+  activity?: ActivityState;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -143,7 +155,10 @@ export const mediaStateSchema = z.object({
   duration_sec: z.number().min(0),
   position_at: nullableString,
   playback_rate: z.number(),
+  source: z.enum(MEDIA_SOURCES).default("none"),
 });
+
+export const activityStateSchema = z.object({ manual_inhibitor: z.boolean() });
 
 const vpnBase = {
   connected: z.boolean(),
@@ -178,6 +193,7 @@ export const systemStateSchema = z.object({
   ambilight: ambilightStateSchema,
   bluetooth: bluetoothStateSchema.optional(),
   updates: updateStatusSchema.optional(),
+  activity: activityStateSchema.optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

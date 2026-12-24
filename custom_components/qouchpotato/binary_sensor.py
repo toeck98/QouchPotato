@@ -1,13 +1,19 @@
-"""Diagnostic binary sensors of the QouchPotato appliance."""
+"""Binary sensors of the QouchPotato appliance."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Final, override
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
+)
 from homeassistant.components.binary_sensor.const import BinarySensorDeviceClass
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import GAMING_APPS
 from .entity import QouchPotatoEntity
 from .runtime import (
     SERVICE_BROKER,
@@ -24,6 +30,30 @@ SERVICE_KEYS: Final = {
 }
 
 
+@dataclass(frozen=True, kw_only=True)
+class QouchPotatoBinarySensorDescription(BinarySensorEntityDescription):
+    """Describes a binary sensor."""
+
+    value: Callable[[QouchPotatoRuntime], bool]
+
+
+SENSORS: Final = (
+    QouchPotatoBinarySensorDescription(
+        key="tv_on",
+        device_class=BinarySensorDeviceClass.POWER,
+        value=lambda runtime: runtime.tv_on,
+    ),
+    QouchPotatoBinarySensorDescription(
+        key="gaming", value=lambda runtime: runtime.active_app in GAMING_APPS
+    ),
+    QouchPotatoBinarySensorDescription(
+        key="ambient_active",
+        # Off until a daemon reports the ambient mode.
+        value=lambda runtime: runtime.block("ambient").get("active") is True,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: QouchPotatoConfigEntry,
@@ -31,7 +61,12 @@ async def async_setup_entry(
 ) -> None:
     """Set up the binary sensors."""
     runtime = entry.runtime_data
-    async_add_entities([QouchPotatoConnectionSensor(runtime)])
+    async_add_entities(
+        [
+            QouchPotatoConnectionSensor(runtime),
+            *(QouchPotatoStateSensor(runtime, sensor) for sensor in SENSORS),
+        ]
+    )
     added: set[str] = set()
 
     @callback
@@ -68,6 +103,27 @@ class QouchPotatoConnectionSensor(QouchPotatoEntity, BinarySensorEntity):
     def is_on(self) -> bool:
         """Return True while connected."""
         return self.runtime.connected
+
+
+class QouchPotatoStateSensor(QouchPotatoEntity, BinarySensorEntity):
+    """A fact derived from the state of the daemon."""
+
+    entity_description: QouchPotatoBinarySensorDescription
+
+    def __init__(
+        self,
+        runtime: QouchPotatoRuntime,
+        description: QouchPotatoBinarySensorDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(runtime, description.key)
+        self.entity_description = description
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return the value."""
+        return self.entity_description.value(self.runtime)
 
 
 class QouchPotatoServiceSensor(QouchPotatoEntity, BinarySensorEntity):

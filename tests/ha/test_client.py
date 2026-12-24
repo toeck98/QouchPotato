@@ -33,6 +33,7 @@ from .common import (
     TOKEN,
     capabilities_doc,
     diagnostics_doc,
+    settings_doc,
     state_doc,
     update_doc,
 )
@@ -512,6 +513,16 @@ async def test_install_update(client: QouchPotatoClient, connect: Connect) -> No
     assert await soon(task) == result
 
 
+async def test_request_with_params(client: QouchPotatoClient, connect: Connect) -> None:
+    connection = await connect()
+    params = {"action": "seek", "position_s": 90}
+    task = asyncio.create_task(client.async_request("media.transport", params))
+    request = await connection.expect("REQUEST")
+    assert (request["method"], request["params"]) == ("media.transport", params)
+    await connection.send("RESPONSE", id=request["id"], ok=True, result={"a": 1})
+    assert await soon(task) == {"a": 1}
+
+
 async def test_refused_request(client: QouchPotatoClient, connect: Connect) -> None:
     connection = await connect()
     task = asyncio.create_task(client.async_install_update())
@@ -671,6 +682,48 @@ async def test_diagnostics(daemon: FakeDaemon, client: QouchPotatoClient) -> Non
     daemon.answer = (500, {})
     with pytest.raises(CannotConnectError):
         await client.async_get_diagnostics()
+
+
+async def test_get_settings(daemon: FakeDaemon, client: QouchPotatoClient) -> None:
+    daemon.answer = (200, {"ok": True, "settings": settings_doc()})
+    assert await client.async_get_settings() == settings_doc()
+    assert daemon.requests == [("GET", "/api/v1/settings", f"Bearer {TOKEN}")]
+    for answer in ((403, {}), (404, {}), (503, {}), (200, []), (200, {"ok": True})):
+        daemon.answer = answer
+        assert await client.async_get_settings() is None
+    daemon.answer = (500, {})
+    with pytest.raises(CannotConnectError):
+        await client.async_get_settings()
+
+
+async def test_patch_settings(daemon: FakeDaemon, client: QouchPotatoClient) -> None:
+    patch = {"updates": {"auto_install": True}}
+    daemon.answer = (200, {"ok": True, "settings": settings_doc(auto_install=True)})
+    settings = await client.async_patch_settings(patch)
+    assert settings == settings_doc(auto_install=True)
+    assert daemon.requests == [("PATCH", "/api/v1/settings", f"Bearer {TOKEN}")]
+    assert daemon.bodies == [patch]
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        ((403, {"error": "forbidden", "message": "No access"}), RequestError),
+        ((400, {"error": "validation_error"}), RequestError),
+        ((400, {}), CannotConnectError),
+        ((401, {"error": "unauthorized"}), InvalidAuthError),
+        ((503, {"error": "settings_unavailable"}), CannotConnectError),
+    ],
+)
+async def test_patch_settings_errors(
+    daemon: FakeDaemon,
+    client: QouchPotatoClient,
+    answer: tuple[int, Any],
+    error: type[QouchPotatoError],
+) -> None:
+    daemon.answer = answer
+    with pytest.raises(error):
+        await client.async_patch_settings({"updates": {"auto_install": True}})
 
 
 def test_endpoint() -> None:

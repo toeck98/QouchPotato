@@ -412,17 +412,17 @@ function RemoteApp({
             </div>
 
             <div className="mt-2 grid grid-cols-4 gap-2">
-              <Btn onPress={key("PREV")} label="Zurück-Titel">
+              <Btn onPress={() => void d.mediaTransport("previous")} label="Zurück-Titel">
                 <SkipBack className="h-5 w-5" />
               </Btn>
-              <Btn onPress={key("PLAY_PAUSE")} label="Play/Pause">
+              <Btn onPress={() => void d.mediaTransport("toggle")} label="Play/Pause">
                 <Play className="h-5 w-5" />
                 <Pause className="h-5 w-5" />
               </Btn>
               <Btn onPress={key("STOP")} label="Stop">
                 <Square className="h-5 w-5" />
               </Btn>
-              <Btn onPress={key("NEXT")} label="Nächster Titel">
+              <Btn onPress={() => void d.mediaTransport("next")} label="Nächster Titel">
                 <SkipForward className="h-5 w-5" />
               </Btn>
             </div>

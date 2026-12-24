@@ -53,6 +53,8 @@ REQUEST_TIMEOUT: Final = 30.0
 HEARTBEAT: Final = 30.0
 CLOSE_TIMEOUT: Final = 2.0
 
+SETTINGS_PATH: Final = "/api/v1/settings"
+
 BACKOFF_MIN: Final = 1.0
 BACKOFF_MAX: Final = 60.0
 #: After ``BYE update`` the daemon is replaced and usually back within a minute or two.
@@ -242,6 +244,12 @@ async def async_get_capabilities(
         return parse_capabilities(data)
     except ProtocolError as err:
         raise CannotConnectError(str(err)) from err
+
+
+def _parse_settings(status: int, data: Any) -> JsonObject | None:
+    _raise_for_status(status, data, SETTINGS_PATH)
+    settings = data.get("settings") if isinstance(data, dict) else None
+    return settings if isinstance(settings, dict) else None
 
 
 async def _async_close_ws(ws: aiohttp.ClientWebSocketResponse) -> None:
@@ -513,8 +521,8 @@ class QouchPotatoClient:
 
     # ---- requests ------------------------------------------------------------
 
-    async def async_request(self, method: str) -> Any:
-        """Send a parameterless v2 REQUEST and return its result."""
+    async def async_request(self, method: str, params: JsonObject | None = None) -> Any:
+        """Send a v2 REQUEST and return its result."""
         ws = self._ws
         if ws is None or self._state is None:
             raise CannotConnectError("not connected")
@@ -526,7 +534,7 @@ class QouchPotatoClient:
         self._pending[request_id] = future
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
-                await ws.send_json(request_message(request_id, method))
+                await ws.send_json(request_message(request_id, method, params))
                 response = await future
         except (aiohttp.ClientError, TimeoutError, OSError) as err:
             raise CannotConnectError(f"{method}: {type(err).__name__}") from err
@@ -551,3 +559,27 @@ class QouchPotatoClient:
         _raise_for_status(status, data, path)
         report = data.get("diagnostics") if isinstance(data, dict) else None
         return report if isinstance(report, dict) else None
+
+    async def async_get_settings(self) -> JsonObject | None:
+        """Return the runtime settings, None if the daemon does not offer them."""
+        status, data = await _async_request(
+            self._session, self._endpoint, "GET", SETTINGS_PATH, token=self._token
+        )
+        if status in (403, 404, 503):
+            return None
+        return _parse_settings(status, data)
+
+    async def async_patch_settings(self, patch: JsonObject) -> JsonObject | None:
+        """Change runtime settings; raises RequestError if the daemon refuses."""
+        status, data = await _async_request(
+            self._session,
+            self._endpoint,
+            "PATCH",
+            SETTINGS_PATH,
+            token=self._token,
+            body=patch,
+        )
+        code = _error_code(data)
+        if 400 <= status < 500 and status != 401 and isinstance(code, str):
+            raise RequestError(code, str(data.get("message") or ""))
+        return _parse_settings(status, data)

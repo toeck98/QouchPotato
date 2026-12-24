@@ -11,7 +11,7 @@ from typing import Any
 
 SCHEMA_DIR = Path(__file__).parents[2] / "packages" / "protocol" / "schema"
 
-ANNOTATIONS = {"$id", "$schema", "title", "readOnly", "format"}
+ANNOTATIONS = {"$id", "$schema", "default", "title", "readOnly", "format"}
 KEYWORDS = ANNOTATIONS | {
     "additionalProperties",
     "anyOf",

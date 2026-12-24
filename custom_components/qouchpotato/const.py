@@ -12,6 +12,8 @@ DEFAULT_PORT: Final = 8080
 # Config entry data (host, port, verify_ssl and token use the Home Assistant constants).
 CONF_TLS: Final = "tls"
 CONF_PAIRED_DEVICE_ID: Final = "paired_device_id"
+# What the appliance reported last: lets the integration start while it is off.
+CONF_LAST_SEEN: Final = "last_seen"
 # Form field only, never stored.
 CONF_USE_TOKEN: Final = "use_token"
 
@@ -20,12 +22,56 @@ CONF_TURN_OFF_MODE: Final = "turn_off_mode"
 CONF_VOLUME_MODE: Final = "volume_mode"
 CONF_WOL_MAC: Final = "wol_mac"
 
-# Actions of POST /api/v1/system/power that switch something off.
-TURN_OFF_MODES: Final = ("tv_standby", "suspend", "poweroff")
-DEFAULT_TURN_OFF_MODE: Final = "tv_standby"
-# "keys": the VOL_UP / VOL_DOWN / MUTE remote keys; "none": no volume control.
-VOLUME_MODES: Final = ("keys", "none")
-DEFAULT_VOLUME_MODE: Final = "keys"
+TURN_OFF_TV: Final = "cec_standby"
+TURN_OFF_SLEEP: Final = "pc_sleep"
+TURN_OFF_BOTH: Final = "both"
+TURN_OFF_SHUTDOWN: Final = "poweroff"
+TURN_OFF_MODES: Final = (
+    TURN_OFF_TV,
+    TURN_OFF_SLEEP,
+    TURN_OFF_BOTH,
+    TURN_OFF_SHUTDOWN,
+)
+DEFAULT_TURN_OFF_MODE: Final = TURN_OFF_TV
+VOLUME_WINDOWS: Final = "windows"
+VOLUME_CEC: Final = "cec"
+VOLUME_NONE: Final = "none"
+VOLUME_MODES: Final = (VOLUME_WINDOWS, VOLUME_CEC, VOLUME_NONE)
+DEFAULT_VOLUME_MODE: Final = VOLUME_WINDOWS
+
+# Commands and events (packages/protocol/src/constants.ts).
+APPS: Final = {
+    "launcher": "Launcher",
+    "youtube": "YouTube",
+    "jellyfin": "Jellyfin",
+    "steam": "Steam",
+    "emulationstation": "EmulationStation",
+}
+GAMING_APPS: Final = frozenset({"steam", "emulationstation"})
+INSTALL_MODES: Final = ("system", "user", "dev")
+VOLUME_KEYS: Final = frozenset({"VOL_UP", "VOL_DOWN", "MUTE"})
+REMOTE_KEYS: Final = (
+    "UP",
+    "DOWN",
+    "LEFT",
+    "RIGHT",
+    "ENTER",
+    "BACK",
+    "HOME",
+    "PLAY_PAUSE",
+    "STOP",
+    "NEXT",
+    "PREV",
+    "VOL_UP",
+    "VOL_DOWN",
+    "MUTE",
+    "RED",
+    "GREEN",
+    "YELLOW",
+    "BLUE",
+)
+EVENT_REMOTE_KEY: Final = "remote_key"
+MAX_TEXT_LENGTH: Final = 4000
 
 # WebSocket protocol (packages/protocol/src/constants.ts).
 PROTOCOL_VERSION: Final = 2
