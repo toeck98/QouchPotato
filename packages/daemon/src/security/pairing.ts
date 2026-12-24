@@ -186,6 +186,10 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/music/volume": "music",
   "POST /api/v1/music/mode": "music",
   "POST /api/v1/music/play": "music",
+  // Whoever enters the code signs in with an account of their own; an existing one cannot be replaced this way.
+  "GET /api/v1/twitch/auth": "accounts.add",
+  "POST /api/v1/twitch/auth/device": "accounts.add",
+  "DELETE /api/v1/twitch/auth/device": "accounts.add",
   "POST /api/v1/steam/switch-account": "apps",
   "POST /api/v1/steam/switch-account/cancel": "apps",
 });

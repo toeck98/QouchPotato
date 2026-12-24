@@ -44,8 +44,8 @@ const EMPTY_STATES: Readonly<Record<Exclude<RowSection, "home">, { title: string
   },
   live: {
     title: "Noch keine Live-Streams",
-    text: "Hier erscheinen Live-Streams deiner Twitch-Kanäle. Die Twitch-Anbindung folgt mit einem kommenden Update in den Einstellungen.",
-    tab: "display",
+    text: "Hier erscheinen die Live-Streams der Kanäle, denen du auf Twitch folgst. Die Anmeldung findest du unter Einstellungen → Twitch.",
+    tab: "twitch",
   },
 };
 

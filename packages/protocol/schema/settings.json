@@ -498,6 +498,59 @@
       ],
       "type": "object"
     },
+    "twitch": {
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "const": "",
+              "type": "string"
+            },
+            {
+              "pattern": "^[a-z0-9]{10,64}$",
+              "type": "string"
+            }
+          ],
+          "default": ""
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "user_id": {
+          "default": "",
+          "pattern": "^\\d{0,20}$",
+          "type": "string"
+        },
+        "user_login": {
+          "anyOf": [
+            {
+              "const": "",
+              "type": "string"
+            },
+            {
+              "pattern": "^[a-z0-9_]{1,25}$",
+              "type": "string"
+            }
+          ],
+          "default": ""
+        },
+        "user_name": {
+          "default": "",
+          "maxLength": 100,
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "client_id",
+        "user_id",
+        "user_login",
+        "user_name"
+      ],
+      "type": "object"
+    },
     "ui": {
       "additionalProperties": false,
       "properties": {
@@ -649,6 +702,7 @@
     "immich",
     "ambient",
     "music",
+    "twitch",
     "trailers",
     "pairing"
   ],

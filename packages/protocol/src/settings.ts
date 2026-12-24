@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CATALOG_SECTIONS } from "./constants.js";
 import { MUSIC_MAX_FAVORITES, musicEntrySchema } from "./music.js";
 import { PHOTO_MAX_ALBUMS, PHOTO_ORDERS } from "./photos.js";
+import { twitchClientIdSchema, twitchLoginSchema } from "./twitch.js";
 import type { DeepPartial } from "./type-utils.js";
 
 /**
@@ -164,6 +165,20 @@ export const musicSettingsSchema = z
   })
   .strict();
 
+/** Written by the login (`/api/v1/twitch/auth/device`); the tokens are in the secret store. */
+export const twitchSettingsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    client_id: z.union([z.literal(""), twitchClientIdSchema]).default(""),
+    user_id: z
+      .string()
+      .regex(/^\d{0,20}$/)
+      .default(""),
+    user_login: z.union([z.literal(""), twitchLoginSchema]).default(""),
+    user_name: z.string().max(100).default(""),
+  })
+  .strict();
+
 export const youtubeIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
 export const TRAILER_MAX_OVERRIDES = 500;
 
@@ -207,6 +222,7 @@ export const settingsSchema = z
     immich: immichSettingsSchema.prefault({}),
     ambient: ambientSettingsSchema.prefault({}),
     music: musicSettingsSchema.prefault({}),
+    twitch: twitchSettingsSchema.prefault({}),
     trailers: trailerSettingsSchema.prefault({}),
     pairing: pairingSettingsSchema.prefault({}),
   })

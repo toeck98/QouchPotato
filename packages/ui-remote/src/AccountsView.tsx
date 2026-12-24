@@ -13,6 +13,7 @@ import {
   useSettings,
 } from "@qouchpotato/ui-core";
 import { STEAM_SWITCH_PATH } from "./SteamSwitch";
+import { TwitchAccount } from "./TwitchAccount";
 import type { SystemState } from "./types";
 import { Btn, INPUT, Section, SELECTED } from "./ui";
 
@@ -297,6 +298,7 @@ export function AccountsView({ client, state }: { client: DaemonClient; state: S
         />
       </Section>
       <AddJellyfinAccount client={client} />
+      <TwitchAccount client={client} />
       {steam.length > 0 && (
         <SteamAccounts client={client} accounts={steam} switching={progress !== null && progress.phase !== "failed"} />
       )}

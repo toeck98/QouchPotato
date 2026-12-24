@@ -358,3 +358,53 @@ describe("trailers", () => {
     expect(actions.at(-1)).toBe("clear");
   });
 });
+
+describe("Twitch", () => {
+  const twitch = (patch: object) => ({
+    body: { ok: true, twitch: { state: "off", client_id: "", user_name: null, login: null, error: null, ...patch } },
+  });
+
+  it("signs the TV in from the phone", async () => {
+    const login = {
+      user_code: "ABCDEFGH",
+      verification_uri: "https://www.twitch.tv/activate?device-code=ABCDEFGH",
+      expires_at: "2026-12-24T12:30:00Z",
+    };
+    routes["GET /api/v1/twitch/auth"] = () => twitch({});
+    routes["POST /api/v1/twitch/auth/device"] = () => twitch({ state: "pending", login });
+    await openLibrary("Konten");
+    fireEvent.change(screen.getByLabelText("Client-ID"), { target: { value: "A".repeat(30) } });
+    await press("Anmelden");
+    expect(posts("/twitch/auth/device")).toEqual([{ client_id: "a".repeat(30) }]);
+    expect(screen.getByLabelText("Twitch-Code")).toHaveTextContent("ABCDEFGH");
+    expect(screen.getByRole("link", { name: "Twitch öffnen" })).toHaveAttribute("href", login.verification_uri);
+  });
+
+  it("names the account and hides the section for older daemons", async () => {
+    routes["GET /api/v1/twitch/auth"] = () => twitch({ state: "ready", user_name: "Anna_TV" });
+    await openLibrary("Konten");
+    expect(screen.getByText("Anna_TV")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Client-ID")).toBeNull();
+  });
+
+  it("lists live streams without the filter for Jellyfin accounts", async () => {
+    const live: CatalogItem = {
+      ...movie,
+      id: "tw:anna",
+      provider: "twitch",
+      kind: "stream",
+      title: "Anna",
+      accounts: [],
+    };
+    routes["GET /api/v1/catalog/live"] = () => ({
+      body: {
+        section: "live",
+        generated_at: "2026-01-01T00:00:00Z",
+        rows: [row("followed", "Live – Gefolgt", [live])],
+      },
+    });
+    await openLibrary("Live");
+    expect(screen.getByRole("region", { name: "Live – Gefolgt" })).toHaveTextContent("Anna");
+    expect(screen.queryByRole("group", { name: "Konto filtern" })).toBeNull();
+  });
+});

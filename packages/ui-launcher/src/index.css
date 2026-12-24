@@ -115,7 +115,7 @@ body {
 .qp-backdrop-shade {
   background:
     linear-gradient(90deg, rgba(5, 6, 10, 0.95) 0%, rgba(5, 6, 10, 0.6) 38%, transparent 70%),
-    linear-gradient(0deg, #05060a 0%, transparent 45%);
+    linear-gradient(0deg, #05060a 0%, transparent 45%), linear-gradient(180deg, rgba(5, 6, 10, 0.8) 0%, transparent 16%);
 }
 .qp-ken-burns {
   animation: qp-ken-burns 40s ease-in-out infinite alternate;

@@ -74,6 +74,7 @@ describe("defaults & schema", () => {
     });
     expect(v.immich).toMatchObject({ enabled: false, album_ids: [], memories_enabled: true });
     expect(v.music).toEqual({ enabled: false, resume_on_return: "ask", on_game: "pause", favorites: [] });
+    expect(v.twitch).toEqual({ enabled: false, client_id: "", user_id: "", user_login: "", user_name: "" });
     expect(v.trailers).toMatchObject({ enabled: true, start_muted: true, max_height: 2160 });
     expect(v.pairing).toEqual({ pin_ttl_s: 120, max_attempts: 5 });
     expect(Object.isFrozen(v) && Object.isFrozen(v.ui)).toBe(true);
