@@ -82,8 +82,8 @@ flowchart LR
   SVC --> JS
 ```
 
-Monorepo (pnpm workspaces): `packages/daemon` (Core), `packages/ui-launcher` (10-Foot UI), `packages/ui-remote` (PWA),
-`config/` (Standardkonfiguration, mpv/Jellyfin-Beispiele), `deploy/windows/` (Setup-Skript).
+Aufbau, Pakete, Datenflüsse und Sicherheitsgrenzen: [`docs/architecture.md`](docs/architecture.md). REST und WebSocket:
+[`docs/api.md`](docs/api.md).
 
 ## Voraussetzungen
 
@@ -104,32 +104,17 @@ Monorepo (pnpm workspaces): `packages/daemon` (Core), `packages/ui-launcher` (10
 
 ## Schnellstart
 
-### A) Windows – Installer (empfohlen)
+### Windows
 
-`QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden (Prüfsumme in
-`SHA256SUMS.txt`, Build-Provenienz per `gh attestation verify`). Ein Installer, zwei Modi – Node.js 24 ist enthalten:
+1. `QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden und starten.
+   Node.js ist enthalten.
+2. „Nur für mich“ (ohne Adminrechte) oder „Für alle Benutzer“ (mit Dienst für VPN und Firewall-Regel) wählen.
+3. Am TV öffnet sich der Launcher. Dort „Handy koppeln“ wählen und die Einrichtung in den Einstellungen fortsetzen.
 
-| Modus                                       | Programm / Daten                                                     | Zusätzlich                                                                                                                                                                                                                                 |
-| ------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Nur für mich** (`/CURRENTUSER`, Standard) | `%LOCALAPPDATA%\Programs\QouchPotato` / `%LOCALAPPDATA%\QouchPotato` | keine Adminrechte; Autostart-Aufgabe `\QouchPotato\Daemon` für den aktuellen Benutzer                                                                                                                                                      |
-| **Für alle Benutzer** (`/ALLUSERS`)         | `Program Files\QouchPotato` / `%ProgramData%\QouchPotato`            | Dienst `QouchPotatoBroker`, Firewall-Regel TCP 8080 (nur Privat/Domäne, LAN), Aufgaben `\QouchPotato\Daemon` (nicht erhöht, für jeden angemeldeten Benutzer) und `\QouchPotato\Updater`; `secrets`, `updates`, `vpn` mit restriktiven ACLs |
+Unterschiede der Installationsarten, portables ZIP, Appliance-Skript, Einstellungen am Fernseher und Deinstallation:
+[`docs/user/install.md`](docs/user/install.md). Neue Versionen: [`docs/user/updates.md`](docs/user/updates.md).
 
-Weitere Schalter: `/DATADIR=<Pfad>` (Datenverzeichnis), unbeaufsichtigt `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
-Die Deinstallation entfernt Programm, Dienst, Firewall-Regel und Aufgaben, **behält aber das Datenverzeichnis** (Löschen nur
-mit `unins000.exe /PURGEDATA`). Reparatur des Datenverzeichnisses (fehlende Ordner, defekte `settings.json`, Rechte):
-`node.exe packages\daemon\dist\main.js repair` im Programmverzeichnis.
-
-### A2) Windows – portables ZIP / Appliance-Skript
-
-1. `QouchPotato-X.Y.Z-win-x64.zip` laden, Prüfsumme gegen `SHA256SUMS.txt` vergleichen und entpacken (z. B. nach `C:\QouchPotato`). Das ZIP enthält `node.exe` und alle Produktionsabhängigkeiten.
-2. Optional in einer Administrator-PowerShell: `.\deploy\windows\setup-appliance.ps1 -NodePath .\node.exe -WhatIf` (Trockenlauf), danach ohne `-WhatIf`. Details: [`deploy/windows/README.md`](deploy/windows/README.md).
-3. Starten: `.\node.exe packages\daemon\dist\main.js` (für die Win32-Anbindung zusätzlich `koffi` bereitstellen, siehe Troubleshooting).
-4. Launcher: `http://127.0.0.1:8080/` – Smartphone: `http://<htpc-ip>:8080/remote/`.
-
-Das Setup-Skript richtet außerdem Firewall-Regel, Task-Scheduler-Autostart (`QouchPotato-Daemon`), HDR-Einstellungen und die mpv-/Jellyfin-Konfiguration ein.
-Installer und ZIP selbst bauen: `packaging/windows/publish.ps1` + `build-installer.ps1` (Inno Setup 6.7.1), Test: `test-installer.ps1`.
-
-### B) Linux – Entwicklung & `--simulate`
+### Linux – Entwicklung & `--simulate`
 
 ```bash
 git clone https://github.com/toeck98/QouchPotato.git && cd QouchPotato
@@ -175,14 +160,6 @@ Umgebungsvariable > Secret-Store > YAML (mit Warnung im Log). Die bestehende Tok
 beim Start automatisch nach `api.master_token` übernommen und bleibt erhalten. **Einstellungen** der Oberflächen
 (`<Daten>/state/settings.json`) laufen über `GET`/`PATCH /api/v1/settings`; `GET /api/v1/diagnostics` liefert
 Version, Pfade, Dienststatus, die _Namen_ konfigurierter Secrets und die letzten (geschwärzten) Fehler.
-
-**Protokoll v2:** Alle DTOs (State, Capabilities, Settings, Diagnostics, WebSocket-Nachrichten) sind in
-`packages/protocol` als Zod-Schemas definiert; JSON-Schemas für Home Assistant & Co. liegen in
-`packages/protocol/schema/` (neu erzeugen: `pnpm gen:protocol-schema`). `GET /api/v1/capabilities` (mit Token) liefert
-Protokollversion, die dauerhafte `instance_id` (`<Daten>/state/instance-id`), Version, Installationsart und
-Feature-Flags. Auf `/ws` bleiben bestehende Clients bei v1 (`STATE_UPDATED`); wer `HELLO { protocol_version: 2 }`
-schickt, bekommt `HELLO_ACK`, nach `SUBSCRIBE` einen `SNAPSHOT { seq }` und danach RFC-6902-`PATCH`es, dazu
-`REQUEST`/`RESPONSE`, `EVENT` und beim Beenden `BYE`. Beide UIs nutzen dafür `packages/ui-core`.
 
 Wichtige Abschnitte von `config/default.yaml`:
 
@@ -310,53 +287,9 @@ muss wiederholt werden.
 
 **Smartphone PWA** – im Launcher **„Handy koppeln“** wählen: der QR-Code (enthält URL und Zugangs-Token) erscheint für 60 Sekunden (Zurück/Escape schließt ihn sofort). Scannen öffnet `http://<htpc-ip>:8080/remote/` bereits authentifiziert; danach „Zum Startbildschirm hinzufügen“.
 
-**Home Assistant (HACS-Integration, empfohlen)** – steuert den HTPC lokal per WebSocket. Benötigt Home Assistant 2026.3 oder neuer.
-
-1. _Installieren:_ In HACS `https://github.com/toeck98/QouchPotato` als benutzerdefiniertes Repository (Typ „Integration“)
-   hinzufügen, **QouchPotato** herunterladen und Home Assistant neu starten.
-2. _Koppeln:_ Der HTPC erscheint per mDNS (`_qouchpotato._tcp`) unter _Einstellungen → Geräte & Dienste_; sonst
-   _Integration hinzufügen → QouchPotato_ wählen und Adresse und Port (`8080`) eingeben. Danach im
-   Launcher „Handy koppeln“ wählen und den 6-stelligen Code eingeben (alternativ ein vorhandenes API-Token).
-3. _Entfernen:_ Den Eintrag unter _Geräte & Dienste_ löschen, danach QouchPotato in HACS entfernen und Home Assistant neu
-   starten. Das Gerät zusätzlich im Launcher unter „Handy koppeln“ entfernen, damit das Token ungültig wird.
-
-| Plattform       | Entitäten                                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `media_player`  | Wiedergabe, Lautstärke, App-Auswahl (Quelle), Medienbrowser, Ein/Aus. Ist der HTPC aus, bleibt die Entität `off` und lässt sich einschalten |
-| `media_player`  | Musik im Hintergrund: Titel, Lautstärke, Zufall, Wiederholen, Favoriten; erscheint, sobald die Musik eingerichtet ist                       |
-| `remote`        | `remote.send_command` mit `up`, `down`, `left`, `right`, `ok`, `back`, `home`, `red`, `green`, `yellow`, `blue`, Medientasten               |
-| `light`         | Ambilight: an/aus, Helligkeit, Effekte                                                                                                      |
-| `select`        | VPN-Land, Ambilight-Modus, Ambilight-Effekt                                                                                                 |
-| `switch`        | VPN, Ambient-Sperre, automatische Updates¹                                                                                                  |
-| `number`        | Leerlaufzeit bis zum Ambient-Modus¹ ², Speicherplatz für Trailer¹ ²                                                                         |
-| `sensor`        | Aktive App, Installationsart², öffentliche IP-Adresse², Ablauf des HTTPS-Zertifikats                                                        |
-| `binary_sensor` | Verbindung, Broker-Dienst, Windows-Helper, Fernseher (CEC), Gaming, Ambient-Modus                                                           |
-| `button`        | Nach Updates suchen, Fernseher in Standby, Ambient-Modus starten³, Daemon neu starten³                                                      |
-| `event`         | Tasten der TV-Fernbedienung (HDMI-CEC)²                                                                                                     |
-| `update`        | Neue QouchPotato-Versionen anzeigen und installieren                                                                                        |
-
-¹ Ändern erfordert ein API-Token mit Vollzugriff; ein per Code gekoppeltes Home Assistant darf Einstellungen nur lesen.
-² Standardmäßig deaktiviert. ³ Nicht verfügbar, bis der Daemon die Funktion unterstützt.
-
-_Optionen_ (_Geräte & Dienste → QouchPotato → Konfigurieren_):
-
-- **Aktion beim Ausschalten:** Fernseher in Standby (Standard), HTPC in den Energiesparmodus, beides oder herunterfahren.
-- **Lautstärkeregelung:** Lautstärke des HTPC (Standard), des Fernsehers/Receivers per HDMI-CEC oder keine.
-- **MAC-Adresse für Wake-on-LAN:** leer lassen, um die vom HTPC gemeldete Adresse zu verwenden. Wake-on-LAN muss im BIOS
-  und in Windows aktiviert sein; Home Assistant muss im selben Netz stehen.
-
-_Aktionen:_ `qouchpotato.send_text` (`text`, optional `submit`) tippt einen Text, `qouchpotato.launch_app` (`app`: `launcher`,
-`youtube`, `jellyfin`, `twitch`, `steam`, `emulationstation`) startet eine App, `qouchpotato.switch_steam_account` (`account`: Profilname oder SteamID64) wechselt das
-Steam-Konto. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
-
-_Medienbrowser:_ Er zeigt jedes Jellyfin- und Steam-Konto als eigenen Ordner; ein Eintrag startet mit dem Konto, unter dem
-er gefunden wurde. Der Ordner „Twitch“ enthält die Live-Streams. Bei Steam-Spielen meldet QouchPotato dafür bei Bedarf das andere Konto an und startet Steam neu.
-`media_player.play_media` nimmt auch eine reine Eintrags-ID (`jf:…`, `steam:…`, `tw:<Kanal>`) an, dann wählt der HTPC das Konto.
-Die Entität für die Musik zeigt Favoriten und zuletzt Gehörtes und spielt auch Links von YouTube Music.
-
-**Home Assistant (MQTT, eingefroren)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem
-Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine neuen Funktionen und enthält keinen
-`media_player` mehr. Sind MQTT und die Integration gleichzeitig aktiv, weist Home Assistant unter _Reparaturen_ darauf hin.
+**Home Assistant** – eigene Integration über HACS: Repository `https://github.com/toeck98/QouchPotato` als benutzerdefinierte
+Integration hinzufügen, HTPC per mDNS finden lassen und mit dem Code aus „Handy koppeln“ verbinden. Entitäten, Optionen,
+Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 
 ## Sicherheit & Hinweise
 
@@ -404,15 +337,14 @@ Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine n
 
 ## Roadmap & weiterführende Dokumente
 
-Die Roadmap und der Entwicklungsplan stehen in [`AGENT_PLAN.md`](AGENT_PLAN.md).
-
-- [`deploy/windows/README.md`](deploy/windows/README.md) – Windows-Setup-Skript
-- [`CHANGELOG.md`](CHANGELOG.md) – Änderungen je Release
-- [`AGENT_PLAN.md`](AGENT_PLAN.md) – Architektur, Roadmap, Backlog
-- [`SECURITY.md`](SECURITY.md) – Sicherheitsrichtlinie
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) – Mitwirken
-- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) – Drittlizenzen
-- [`LICENSE`](LICENSE) – MIT
+| Für Nutzer                                                       | Für Entwickler                                                 |
+| ---------------------------------------------------------------- | -------------------------------------------------------------- |
+| [Installieren und einrichten](docs/user/install.md)              | [Architektur](docs/architecture.md)                            |
+| [Updates](docs/user/updates.md)                                  | [API](docs/api.md)                                             |
+| [Home Assistant](docs/user/home-assistant.md)                    | [Entwicklungsplan und offene Punkte](AGENT_PLAN.md)            |
+| [HTTPS](docs/user/https.md)                                      | [Entscheidungen (ADR)](docs/adr)                               |
+| [Windows-Setup-Skript](deploy/windows/README.md)                 | [Mitwirken](CONTRIBUTING.md)                                   |
+| [Änderungen je Release](CHANGELOG.md)                            | [Sicherheit](SECURITY.md), [Drittlizenzen](THIRD_PARTY_NOTICES.md), [MIT-Lizenz](LICENSE) |
 
 ## English
 
@@ -448,22 +380,8 @@ support snapshot: `GET /api/v1/diagnostics` (secret names only, redacted errors)
 `HELLO` keep the v1 `STATE_UPDATED` stream).
 Run it on your LAN only — see [SECURITY.md](SECURITY.md).
 
-**Home Assistant integration (HACS):** controls the appliance locally: media player (playback, volume, apps, power with
-Wake-on-LAN), remote, Ambilight light, selects (VPN country, Ambilight mode/effect), switches (VPN, ambient inhibitor,
-automatic updates), numbers, sensors, buttons, a `remote_key` event and the update entity. Requires Home Assistant 2026.3
-or newer. While the appliance is unreachable the media player is `off` (so it can be turned on), everything else is
-unavailable.
-_Install:_ add this repository to HACS as a custom repository (type "Integration"), download **QouchPotato** and restart
-Home Assistant. The appliance is discovered through mDNS, or add the integration manually with its address and port
-(`8080`); then choose “Handy koppeln” in the launcher and enter the 6-digit code (or use an existing API token). _Remove:_ delete the entry under _Devices &
-services_, remove QouchPotato from HACS, restart Home Assistant and revoke the paired device in QouchPotato.
-_Options:_ turn off action (TV standby, suspend the appliance, both, shut down), volume control (appliance, TV/receiver through
-HDMI-CEC, none) and the MAC address for Wake-on-LAN (empty: the address the appliance reports).
-_Actions:_ `qouchpotato.send_text` (`text`, optional `submit`) and `qouchpotato.launch_app` (`app`),
-`qouchpotato.switch_steam_account` (`account`: profile name or SteamID64); add `config_entry_id` if
-there is more than one appliance. Changing daemon settings (automatic updates, numbers) needs a full-access API token; a
-paired Home Assistant can only read them. MQTT discovery is frozen: it keeps working, but gets no new features and no longer
-contains a media player.
+**Home Assistant:** a HACS integration with media players, remote, Ambilight light, sensors and an update entity; see
+[docs/user/home-assistant.md](docs/user/home-assistant.md#english).
 
 **Breaking change (secure defaults):** authentication is always on. Precedence: `QOUCHPOTATO_API_TOKEN` >
 `server.auth_token` > a random 256-bit token generated on first start and stored with mode `0600` at
