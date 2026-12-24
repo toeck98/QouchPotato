@@ -71,8 +71,13 @@ public static class BrokerProgram
         // update_apply: {app}\bin\qp-updater.exe is copied into <dataDir>\updates\run\<guid>\ and started detached.
         var updateLayout = UpdateRunLauncher.OptionsForInstalledBroker(AppContext.BaseDirectory);
         var updates = new UpdateRunLauncher(updateLayout, new Win32DetachedProcessStarter(), log: Console.Error);
+        // <dataDir>\updates and <dataDir>\vpn: both only writable by SYSTEM and Administrators.
+        var dataDirectory = Path.GetDirectoryName(updateLayout.StagingRoot)!;
+        var vpn = new WireGuardTunnelService(
+            WireGuardTunnelOptions.ForDataDirectory(dataDirectory), new Win32TunnelPlatform(), Console.Error);
         var dispatcher = new BrokerCommandDispatcher(
-            new DefaultBrokerCommandHandler(service ? "service" : "console", updates),
+            new DefaultBrokerCommandHandler(
+                service ? "service" : "console", updates, vpn, () => FirewallRules.Evaluate(FirewallRules.ReadAll())),
             new BrokerValidationOptions { UpdateStagingRoot = updateLayout.StagingRoot },
             Console.Error);
         var host = new PipeBrokerHost(clientSid, dispatcher);
