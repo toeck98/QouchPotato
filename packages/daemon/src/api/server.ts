@@ -26,6 +26,10 @@ import {
   type TrailerRef,
   type TrailerStatus,
   trailerErrorRequestSchema,
+  type TrailerItemResponse,
+  trailerOverrideRequestSchema,
+  type TrailerSyncAction,
+  trailerSyncRequestSchema,
   trailerPreviewRequestSchema,
   catalogProfileIdSchema,
   CLIENT_CONTROL_MESSAGE_TYPES,
@@ -106,6 +110,7 @@ import {
 import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../services/app-manager.js";
 import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
+import { parseYoutubeVideo } from "../services/metadata/trailer-candidates.js";
 import { sendFile } from "./file-range.js";
 import { CatalogError, CatalogService } from "../services/catalog/catalog-service.js";
 import { type JellyfinAccountManager, PIN_PATTERN } from "../services/catalog/jellyfin-account-manager.js";
@@ -221,6 +226,12 @@ export interface ApiTrailers {
   ): Promise<{ status: TrailerStatus; file?: Omit<TrailerRef, "url"> }>;
   file(key: string): { path: string; bytes: number; sha256: string } | null;
   broken(key: string): Promise<void>;
+  item(itemId: string): Promise<Omit<TrailerItemResponse, "ok">>;
+  /** `video` undefined = choose automatically; `null`: the card cannot have a trailer. */
+  override(itemId: string, video: string | null | undefined): Promise<Omit<TrailerItemResponse, "ok"> | null>;
+  sync(action: TrailerSyncAction): Promise<void>;
+  /** YouTube may be used. */
+  youtube: boolean;
   /** Returns the unsubscribe function. */
   onReady(listener: (itemIds: string[]) => void): () => void;
 }
@@ -485,6 +496,11 @@ declare module "fastify" {
     auth: AuthContext | null;
   }
 }
+
+/** The launcher calls these on its own: no sign of a viewer. */
+const LAUNCHER_TRAILER_ROUTES: ReadonlySet<string> = new Set(
+  ["preview", "state", "error"].map((name) => `/api/v1/trailers/${name}`),
+);
 
 /** Body limit of `PATCH /api/v1/settings` (the whole settings document is a few KiB). */
 export const SETTINGS_BODY_LIMIT = 64 * 1024;
@@ -1569,7 +1585,7 @@ export class DaemonApiServer {
       }
       // Polling reads (/health, state, diagnostics, …) must not reset the idle timer; control requests do.
       // The launcher talks about trailers on its own as well, that is no sign of a viewer.
-      const automatic = routeUrl.startsWith("/api/v1/trailers/");
+      const automatic = LAUNCHER_TRAILER_ROUTES.has(routeUrl);
       if (!automatic && req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
         this.deps.activity?.recordActivity("api");
       }
@@ -2017,6 +2033,12 @@ export class DaemonApiServer {
 
   // ---- signed image proxy ----------------------------------------------------
 
+  private requireTrailers(): ApiTrailers {
+    if (!this.deps.trailers)
+      throw new ApiError(503, "trailers_unavailable", "Trailer gibt es nur in der Windows-Version.");
+    return this.deps.trailers;
+  }
+
   /** `null`: the launcher is gone, whatever it played is over. */
   private reportPreview(report: PreviewReport | null): void {
     const current = this.deps.state.getState().preview;
@@ -2029,7 +2051,10 @@ export class DaemonApiServer {
     this.deps.activity?.setSoftInhibitor?.("cinema_mode", next.phase === "cinema");
   }
 
-  private registerTrailerRoutes(app: FastifyInstance, limited: (group: "videos") => RouteShorthandOptions): void {
+  private registerTrailerRoutes(
+    app: FastifyInstance,
+    limited: (group: "videos" | "settings") => RouteShorthandOptions,
+  ): void {
     const { trailers } = this.deps;
     app.post("/api/v1/trailers/preview", async (req): Promise<TrailerPreviewResponse> => {
       const { item_id, codecs } = parse(trailerPreviewRequestSchema, req.body);
@@ -2046,6 +2071,29 @@ export class DaemonApiServer {
 
     app.post("/api/v1/trailers/state", async (req) => {
       this.reportPreview(parse(previewReportSchema, req.body));
+      return { ok: true };
+    });
+
+    app.get("/api/v1/trailers/item/:id", async (req): Promise<TrailerItemResponse> => {
+      const { id } = parse(catalogItemParamsSchema, req.params, "params");
+      if (!trailers) return { ok: true, status: "disabled", choice: "auto", source: null, video: null };
+      return { ok: true, ...(await trailers.item(id)) };
+    });
+
+    app.post("/api/v1/trailers/override", limited("settings"), async (req): Promise<TrailerItemResponse> => {
+      const { item_id, video } = parse(trailerOverrideRequestSchema, req.body);
+      const service = this.requireTrailers();
+      const id = typeof video === "string" ? parseYoutubeVideo(video) : video;
+      if (id === null && video !== null) throw new ApiError(400, "invalid_video", "Das ist kein YouTube-Link.");
+      if (id && !service.youtube) throw new ApiError(409, "youtube_disabled", "YouTube-Trailer sind abgeschaltet.");
+      const item = await service.override(item_id, id);
+      if (!item) throw new ApiError(404, "not_found", "Für diesen Eintrag gibt es keine Trailer.");
+      return { ok: true, ...item };
+    });
+
+    app.post("/api/v1/trailers/sync", limited("settings"), async (req) => {
+      const { action } = parse(trailerSyncRequestSchema, req.body);
+      await this.requireTrailers().sync(action);
       return { ok: true };
     });
 

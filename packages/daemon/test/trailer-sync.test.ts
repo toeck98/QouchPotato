@@ -245,6 +245,7 @@ async function setup(
   return { sync, state, store, index, catalog, resolve, loads, env, settled, keyOf };
 }
 
+const VIDEO = "aqz-KE-bpKQ";
 const playing = { state: "playing", source: "mpv" } as const;
 
 describe("TrailerSync", () => {
@@ -400,6 +401,61 @@ describe("TrailerSync", () => {
     await waitFor(() => full.state.getState().trailers?.phase === "paused");
     full.sync.pause(false);
     await waitFor(() => full.state.getState().trailers?.phase === "idle");
+  });
+
+  it("uses the video somebody chose, none at all, or the found one again", async () => {
+    const t = await setup();
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    expect(await t.sync.describe("jf:m0")).toMatchObject({ status: "ready", choice: "auto", source: "jellyfin" });
+    const ready = vi.fn();
+    t.sync.on("ready", ready);
+    const choose = async (video: string | null) => {
+      t.env.settings = { ...t.env.settings, overrides: [{ title: "jf:m0", video }] };
+      t.sync.chosen("jf:m0", "jf:m0");
+    };
+    t.index.block({ lane: "youtube", ref: VIDEO }, DAY);
+    await choose(VIDEO);
+    await waitFor(() => ready.mock.calls.length === 1);
+    expect(t.loads).toEqual(["m0", VIDEO]);
+    expect(await t.sync.describe("jf:m0")).toEqual({
+      title: "jf:m0",
+      status: "ready",
+      choice: "video",
+      source: "youtube",
+      video: VIDEO,
+    });
+    expect((await t.sync.preview("jf:m0")).key).toBe(t.keyOf({ lane: "youtube", ref: VIDEO }));
+
+    await choose(null);
+    expect(await t.sync.preview("jf:m0")).toEqual({ status: "unavailable" });
+    expect(await t.sync.describe("jf:m0")).toMatchObject({ status: "unavailable", choice: "none", source: null });
+
+    t.env.settings = { ...t.env.settings, overrides: [] };
+    t.sync.chosen("jf:m0", "jf:m0");
+    expect((await t.sync.preview("jf:m0")).key).toBe(t.keyOf({ lane: "jellyfin", ref: "m0" }));
+    expect(t.loads).toHaveLength(2);
+  });
+
+  it("says when the chosen video does not work", async () => {
+    const t = await setup({
+      settings: { overrides: [{ title: "jf:m0", video: VIDEO }] },
+      result: (c) => (c.lane === "youtube" ? "GONE" : 1),
+    });
+    await waitFor(() => t.state.getState().trailers?.failed === 1);
+    expect(await t.sync.describe("jf:m0")).toMatchObject({ status: "unavailable", choice: "video", video: VIDEO });
+  });
+
+  it("empties the cache and loads everything again", async () => {
+    const t = await setup();
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    t.sync.pause(true);
+    await t.sync.clear();
+    expect(t.store.entries().size).toBe(0);
+    expect(await t.sync.describe("jf:m0")).toMatchObject({ status: "pending" });
+    expect(t.loads).toHaveLength(1);
+    t.sync.pause(false);
+    await waitFor(() => t.loads.length === 2);
+    await waitFor(() => t.store.entries().size === 1);
   });
 
   it("loads the focused card first", async () => {
@@ -678,6 +734,7 @@ describe("createTrailerIntegration", () => {
     await waitFor(() => state.getState().trailers?.phase === "disabled", 5000);
     await settings.patch({ trailers: { enabled: true } });
     await waitFor(() => getDisplayTopology.mock.calls.length > 0, 5000);
+    expect(await trailers.api.override("jf:1", null)).toBeNull();
     await trailers.stop();
     expect(fetchMock).not.toHaveBeenCalled();
   });

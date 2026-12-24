@@ -286,6 +286,37 @@
           "minimum": 1,
           "type": "number"
         },
+        "overrides": {
+          "default": [],
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "video": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{11}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "title",
+              "video"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
         "pause_on_vpn": {
           "default": true,
           "type": "boolean"
@@ -311,7 +342,8 @@
         "start_muted",
         "debounce_ms",
         "cinema_idle_s",
-        "pause_on_vpn"
+        "pause_on_vpn",
+        "overrides"
       ],
       "type": "object"
     },

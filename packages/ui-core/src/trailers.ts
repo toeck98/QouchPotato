@@ -2,12 +2,16 @@ import {
   type PreviewReport,
   TRAILER_READY_EVENT,
   type TrailerCodec,
+  type TrailerItemResponse,
+  type TrailerPauseReason,
   type TrailerPreviewResponse,
+  type TrailerSyncAction,
+  type TrailerSyncState,
   trailerReadyPayloadSchema,
 } from "@qouchpotato/protocol";
 import type { DaemonClient } from "./client.js";
 
-/** Trailers of the dashboard cards (launcher only: the daemon refuses paired phones). */
+/** Trailers of the dashboard cards. The daemon gives their addresses to the launcher only, not to paired phones. */
 
 type TrailerHttp = Pick<DaemonClient, "http">;
 
@@ -42,4 +46,66 @@ export function reportPreview(client: TrailerHttp, report: PreviewReport): void 
 /** The file cannot be decoded. */
 export function reportBrokenTrailer(client: TrailerHttp, key: string): void {
   client.http.post("/api/v1/trailers/error", { key }).catch(() => {});
+}
+
+/** Which trailer a card has and who chose it. */
+export function fetchTrailerItem(
+  client: TrailerHttp,
+  itemId: string,
+  signal?: AbortSignal,
+): Promise<TrailerItemResponse> {
+  const path = `/api/v1/trailers/item/${encodeURIComponent(itemId)}`;
+  return client.http.get<TrailerItemResponse>(path, signal ? { signal } : {});
+}
+
+/** `video`: YouTube link or id, `null` = no trailer, `undefined` = choose automatically again. */
+export function overrideTrailer(
+  client: TrailerHttp,
+  itemId: string,
+  video: string | null | undefined,
+): Promise<TrailerItemResponse> {
+  const body = { item_id: itemId, ...(video === undefined ? {} : { video }) };
+  return client.http.post<TrailerItemResponse>("/api/v1/trailers/override", body);
+}
+
+export function controlTrailers(client: TrailerHttp, action: TrailerSyncAction): Promise<unknown> {
+  return client.http.post("/api/v1/trailers/sync", { action });
+}
+
+const PAUSED_BY: Readonly<Record<TrailerPauseReason, string>> = {
+  gaming: "es läuft ein Spiel",
+  foreground_media: "es läuft etwas",
+  vpn: "das VPN ist aktiv",
+  app: "eine App ist offen",
+  disk: "zu wenig freier Speicherplatz",
+  manual: "von Hand angehalten",
+};
+
+/** One line about the downloads. */
+export function trailerSyncLabel(state: TrailerSyncState): string {
+  const reasons = state.paused_reasons.filter((reason) => reason !== "vpn").map((reason) => PAUSED_BY[reason]);
+  switch (state.phase) {
+    case "disabled":
+      return "Ausgeschaltet";
+    case "paused":
+      return `Angehalten: ${reasons.join(", ")}`;
+    case "downloading":
+      return "Trailer werden geladen";
+    case "scanning":
+    case "resolving":
+      return "Trailer werden gesucht";
+    default:
+      return state.queued > 0 ? "Wartet auf den nächsten Download" : "Alles geladen";
+  }
+}
+
+/** Why there is currently nothing new from YouTube, `null` = there is no reason. */
+export function trailerYoutubeNotice(state: TrailerSyncState): string | null {
+  if (state.phase === "disabled") return null;
+  const { state: breaker, until } = state.youtube_breaker;
+  if (breaker === "open") {
+    const time = until ? new Date(until).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : null;
+    return `YouTube lehnt gerade Downloads ab.${time ? ` Nächster Versuch: ${time}.` : ""}`;
+  }
+  return state.paused_reasons.includes("vpn") ? "YouTube-Trailer warten, solange das VPN aktiv ist." : null;
 }

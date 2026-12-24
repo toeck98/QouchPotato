@@ -126,6 +126,9 @@ export const musicSettingsSchema = z
   })
   .strict();
 
+export const youtubeIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
+export const TRAILER_MAX_OVERRIDES = 500;
+
 export const trailerSettingsSchema = z
   .object({
     enabled: z.boolean().default(true),
@@ -142,6 +145,11 @@ export const trailerSettingsSchema = z
     cinema_idle_s: z.number().int().min(0).max(600).default(6),
     /** No trailer downloads while the VPN tunnel is up. */
     pause_on_vpn: z.boolean().default(true),
+    /** Chosen by hand through `POST /api/v1/trailers/override`; `video` null = no trailer. */
+    overrides: z
+      .array(z.object({ title: z.string().min(1).max(200), video: youtubeIdSchema.nullable() }))
+      .max(TRAILER_MAX_OVERRIDES)
+      .default([]),
   })
   .strict();
 

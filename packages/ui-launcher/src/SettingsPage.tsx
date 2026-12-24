@@ -1,19 +1,26 @@
 import { type ReactNode, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { Clapperboard, Gamepad2, Minus, MonitorCog, Plus, Settings2 } from "lucide-react";
-import { type DaemonClient, type UiSettings, type UseSettings, uiSettingsOf } from "@qouchpotato/ui-core";
+import { Clapperboard, Film, Gamepad2, Minus, MonitorCog, Plus, Settings2 } from "lucide-react";
+import {
+  type DaemonClient,
+  type Settings,
+  type UiSettings,
+  type UseSettings,
+  uiSettingsOf,
+} from "@qouchpotato/ui-core";
 import { NAV_ITEMS } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { SystemContent } from "./SystemPage";
 
-export type SettingsTab = "display" | "system" | "jellyfin" | "steam";
+export type SettingsTab = "display" | "system" | "jellyfin" | "steam" | "trailers";
 
 const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[] = [
   { id: "display", label: "Anzeige & OLED-Schutz", icon: MonitorCog },
   { id: "system", label: "System & Funktionen", icon: Settings2 },
   { id: "jellyfin", label: "Jellyfin", icon: Clapperboard },
   { id: "steam", label: "Steam", icon: Gamepad2 },
+  { id: "trailers", label: "Trailer", icon: Film },
 ];
 
 function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
@@ -212,6 +219,95 @@ function DisplaySettings({ store }: { store: UseSettings }) {
   );
 }
 
+const ON_OFF = [
+  { id: "on", label: "An" },
+  { id: "off", label: "Aus" },
+] as const;
+
+function TrailerSettings({ store }: { store: UseSettings }) {
+  const trailers = store.settings?.trailers;
+  const save = (patch: Partial<Settings["trailers"]>): void => void store.save({ trailers: patch });
+  if (!trailers) {
+    return (
+      <p className="text-[1.5rem] text-slate-400">
+        {store.loading ? "Einstellungen werden geladen …" : "Einstellungen konnten nicht geladen werden."}
+      </p>
+    );
+  }
+  const cinema = trailers.cinema_idle_s > 0;
+  return (
+    <>
+      <SettingRow title="Trailer" description="Spielt hinter der ausgewählten Karte einen Trailer ab.">
+        <Choice
+          name="SET_TRAILERS"
+          value={trailers.enabled ? "on" : "off"}
+          options={ON_OFF}
+          onChange={(value) => save({ enabled: value === "on" })}
+        />
+      </SettingRow>
+      {trailers.enabled && (
+        <>
+          <SettingRow title="Ton" description="Im laufenden Trailer schaltest du ihn mit Y oder M um.">
+            <Choice
+              name="SET_TRAILER_SOUND"
+              value={trailers.start_muted ? "muted" : "sound"}
+              options={[
+                { id: "muted", label: "Stumm starten" },
+                { id: "sound", label: "Mit Ton starten" },
+              ]}
+              onChange={(value) => save({ start_muted: value === "muted" })}
+            />
+          </SettingRow>
+          <SettingRow title="Kinomodus" description="Blendet das Menü aus, wenn du eine Weile nichts drückst.">
+            <Choice
+              name="SET_CINEMA"
+              value={cinema ? "on" : "off"}
+              options={ON_OFF}
+              onChange={(value) => save({ cinema_idle_s: value === "on" ? 6 : 0 })}
+            />
+          </SettingRow>
+          {cinema && (
+            <SettingRow title="Wartezeit" description="Zeit ohne Eingabe bis zum Kinomodus.">
+              <Stepper
+                name="SET_CINEMA_IDLE"
+                label="Wartezeit"
+                value={trailers.cinema_idle_s}
+                unit="s"
+                min={2}
+                max={60}
+                onChange={(cinema_idle_s) => save({ cinema_idle_s })}
+              />
+            </SettingRow>
+          )}
+          <SettingRow title="Speicherplatz" description="So viel belegen geladene Trailer höchstens.">
+            <Stepper
+              name="SET_TRAILER_CACHE"
+              label="Speicherplatz"
+              value={trailers.max_cache_gb}
+              unit="GB"
+              min={10}
+              max={500}
+              step={10}
+              onChange={(max_cache_gb) => save({ max_cache_gb })}
+            />
+          </SettingRow>
+          <SettingRow title="Bei aktivem VPN" description="YouTube sperrt VPN-Adressen häufig.">
+            <Choice
+              name="SET_TRAILER_VPN"
+              value={trailers.pause_on_vpn ? "pause" : "load"}
+              options={[
+                { id: "pause", label: "YouTube pausieren" },
+                { id: "load", label: "Weiter laden" },
+              ]}
+              onChange={(value) => save({ pause_on_vpn: value === "pause" })}
+            />
+          </SettingRow>
+        </>
+      )}
+    </>
+  );
+}
+
 /** Notices the providers of the trailer search ask for; the TMDB sentence has to be shown word for word. */
 function DataSources() {
   return (
@@ -222,7 +318,7 @@ function DataSources() {
   );
 }
 
-function ComingSoon({ name, text }: { name: string; text: string }) {
+function Hint({ name, text }: { name: string; text: string }) {
   return (
     <div className="flex flex-col gap-[1rem] rounded-[1.8rem] bg-white/5 p-[2.4rem] ring-1 ring-white/10">
       <h3 className="text-[2rem] font-bold">{name}</h3>
@@ -259,11 +355,12 @@ export function SettingsPage({ client, store, initialTab = "display" }: Settings
                 <DataSources />
               </>
             )}
+            {tab === "trailers" && <TrailerSettings store={store} />}
             {tab === "jellyfin" && <JellyfinSettings client={client} store={store} />}
             {tab === "steam" && (
-              <ComingSoon
+              <Hint
                 name="Steam"
-                text="Die Steam-Bibliothek wird hier eingerichtet, sobald das Update mit der Steam-Anbindung verfügbar ist. Big Picture startest du bis dahin wie gewohnt über „Start“."
+                text="Hier gibt es nichts einzurichten: QouchPotato findet Steam und die installierten Spiele selbst. Sie stehen unter „Spiele“."
               />
             )}
           </Panel>

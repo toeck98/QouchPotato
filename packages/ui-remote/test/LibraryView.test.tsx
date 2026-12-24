@@ -278,3 +278,83 @@ describe("accounts", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+describe("trailers", () => {
+  const info = { ok: true, status: "ready", choice: "auto", source: "steam", video: null };
+  const trailers: NonNullable<SystemState["trailers"]> = {
+    phase: "idle",
+    paused_reasons: [],
+    queued: 0,
+    ready: 12,
+    failed: 3,
+    youtube_breaker: { state: "closed", until: null, reason: null },
+    disk_used_mb: 2560,
+    disk_budget_mb: 51_200,
+  };
+
+  it("replaces a wrong trailer and goes back to the automatic choice", async () => {
+    const chosen: unknown[] = [];
+    routes["GET /api/v1/trailers/item/jf:m1"] = () => ({ body: info });
+    routes["POST /api/v1/trailers/override"] = (body) => {
+      chosen.push(body);
+      if (body.video === "nonsense") return { status: 400, body: { ok: false, message: "Das ist kein YouTube-Link." } };
+      return { body: { ...info, source: "youtube", choice: body.video ? "video" : "auto" } };
+    };
+    await openLibrary();
+    await press(/^Heat/);
+    const box = screen.getByRole("region", { name: "Trailer" });
+    expect(box).toHaveTextContent("Trailer von Steam");
+    await press("Falscher Trailer?");
+    const enter = async (value: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "YouTube-Link" }), { target: { value } });
+      await press("Diesen Trailer verwenden");
+    };
+    await enter("nonsense");
+    expect(within(box).getByRole("alert")).toHaveTextContent("Das ist kein YouTube-Link.");
+    await enter(" https://youtu.be/aqz-KE-bpKQ ");
+    expect(box).toHaveTextContent("Trailer von YouTube (von dir gewählt)");
+    await press("Falscher Trailer?");
+    await press("Automatisch wählen");
+    expect(chosen.slice(1)).toEqual([
+      { item_id: "jf:m1", video: "https://youtu.be/aqz-KE-bpKQ" },
+      { item_id: "jf:m1" },
+    ]);
+  });
+
+  it("says nothing about trailers where there are none", async () => {
+    routes["GET /api/v1/trailers/item/jf:m1"] = () => ({ body: { ...info, status: "disabled" } });
+    await openLibrary();
+    await press(/^Heat/);
+    expect(screen.queryByRole("region", { name: "Trailer" })).toBeNull();
+  });
+
+  it("shows the state of the downloads, pauses them and asks before it empties the cache", async () => {
+    const actions: unknown[] = [];
+    routes["POST /api/v1/trailers/sync"] = (body) => {
+      actions.push(body.action);
+      return { body: { ok: true } };
+    };
+    await openLibrary();
+    push({ trailers });
+    await press("System");
+    expect(screen.getByText("Alles geladen")).toBeInTheDocument();
+    expect(screen.getByText("12 bereit · 0 ausstehend · 3 ohne Trailer")).toBeInTheDocument();
+    expect(screen.getByText("2,5 von 50 GB belegt")).toBeInTheDocument();
+    await press("Anhalten");
+    push({
+      trailers: {
+        ...trailers,
+        phase: "paused",
+        paused_reasons: ["manual", "vpn"],
+        youtube_breaker: { state: "open", until: null, reason: "BOT_CHECK" },
+      },
+    });
+    expect(screen.getByText("Angehalten: von Hand angehalten")).toBeInTheDocument();
+    expect(screen.getByText("YouTube lehnt gerade Downloads ab.")).toBeInTheDocument();
+    await press("Fortsetzen");
+    await press("Cache leeren");
+    expect(actions).toEqual(["pause", "resume"]);
+    await press("Löschen");
+    expect(actions.at(-1)).toBe("clear");
+  });
+});

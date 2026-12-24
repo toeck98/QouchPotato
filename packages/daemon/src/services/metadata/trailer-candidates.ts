@@ -35,6 +35,10 @@ export function youtubeIdFromUrl(value: string): string | null {
   return isYoutubeId(id) ? id : null;
 }
 
+/** Link or bare id, as typed by a person. */
+export const parseYoutubeVideo = (value: string): string | null =>
+  isYoutubeId(value) ? value : youtubeIdFromUrl(value);
+
 const NOT_A_TRAILER = /\b(?:reactions?|reviews?|clips?|featurettes?|behind the scenes)\b/i;
 export const looksLikeTrailer = (name: string): boolean => !NOT_A_TRAILER.test(name);
 

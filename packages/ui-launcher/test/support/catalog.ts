@@ -1,3 +1,4 @@
+import { mergeSettings } from "@qouchpotato/ui-core";
 import type { CatalogItem, CatalogItemDetail, CatalogSection, DashboardRow, Settings } from "@qouchpotato/ui-core";
 import { vi } from "vitest";
 import type { installDaemonFakes } from "./daemon-fakes";
@@ -84,7 +85,7 @@ export function installCatalogRoutes(fakes: ReturnType<typeof installDaemonFakes
         if (method === "PATCH") {
           ctx.patches.push(body);
           if (ctx.settingsReply) return json(ctx.settingsReply);
-          ctx.settings = { ...ctx.settings, ui: { ...ctx.settings.ui, ...body.ui } };
+          ctx.settings = mergeSettings(ctx.settings, body);
         }
         return json({ status: 200, body: { ok: true, settings: ctx.settings } });
       }

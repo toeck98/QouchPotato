@@ -22,6 +22,7 @@ import {
 } from "@qouchpotato/ui-core";
 import { AccountsView } from "./AccountsView";
 import type { SystemState } from "./types";
+import { TrailerChoice } from "./Trailers";
 import { Btn, SELECTED } from "./ui";
 
 const TABS: readonly { id: CatalogSection | "accounts"; label: string }[] = [
@@ -215,6 +216,7 @@ function DetailSheet({
             ))}
           </fieldset>
         )}
+        <TrailerChoice client={client} item={item} />
         {shown.overview && <p className="whitespace-pre-line text-sm text-slate-300">{shown.overview}</p>}
       </div>
     </dialog>

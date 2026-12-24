@@ -111,6 +111,10 @@ export class TrailerIndex {
     this.changed();
   }
 
+  unblock(candidate: StoredCandidate): void {
+    if (this.blocked.delete(`${candidate.lane}:${candidate.ref}`)) this.changed();
+  }
+
   isBlocked(candidate: StoredCandidate): boolean {
     return (this.blocked.get(`${candidate.lane}:${candidate.ref}`) ?? 0) > this.now();
   }

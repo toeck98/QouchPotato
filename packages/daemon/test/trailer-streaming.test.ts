@@ -5,10 +5,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { trailerPreviewResponseSchema } from "@qouchpotato/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ApiTrailers, DaemonApiServer, MediaUrlSigner, parseRange, StateStore, trailerKey } from "../src/index.js";
+import {
+  type ApiTrailers,
+  DaemonApiServer,
+  DeviceStore,
+  MediaUrlSigner,
+  PairingService,
+  parseRange,
+  StateStore,
+  trailerKey,
+} from "../src/index.js";
 
 const KEY = trailerKey({ lane: "youtube", ref: "aqz-KE-bpKQ" }, "0a1b2c3d");
 const BODY = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+const ITEM = { status: "ready", choice: "auto", source: "steam", video: null } as const;
 const TOKEN = ["test", "token", "value"].join("-");
 
 describe("parseRange", () => {
@@ -50,7 +60,7 @@ describe("trailer routes", () => {
   const signer = new MediaUrlSigner(Buffer.alloc(32, 7));
   const auth = { authorization: `Bearer ${TOKEN}`, host: "localhost" };
 
-  const create = (deps: { trailers?: ApiTrailers }) =>
+  const create = (deps: { trailers?: ApiTrailers; pairing?: PairingService; activity?: object }) =>
     new DaemonApiServer(
       { server: { host: "127.0.0.1", port: 0, auth_token: TOKEN } } as never,
       { state: new StateStore(), mediaSigner: signer, ...deps } as never,
@@ -75,6 +85,10 @@ describe("trailer routes", () => {
           : null,
       ),
       broken: vi.fn(async () => {}),
+      item: vi.fn(async () => ITEM),
+      override: vi.fn(async (id) => (id === "jf:1" ? { ...ITEM, choice: "video" as const } : null)),
+      sync: vi.fn(async () => {}),
+      youtube: true,
       onReady: (listener) => {
         trailers.ready = listener;
         return () => delete trailers.ready;
@@ -192,6 +206,40 @@ describe("trailer routes", () => {
     expect(activity.setSoftInhibitor).toHaveBeenLastCalledWith("cinema_mode", false);
     expect((await report({ phase: "flying", item_id: null, muted: true })).statusCode).toBe(400);
     expect(activity.recordActivity).not.toHaveBeenCalled();
+    await target.stop();
+  });
+
+  it("lets a paired phone choose another trailer and control the downloads", async () => {
+    const pairing = new PairingService({ store: new DeviceStore({ file: path.join(dir, "devices.json") }) });
+    const { code } = pairing.start();
+    const { token } = await pairing.complete({ code, device_name: "Handy" });
+    const recordActivity = vi.fn();
+    const target = create({ trailers, pairing, activity: { recordActivity } });
+    const call = (method: "GET" | "POST", name: string, payload?: object) =>
+      target.app.inject({
+        method,
+        url: `/api/v1/trailers/${name}`,
+        headers: { host: "localhost", authorization: `Bearer ${token}` },
+        ...(payload ? { payload } : {}),
+      });
+    expect((await call("GET", "item/jf%3A1")).json()).toEqual({ ok: true, ...ITEM });
+    const choose = async (item_id: string, video?: string | null) =>
+      (await call("POST", "override", { item_id, ...(video === undefined ? {} : { video }) })).statusCode;
+    expect(await choose("jf:1", "https://youtu.be/aqz-KE-bpKQ?si=x")).toBe(200);
+    expect(await choose("jf:1", null)).toBe(200);
+    expect(await choose("jf:1")).toBe(200);
+    expect(trailers.override).toHaveBeenNthCalledWith(1, "jf:1", "aqz-KE-bpKQ");
+    expect(trailers.override).toHaveBeenNthCalledWith(2, "jf:1", null);
+    expect(trailers.override).toHaveBeenNthCalledWith(3, "jf:1", undefined);
+    expect(await choose("jf:1", "https://example.com/watch?v=aqz-KE-bpKQ")).toBe(400);
+    expect(await choose("jf:2", null)).toBe(404);
+    trailers.youtube = false;
+    expect(await choose("jf:1", "aqz-KE-bpKQ")).toBe(409);
+    expect((await call("POST", "sync", { action: "clear" })).statusCode).toBe(200);
+    expect(trailers.sync).toHaveBeenCalledWith("clear");
+    expect(recordActivity).toHaveBeenCalled();
+    // Files and their addresses stay with the launcher.
+    expect((await call("POST", "preview", { item_id: "jf:1" })).statusCode).toBe(403);
     await target.stop();
   });
 
