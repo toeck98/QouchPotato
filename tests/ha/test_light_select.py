@@ -9,8 +9,9 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
-from .common import FakeClient, call_entity, get_state, state_doc
+from .common import FakeClient, call_entity, get_state, profiles_doc, state_doc
 
+PROFILE = "select.qouchpotato_jellyfin_profile"
 LIGHT = "light.qouchpotato_ambilight"
 COUNTRY = "select.qouchpotato_vpn_country"
 MODE = "select.qouchpotato_ambilight_mode"
@@ -114,6 +115,30 @@ async def test_vpn_country(hass: HomeAssistant, setup_integration: Setup) -> Non
     assert get_state(hass, COUNTRY).state == STATE_UNKNOWN
     client.push(vpn=vpn(countries=[]))
     assert get_state(hass, COUNTRY).state == STATE_UNAVAILABLE
+
+
+# ---- Jellyfin profile --------------------------------------------------------
+
+
+async def test_jellyfin_profile(hass: HomeAssistant, setup_integration: Setup) -> None:
+    client = await setup_integration()
+    assert hass.states.get(PROFILE) is None
+    client.push(profiles=profiles_doc(names=()))
+    await hass.async_block_till_done()
+    assert hass.states.get(PROFILE) is None
+
+    client.push(profiles=profiles_doc(active=None, names=("Anna", "Anna")))
+    await hass.async_block_till_done()
+    state = get_state(hass, PROFILE)
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["options"] == ["Anna", "Anna (2)"]
+    await call_entity(hass, PROFILE, "select_option", option="Anna (2)")
+    assert client.requests == [("jellyfin.set_active_profile", {"id": "a2"})]
+
+    client.push(profiles=profiles_doc(active="a2"))
+    assert get_state(hass, PROFILE).state == "Ben"
+    client.push()
+    assert get_state(hass, PROFILE).state == STATE_UNAVAILABLE
 
 
 # ---- Ambilight ---------------------------------------------------------------

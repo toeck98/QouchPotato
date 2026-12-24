@@ -4,6 +4,7 @@ import { Clapperboard, Gamepad2, Minus, MonitorCog, Plus, Settings2 } from "luci
 import { type DaemonClient, type UiSettings, type UseSettings, uiSettingsOf } from "@qouchpotato/ui-core";
 import { NAV_ITEMS } from "./catalog-ui";
 import { Focusable } from "./Focusable";
+import { JellyfinSettings } from "./JellyfinSettings";
 import { SystemContent } from "./SystemPage";
 
 export type SettingsTab = "display" | "system" | "jellyfin" | "steam";
@@ -243,12 +244,7 @@ export function SettingsPage({ client, store, initialTab = "display" }: Settings
           <Panel key={tab}>
             {tab === "display" && <DisplaySettings store={store} />}
             {tab === "system" && <SystemContent client={client} />}
-            {tab === "jellyfin" && (
-              <ComingSoon
-                name="Jellyfin"
-                text="Server, Konto und Wiedergabe von Jellyfin werden hier eingerichtet, sobald das Update mit der Jellyfin-Anbindung verfügbar ist. Die Jellyfin-App startest du bis dahin wie gewohnt über „Start“."
-              />
-            )}
+            {tab === "jellyfin" && <JellyfinSettings client={client} store={store} />}
             {tab === "steam" && (
               <ComingSoon
                 name="Steam"

@@ -66,12 +66,38 @@ export const uiSettingsSchema = z
   })
   .strict();
 
+export const JELLYFIN_MAX_ACCOUNTS = 20;
+export const JELLYFIN_DEFAULT_ACCOUNT_COLOR = "#38bdf8";
+
+/**
+ * Metadata of a connected Jellyfin account. The access token lives in the SecretStore; `pin_hash` is
+ * `scrypt$<saltHex>$<hashHex>` (never a plaintext PIN) and is redacted from `GET /api/v1/settings`.
+ */
+export const jellyfinAccountSettingsSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9-]{1,64}$/),
+    user_id: z.string().trim().min(1).max(128),
+    name: z.string().trim().min(1).max(128),
+    color: z.string().trim().min(1).max(32).default(JELLYFIN_DEFAULT_ACCOUNT_COLOR),
+    trailers_enabled: z.boolean().default(true),
+    pin_hash: z
+      .string()
+      .regex(/^scrypt\$[0-9a-f]{16,128}\$[0-9a-f]{32,256}$/)
+      .nullable()
+      .default(null),
+  })
+  .strict();
+
 export const jellyfinSettingsSchema = z
   .object({
     enabled: z.boolean().default(false),
     server_url: serverUrl,
     player_mode: z.enum(["auto", "jmp", "mpv"]).default("auto"),
     active_profile_id: z.string().trim().min(1).max(128).nullable().default(null),
+    /** Managed through `/api/v1/jellyfin/profiles` only. */
+    accounts: z.array(jellyfinAccountSettingsSchema).max(JELLYFIN_MAX_ACCOUNTS).default([]),
+    default_account_id: z.string().trim().min(1).max(128).nullable().default(null),
+    dashboard_mode: z.enum(["all", "active"]).default("all"),
   })
   .strict();
 

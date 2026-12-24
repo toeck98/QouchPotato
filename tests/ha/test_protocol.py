@@ -14,7 +14,9 @@ from custom_components.qouchpotato.protocol import (
     HelloAck,
     Ignored,
     JsonPatchError,
+    MediaRefs,
     Patch,
+    Profiles,
     ProtocolError,
     Response,
     Snapshot,
@@ -24,8 +26,10 @@ from custom_components.qouchpotato.protocol import (
     is_protocol_gap_unsupported,
     parse_capabilities,
     parse_health,
+    parse_media_refs,
     parse_pairing_result,
     parse_pointer,
+    parse_profiles,
     parse_server_message,
     parse_state,
     parse_update_status,
@@ -34,7 +38,15 @@ from custom_components.qouchpotato.protocol import (
     summarize_release_notes,
 )
 
-from .common import INSTANCE_ID, TOKEN, WOL_MAC, capabilities_doc, state_doc, update_doc
+from .common import (
+    INSTANCE_ID,
+    TOKEN,
+    WOL_MAC,
+    capabilities_doc,
+    profiles_doc,
+    state_doc,
+    update_doc,
+)
 from .json_schema import load_schema, schema_errors
 
 LAST_RESULT = {
@@ -160,6 +172,45 @@ def test_constants_match_the_schemas() -> None:
     assert set(capabilities["install_mode"]["enum"]) == set(const.INSTALL_MODES)
     client = json.dumps(load_schema("ws-client-message"))
     assert json.dumps(list(const.REMOTE_KEYS)) in client
+
+
+def test_profiles_and_media_refs() -> None:
+    profiles = profiles_doc()
+    media = {
+        **state_doc()["media"],
+        "item_id": "jf:1",
+        "artwork_url": "/api/v1/images/jf/1",
+        "account_id": "a1",
+    }
+    document = state_doc(update_doc(), profiles=profiles, media=media)
+    assert schema_errors(load_schema("daemon-state"), document) == []
+    parsed = parse_profiles({**profiles, "future": True})
+    assert parsed.jellyfin_active == "a1"
+    assert parsed.options == {"Anna": "a1", "Ben": "a2"}
+    assert parsed.label("a2") == "Ben"
+    assert parsed.label("gone") is None
+    assert parse_media_refs(media) == MediaRefs(
+        item_id="jf:1", artwork_url="/api/v1/images/jf/1", account_id="a1"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        [],
+        {},
+        {"jellyfin_active": 1, "jellyfin_accounts": "none"},
+        {"jellyfin_accounts": [None, {"id": "a1"}, {"name": "Anna"}]},
+    ],
+)
+def test_unusable_profiles_are_left_out(value: Any) -> None:
+    assert parse_profiles(value) == Profiles()
+
+
+def test_older_daemons_report_no_media_refs() -> None:
+    assert parse_media_refs(state_doc()["media"]) == MediaRefs()
+    assert parse_media_refs({"item_id": 1, "account_id": ""}) == MediaRefs()
 
 
 def test_validator_detects_violations() -> None:

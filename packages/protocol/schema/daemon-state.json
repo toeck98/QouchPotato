@@ -185,7 +185,19 @@
     "media": {
       "additionalProperties": false,
       "properties": {
+        "account_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "artist_or_series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artwork_url": {
           "type": [
             "string",
             "null"
@@ -194,6 +206,12 @@
         "duration_sec": {
           "minimum": 0,
           "type": "number"
+        },
+        "item_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "playback_rate": {
           "type": "number"
@@ -243,6 +261,68 @@
         "position_at",
         "playback_rate",
         "source"
+      ],
+      "type": "object"
+    },
+    "profiles": {
+      "additionalProperties": false,
+      "properties": {
+        "jellyfin_accounts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "avatar_url": {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              "color": {
+                "maxLength": 32,
+                "type": "string"
+              },
+              "has_pin": {
+                "type": "boolean"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 128,
+                "type": "string"
+              },
+              "trailers_enabled": {
+                "type": "boolean"
+              },
+              "user_id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "user_id",
+              "name",
+              "color",
+              "trailers_enabled",
+              "has_pin"
+            ],
+            "type": "object"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "jellyfin_active": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "jellyfin_active",
+        "jellyfin_accounts"
       ],
       "type": "object"
     },

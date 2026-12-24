@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DaemonClient, useSettings } from "@qouchpotato/ui-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsPage, type SettingsTab } from "../src/SettingsPage";
 import { installCatalogRoutes } from "./support/catalog";
 import { flushAsync, installDaemonFakes, makeCapabilities } from "./support/daemon-fakes";
@@ -58,13 +58,83 @@ describe("SettingsPage", () => {
     expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
   });
 
-  it.each([
-    ["jellyfin", "Jellyfin"],
-    ["steam", "Steam"],
-  ] as const)("shows a placeholder on the %s tab", async (tab, name) => {
+  it("shows a placeholder on the steam tab", async () => {
     installCatalogRoutes(installDaemonFakes());
-    await renderPage(tab);
-    expect(screen.getByRole("heading", { name })).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(`sobald das Update mit der ${name}-Anbindung`))).toBeInTheDocument();
+    await renderPage("steam");
+    expect(screen.getByRole("heading", { name: "Steam" })).toBeInTheDocument();
+    expect(screen.getByText(/sobald das Update mit der Steam-Anbindung/)).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: Jellyfin", () => {
+  const account = { id: "a1", user_id: "u1", name: "Anna", color: "#38bdf8", trailers_enabled: true, has_pin: false };
+
+  function installJellyfinRoutes() {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    const base = globalThis.fetch;
+    const jellyfin = { status: "pending", calls: [] as [string, string, unknown][] };
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        if (!path.startsWith("/api/v1/jellyfin/")) return base(input, init);
+        const method = init?.method ?? "GET";
+        const rest = path.slice("/api/v1/jellyfin/profiles".length);
+        jellyfin.calls.push([method, rest, typeof init?.body === "string" ? JSON.parse(init.body) : undefined]);
+        if (rest === "/quickconnect") return json({ ok: true, session_id: "s1", code: "123456" });
+        if (rest === "/quickconnect/s1") return json({ ok: true, status: jellyfin.status });
+        return json({ ok: true, default_account_id: null, accounts: [account] });
+      }),
+    );
+    const writes = () => jellyfin.calls.filter(([method]) => method !== "GET");
+    return { routes, jellyfin, writes };
+  }
+
+  it("saves the server address and enables Jellyfin", async () => {
+    const { routes } = installJellyfinRoutes();
+    await renderPage("jellyfin");
+    fireEvent.change(screen.getByRole("textbox", { name: "Server-Adresse" }), {
+      target: { value: " http://jellyfin.lan:8096 " },
+    });
+    await press("Speichern");
+    expect(routes.patches).toEqual([{ jellyfin: { server_url: "http://jellyfin.lan:8096", enabled: true } }]);
+  });
+
+  it("manages accounts: default, trailers, PIN and removal with confirmation", async () => {
+    const { writes } = installJellyfinRoutes();
+    await renderPage("jellyfin");
+    await press("Standardkonto: Anna");
+    await press("Trailer für Anna");
+    await press("PIN setzen");
+    fireEvent.change(screen.getByLabelText("Neue PIN für Anna"), { target: { value: "4711" } });
+    await press("PIN speichern");
+    await press("Anna entfernen");
+    expect(writes()).toHaveLength(3);
+    await press("Anna wirklich entfernen");
+    expect(writes()).toEqual([
+      ["PATCH", "/a1", { default: true }],
+      ["PATCH", "/a1", { trailers_enabled: false }],
+      ["PATCH", "/a1", { pin: "4711" }],
+      ["DELETE", "/a1", undefined],
+    ]);
+  });
+
+  it("shows the Quick Connect code and polls until it is approved", async () => {
+    const { jellyfin } = installJellyfinRoutes();
+    await renderPage("jellyfin");
+    vi.useFakeTimers();
+    try {
+      await press("Mit Quick Connect verbinden");
+      expect(screen.getByRole("status", { name: "Quick-Connect-Code" })).toHaveTextContent("123456");
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      jellyfin.status = "approved";
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText("Konto verbunden.")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Quick-Connect-Code" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

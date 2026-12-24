@@ -59,6 +59,28 @@ export interface MediaState {
   playback_rate: number;
   /** Backend that supplies this block (`none` while idle; older daemons omit it, parsers default to `none`). */
   source: MediaSource;
+  /** Catalog item id (`jf:…`) of what is playing, when the daemon knows it. */
+  item_id?: string | null;
+  /** Artwork of what is playing (URL the client can load without credentials). */
+  artwork_url?: string | null;
+  /** Profile / account that is playing (`JellyfinAccountSummary.id`). */
+  account_id?: string | null;
+}
+
+/** Public view of a Jellyfin account: never carries the token or the PIN hash. */
+export interface JellyfinAccountSummary {
+  id: string;
+  user_id: string;
+  name: string;
+  color: string;
+  avatar_url?: string;
+  trailers_enabled: boolean;
+  has_pin: boolean;
+}
+
+export interface ProfilesState {
+  jellyfin_active: string | null;
+  jellyfin_accounts: JellyfinAccountSummary[];
 }
 
 /** Activity / inhibitor block (only what clients can control or need to display). */
@@ -112,6 +134,8 @@ export interface SystemState {
   updates?: UpdateStatusDto;
   /** Absent until the manual inhibitor was set for the first time and on older daemons (= not inhibited). */
   activity?: ActivityState;
+  /** Viewer profiles; absent until an account was connected and on older daemons. */
+  profiles?: ProfilesState;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -156,6 +180,24 @@ export const mediaStateSchema = z.object({
   position_at: nullableString,
   playback_rate: z.number(),
   source: z.enum(MEDIA_SOURCES).default("none"),
+  item_id: nullableString.optional(),
+  artwork_url: nullableString.optional(),
+  account_id: nullableString.optional(),
+});
+
+export const jellyfinAccountSummarySchema = z.object({
+  id: z.string().min(1).max(128),
+  user_id: z.string().min(1).max(128),
+  name: z.string().max(128),
+  color: z.string().max(32),
+  avatar_url: z.string().max(4096).optional(),
+  trailers_enabled: z.boolean(),
+  has_pin: z.boolean(),
+});
+
+export const profilesStateSchema = z.object({
+  jellyfin_active: nullableString,
+  jellyfin_accounts: z.array(jellyfinAccountSummarySchema).max(20),
 });
 
 export const activityStateSchema = z.object({ manual_inhibitor: z.boolean() });
@@ -194,6 +236,7 @@ export const systemStateSchema = z.object({
   bluetooth: bluetoothStateSchema.optional(),
   updates: updateStatusSchema.optional(),
   activity: activityStateSchema.optional(),
+  profiles: profilesStateSchema.optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */
@@ -207,6 +250,8 @@ export const daemonStateSchema = z.object({
 export const stateSnapshotSchema = systemStateSchema;
 
 // Compile-time drift guards: the interfaces above and the schema outputs must describe the same shape.
+const _profilesMatches: Equals<z.output<typeof profilesStateSchema>, ProfilesState> = true;
+void _profilesMatches;
 const _systemStateMatches: Equals<z.output<typeof systemStateSchema>, SystemState> = true;
 const _daemonStateMatches: Equals<z.output<typeof daemonStateSchema>, DaemonState> = true;
 void _systemStateMatches;

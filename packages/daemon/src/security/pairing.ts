@@ -142,6 +142,14 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/updates/check": "updates",
   "POST /api/v1/updates/install": "updates",
   "POST /api/v1/updates/cancel": "updates",
+  "GET /api/v1/jellyfin/profiles": "catalog.read",
+  "POST /api/v1/jellyfin/profiles/quickconnect": "settings.write",
+  "GET /api/v1/jellyfin/profiles/quickconnect/:sessionId": "settings.write",
+  "POST /api/v1/jellyfin/profiles/login": "settings.write",
+  "PATCH /api/v1/jellyfin/profiles/:id": "settings.write",
+  "DELETE /api/v1/jellyfin/profiles/:id": "settings.write",
+  // Switching who is watching is a remote-control action (PIN protected per account).
+  "POST /api/v1/jellyfin/profiles/active": "apps",
 });
 
 /** Permission of a matched route, `null` for routes missing from {@link ROUTE_PERMISSIONS} (→ master only). */

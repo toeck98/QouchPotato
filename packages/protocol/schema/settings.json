@@ -62,7 +62,83 @@
     "jellyfin": {
       "additionalProperties": false,
       "properties": {
+        "accounts": {
+          "default": [],
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "default": "#38bdf8",
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z0-9-]{1,64}$",
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "pin_hash": {
+                "anyOf": [
+                  {
+                    "pattern": "^scrypt\\$[0-9a-f]{16,128}\\$[0-9a-f]{32,256}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "trailers_enabled": {
+                "default": true,
+                "type": "boolean"
+              },
+              "user_id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "user_id",
+              "name",
+              "color",
+              "trailers_enabled",
+              "pin_hash"
+            ],
+            "type": "object"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "active_profile_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dashboard_mode": {
+          "default": "all",
+          "enum": [
+            "all",
+            "active"
+          ],
+          "type": "string"
+        },
+        "default_account_id": {
           "anyOf": [
             {
               "maxLength": 128,
@@ -98,7 +174,10 @@
         "enabled",
         "server_url",
         "player_mode",
-        "active_profile_id"
+        "active_profile_id",
+        "accounts",
+        "default_account_id",
+        "dashboard_mode"
       ],
       "type": "object"
     },

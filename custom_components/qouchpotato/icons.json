@@ -84,6 +84,9 @@
       },
       "ambilight_effect": {
         "default": "mdi:creation"
+      },
+      "jellyfin_profile": {
+        "default": "mdi:account-switch"
       }
     },
     "sensor": {
@@ -95,6 +98,9 @@
       },
       "public_ip": {
         "default": "mdi:ip-network"
+      },
+      "jellyfin_account": {
+        "default": "mdi:account"
       }
     },
     "switch": {

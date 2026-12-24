@@ -31,8 +31,12 @@ from .protocol import (
     Event,
     HelloAck,
     JsonObject,
+    MediaRefs,
+    Profiles,
     ProtocolError,
     UpdateStatus,
+    parse_media_refs,
+    parse_profiles,
     parse_update_status,
 )
 from .repairs import (
@@ -114,6 +118,16 @@ class QouchPotatoRuntime:
         """Return the countries the VPN offers."""
         countries = self.block("vpn").get("countries")
         return list(countries) if isinstance(countries, list) else []
+
+    @property
+    def profiles(self) -> Profiles:
+        """Return the viewer profiles."""
+        return parse_profiles((self.state or {}).get("profiles"))
+
+    @property
+    def media_refs(self) -> MediaRefs:
+        """Return item, artwork and account of the current media."""
+        return parse_media_refs(self.block("media"))
 
     @property
     def tv_on(self) -> bool:

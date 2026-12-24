@@ -165,11 +165,38 @@ media:
   poll_interval_ms: 2000
   smtc:
     enabled: true
+  # Nur noch für die /Sessions-Telemetrie mit API-Key. `enabled`, `server_url` und `device_name`
+  # sind veraltet und werden in den Block `jellyfin:` übernommen.
   jellyfin:
     enabled: false
     server_url: "" # z.B. "http://192.168.1.10:8096" (leer = deaktiviert)
     api_key: "" # optional; überschreibbar per QOUCHPOTATO_JELLYFIN_API_KEY
     device_name: "QouchPotato" # optionaler Filter für /Sessions (DeviceName/Client)
+
+# ---------------------------------------------------------------------------
+# Jellyfin-Katalog mit mehreren Konten. Konten werden in „Einstellungen → Jellyfin“ verbunden
+# (Quick Connect); Tokens liegen im Secret-Store, nie in dieser Datei.
+# ---------------------------------------------------------------------------
+jellyfin:
+  enabled: false
+  server_url: ""
+  device_name: "QouchPotato"
+  jmp_device_name: "QouchPotato-JMP"
+  player: auto # auto | jmp_remote | qp_mpv
+  prefer_jmp_ui: false
+  on_leave: stop # stop | pause | keep
+  dashboard:
+    mode: all # all | active
+    dedupe_shared: true
+  app_start:
+    profile_picker: true
+  default_account: "" # Konto-ID oder Name
+  rows: [continue_watching, next_up, latest, recommended_movies, recommended_series, favorites]
+  row_limit: 20
+  images:
+    backdrop_max_width: 3840
+    quality: 85
+    format: webp
 
 # ---------------------------------------------------------------------------
 # Launcher-Oberfläche: Startwerte für „Einstellungen → Anzeige & OLED-Schutz“.

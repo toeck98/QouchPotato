@@ -1,0 +1,406 @@
+/**
+ * Thin Jellyfin REST client (no SDK). Every call authenticates through the `Authorization: MediaBrowser …`
+ * header of one account; access tokens never appear in URLs, errors or logs. The only secret in a query string is
+ * the short-lived Quick Connect secret, because `GET /QuickConnect/Connect` accepts it nowhere else.
+ *
+ * Content endpoints use the Jellyfin 10.9+ routes and fall back to `/Users/{userId}/…` on 404.
+ */
+
+export type JellyfinErrorCode =
+  | "not_configured"
+  | "invalid_request"
+  | "not_found"
+  | "account_limit"
+  | "pin_required"
+  | "invalid_pin"
+  | "pin_locked"
+  | "auth_failed"
+  | "upstream_error"
+  | "unreachable";
+
+/** `auth_failed` is deliberately not 401: API clients would take that for a rejected QouchPotato token. */
+const ERROR_STATUS: Readonly<Record<JellyfinErrorCode, number>> = Object.freeze({
+  not_configured: 503,
+  invalid_request: 400,
+  not_found: 404,
+  account_limit: 409,
+  pin_required: 403,
+  invalid_pin: 403,
+  pin_locked: 429,
+  auth_failed: 403,
+  upstream_error: 502,
+  unreachable: 502,
+});
+
+export class JellyfinError extends Error {
+  readonly status: number;
+
+  constructor(
+    readonly code: JellyfinErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "JellyfinError";
+    this.status = ERROR_STATUS[code];
+  }
+}
+
+export const JELLYFIN_TIMEOUT_MS = 7000;
+
+export interface JellyfinUserData {
+  PlaybackPositionTicks?: number;
+  PlayedPercentage?: number;
+  LastPlayedDate?: string;
+}
+
+export interface JellyfinMediaStream {
+  Type?: string;
+  Codec?: string;
+  Profile?: string;
+  Language?: string;
+  Title?: string;
+  DisplayTitle?: string;
+  Channels?: number;
+  Width?: number;
+  VideoRangeType?: string;
+  AudioSpatialFormat?: string;
+}
+
+export interface JellyfinItem {
+  Id: string;
+  Name?: string;
+  Type?: string;
+  SeriesName?: string;
+  SeriesId?: string;
+  ParentIndexNumber?: number;
+  IndexNumber?: number;
+  ProductionYear?: number;
+  RunTimeTicks?: number;
+  CommunityRating?: number;
+  OfficialRating?: string;
+  Overview?: string;
+  DateCreated?: string;
+  Genres?: string[];
+  People?: { Name?: string; Type?: string }[];
+  MediaStreams?: JellyfinMediaStream[];
+  ImageTags?: Record<string, string>;
+  BackdropImageTags?: string[];
+  ImageBlurHashes?: Record<string, Record<string, string>>;
+  ParentBackdropItemId?: string;
+  ParentBackdropImageTags?: string[];
+  ParentLogoItemId?: string;
+  ParentLogoImageTag?: string;
+  SeriesPrimaryImageTag?: string;
+  UserData?: JellyfinUserData;
+}
+
+export interface JellyfinView {
+  Id: string;
+  Name?: string;
+  CollectionType?: string;
+}
+
+export interface JellyfinAuthResult {
+  accessToken: string;
+  userId: string;
+  userName: string;
+}
+
+export interface JellyfinClientOptions {
+  /** `http(s)://host[:port][/base]`; read on every request, so settings changes apply immediately. */
+  serverUrl: () => string;
+  deviceName: string;
+  version: string;
+  instanceId: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+}
+
+interface RequestOptions {
+  deviceId: string;
+  token?: string;
+  method?: "GET" | "POST";
+  query?: Record<string, string | number | boolean | undefined>;
+  body?: unknown;
+}
+
+const IMAGE_QUERY = {
+  enableImageTypes: "Primary,Backdrop,Logo,Thumb",
+  fields: "Overview,MediaStreams,ImageBlurHashes",
+};
+const LIST_QUERY = { ...IMAGE_QUERY, fields: `${IMAGE_QUERY.fields},Genres,DateCreated` };
+
+/** Header values must be printable ASCII and must not end their quoted string. */
+const headerValue = (v: string): string => v.replace(/[^\x20-\x7e]|["\\,]/g, "_");
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+
+const hasId = <T extends { Id: string }>(v: unknown): v is T => isRecord(v) && typeof v["Id"] === "string";
+
+/** Items of a `{ Items: [] }` result or of a plain array; entries without an id are dropped. */
+function itemsOf<T extends { Id: string } = JellyfinItem>(body: unknown): T[] {
+  const list = Array.isArray(body) ? body : isRecord(body) ? body["Items"] : [];
+  return Array.isArray(list) ? list.filter((v): v is T => hasId<T>(v)) : [];
+}
+
+/** Validated base URL of the server (`http(s)`, no credentials, no query). */
+export function parseServerUrl(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new JellyfinError("not_configured", "No Jellyfin server URL is configured");
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username !== "" || url.password !== "") {
+    throw new JellyfinError("not_configured", "The Jellyfin server URL must be http(s) without credentials");
+  }
+  url.search = "";
+  url.hash = "";
+  return url;
+}
+
+export class JellyfinClient {
+  constructor(private readonly options: JellyfinClientOptions) {}
+
+  /** Base URL without trailing slash (keeps a reverse-proxy path prefix). */
+  baseUrl(): string {
+    const url = parseServerUrl(this.options.serverUrl());
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  }
+
+  deviceId(accountId: string): string {
+    return `qp-${this.options.instanceId}-${accountId}`;
+  }
+
+  authorization(deviceId: string, token?: string): string {
+    const parts = [
+      `Client="QouchPotato"`,
+      `Device="${headerValue(this.options.deviceName)}"`,
+      `DeviceId="${headerValue(deviceId)}"`,
+      `Version="${headerValue(this.options.version)}"`,
+      ...(token ? [`Token="${headerValue(token)}"`] : []),
+    ];
+    return `MediaBrowser ${parts.join(", ")}`;
+  }
+
+  async initiateQuickConnect(deviceId: string): Promise<{ code: string; secret: string }> {
+    const body = await this.request("/QuickConnect/Initiate", { deviceId, method: "POST" });
+    if (!isRecord(body) || typeof body["Code"] !== "string" || typeof body["Secret"] !== "string") {
+      throw new JellyfinError("upstream_error", "Unexpected Quick Connect answer");
+    }
+    return { code: body["Code"], secret: body["Secret"] };
+  }
+
+  /** True once the user entered the code and approved the request. */
+  async getQuickConnectState(secret: string, deviceId: string): Promise<boolean> {
+    const body = await this.request("/QuickConnect/Connect", { deviceId, query: { secret } });
+    return isRecord(body) && body["Authenticated"] === true;
+  }
+
+  async authenticateWithQuickConnect(secret: string, deviceId: string): Promise<JellyfinAuthResult> {
+    return this.authResult(
+      await this.request("/Users/AuthenticateWithQuickConnect", { deviceId, method: "POST", body: { Secret: secret } }),
+    );
+  }
+
+  /** The password is only forwarded to the server; it is neither stored nor logged. */
+  async authenticateByName(username: string, password: string, deviceId: string): Promise<JellyfinAuthResult> {
+    return this.authResult(
+      await this.request("/Users/AuthenticateByName", {
+        deviceId,
+        method: "POST",
+        body: { Username: username, Pw: password },
+      }),
+    );
+  }
+
+  async getResume(userId: string, token: string, deviceId: string, limit: number): Promise<JellyfinItem[]> {
+    const query = { mediaTypes: "Video", limit, ...IMAGE_QUERY, fields: LIST_QUERY.fields };
+    return itemsOf(
+      await this.withFallback(
+        () => this.request("/UserItems/Resume", { deviceId, token, query: { userId, ...query } }),
+        () => this.request(`/Users/${enc(userId)}/Items/Resume`, { deviceId, token, query }),
+      ),
+    );
+  }
+
+  async getNextUp(userId: string, token: string, deviceId: string, limit: number): Promise<JellyfinItem[]> {
+    const query = { userId, limit, enableResumable: false, ...LIST_QUERY };
+    return itemsOf(await this.request("/Shows/NextUp", { deviceId, token, query }));
+  }
+
+  async getUserViews(userId: string, token: string, deviceId: string): Promise<JellyfinView[]> {
+    return itemsOf<JellyfinView>(
+      await this.withFallback(
+        () => this.request("/UserViews", { deviceId, token, query: { userId } }),
+        () => this.request(`/Users/${enc(userId)}/Views`, { deviceId, token }),
+      ),
+    );
+  }
+
+  async getLatest(
+    userId: string,
+    token: string,
+    deviceId: string,
+    parentId: string,
+    limit: number,
+  ): Promise<JellyfinItem[]> {
+    const query = { parentId, limit, ...LIST_QUERY };
+    return itemsOf(
+      await this.withFallback(
+        () => this.request("/Items/Latest", { deviceId, token, query: { userId, ...query } }),
+        () => this.request(`/Users/${enc(userId)}/Items/Latest`, { deviceId, token, query }),
+      ),
+    );
+  }
+
+  /** Items of all recommendation categories, in the order the server ranked them. */
+  async getMovieRecommendations(userId: string, token: string, deviceId: string): Promise<JellyfinItem[]> {
+    const query = { userId, categoryLimit: 3, itemLimit: 12, ...LIST_QUERY };
+    const body = await this.request("/Movies/Recommendations", { deviceId, token, query });
+    return Array.isArray(body) ? body.flatMap((category) => itemsOf(category)) : [];
+  }
+
+  async getSeriesRecommendations(
+    userId: string,
+    token: string,
+    deviceId: string,
+    genres: readonly string[],
+    limit: number,
+  ): Promise<JellyfinItem[]> {
+    return this.queryItems(userId, token, deviceId, {
+      includeItemTypes: "Series",
+      isPlayed: false,
+      sortBy: "Random",
+      recursive: true,
+      limit,
+      ...(genres.length > 0 ? { genres: genres.join("|") } : {}),
+    });
+  }
+
+  async getFavorites(userId: string, token: string, deviceId: string, limit: number): Promise<JellyfinItem[]> {
+    return this.queryItems(userId, token, deviceId, {
+      isFavorite: true,
+      recursive: true,
+      includeItemTypes: "Movie,Series,Episode",
+      sortBy: "SortName",
+      limit,
+    });
+  }
+
+  /** Those of `ids` this user can see. */
+  async getItemsByIds(
+    userId: string,
+    token: string,
+    deviceId: string,
+    ids: readonly string[],
+  ): Promise<JellyfinItem[]> {
+    return this.queryItems(userId, token, deviceId, { ids: ids.join(",") });
+  }
+
+  /** Most recently played episode of a series. */
+  async getLastPlayedInSeries(
+    userId: string,
+    token: string,
+    deviceId: string,
+    seriesId: string,
+  ): Promise<JellyfinItem | null> {
+    const [item] = await this.queryItems(userId, token, deviceId, {
+      parentId: seriesId,
+      includeItemTypes: "Episode",
+      recursive: true,
+      sortBy: "DatePlayed",
+      sortOrder: "Descending",
+      limit: 1,
+    });
+    return item ?? null;
+  }
+
+  /** `null` if the item does not exist or the user may not see it. */
+  async getItemDetail(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
+    const query = { fields: "Overview,Genres,MediaStreams,People,ImageBlurHashes" };
+    try {
+      const body = await this.withFallback(
+        () => this.request(`/Items/${enc(itemId)}`, { deviceId, token, query: { userId, ...query } }),
+        () => this.request(`/Users/${enc(userId)}/Items/${enc(itemId)}`, { deviceId, token, query }),
+      );
+      return hasId<JellyfinItem>(body) ? body : null;
+    } catch (e) {
+      if (e instanceof JellyfinError && e.code === "not_found") return null;
+      throw e;
+    }
+  }
+
+  async getSessions(token: string, deviceId: string): Promise<unknown[]> {
+    const body = await this.request("/Sessions", { deviceId, token });
+    return Array.isArray(body) ? body : [];
+  }
+
+  private async queryItems(
+    userId: string,
+    token: string,
+    deviceId: string,
+    query: Record<string, string | number | boolean>,
+  ): Promise<JellyfinItem[]> {
+    const merged = { ...LIST_QUERY, ...query };
+    return itemsOf(
+      await this.withFallback(
+        () => this.request("/Items", { deviceId, token, query: { userId, ...merged } }),
+        () => this.request(`/Users/${enc(userId)}/Items`, { deviceId, token, query: merged }),
+      ),
+    );
+  }
+
+  private authResult(body: unknown): JellyfinAuthResult {
+    const user = isRecord(body) && isRecord(body["User"]) ? body["User"] : null;
+    if (!isRecord(body) || typeof body["AccessToken"] !== "string" || !user || typeof user["Id"] !== "string") {
+      throw new JellyfinError("upstream_error", "Unexpected authentication answer");
+    }
+    const userName = typeof user["Name"] === "string" ? user["Name"] : "Jellyfin";
+    return { accessToken: body["AccessToken"], userId: user["Id"], userName };
+  }
+
+  private async withFallback<T>(primary: () => Promise<T>, fallback: () => Promise<T>): Promise<T> {
+    try {
+      return await primary();
+    } catch (e) {
+      if (e instanceof JellyfinError && e.code === "not_found") return fallback();
+      throw e;
+    }
+  }
+
+  private async request(path: string, options: RequestOptions): Promise<unknown> {
+    const url = new URL(`${this.baseUrl()}${path}`);
+    for (const [key, value] of Object.entries(options.query ?? {})) {
+      if (value !== undefined) url.searchParams.set(key, String(value));
+    }
+    const fetchImpl = this.options.fetch ?? globalThis.fetch;
+    let res: Response;
+    let body: unknown;
+    try {
+      res = await fetchImpl(url.toString(), {
+        method: options.method ?? "GET",
+        // A redirect could carry credentials or the password to another host.
+        redirect: "error",
+        signal: AbortSignal.timeout(this.options.timeoutMs ?? JELLYFIN_TIMEOUT_MS),
+        headers: {
+          Accept: "application/json",
+          Authorization: this.authorization(options.deviceId, options.token),
+          ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      });
+      body = res.ok ? await res.json() : await res.body?.cancel();
+    } catch {
+      throw new JellyfinError("unreachable", "The Jellyfin server cannot be reached (check the server URL)");
+    }
+    if (res.ok) return body;
+    if (res.status === 401 || res.status === 403) {
+      throw new JellyfinError("auth_failed", "Jellyfin rejected the sign-in");
+    }
+    if (res.status === 404) throw new JellyfinError("not_found", "Not found on the Jellyfin server");
+    throw new JellyfinError("upstream_error", `Jellyfin answered ${res.status}`);
+  }
+}
+
+const enc = encodeURIComponent;

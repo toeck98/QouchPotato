@@ -101,6 +101,8 @@ import {
   type BluetoothAdapter,
 } from "./services/bluetooth.js";
 import { CatalogService } from "./services/catalog/catalog-service.js";
+import type { JellyfinSocketConstructor } from "./services/catalog/jellyfin-account-manager.js";
+import { createJellyfinIntegration } from "./services/catalog/jellyfin-integration.js";
 import { CEC_KEY_PREFIX, CecSimplinkService, type CecProcessRunner } from "./services/cec-simplink.js";
 import { HomeAssistantMqttService, type MqttClientFactory } from "./services/ha-mqtt.js";
 import { HyperionAmbilightService, type HyperionTransport } from "./services/hyperion-ambilight.js";
@@ -268,6 +270,9 @@ export interface CreateDaemonOptions {
   activityOptions?: Omit<ActivityTrackerOptions, "idleSource" | "hardSources">;
   /** Image proxy overrides (upstream fetch, DNS lookup, limits), mainly for tests. */
   imageProxyOptions?: Partial<Omit<ImageProxyOptions, "cacheDir">>;
+  /** Jellyfin REST / WebSocket transports (tests). Simulate mode contacts no server unless a fetch is injected. */
+  jellyfinFetch?: typeof fetch;
+  jellyfinWebSocket?: JellyfinSocketConstructor | null;
   /**
    * Self-update overrides (release fetch, clock, disk probe, …), mainly for tests. `simulate: false` lets a
    * simulated daemon exercise the real update flow against injected fakes.
@@ -497,7 +502,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const configPath = options.config ? (options.configPath ?? "(inline config)") : configInfo.path;
   const baseConfig: QouchPotatoConfig = options.config
     ? applyConfigDefaults(options.config)
-    : loadConfig(configInfo.override ? { path: configInfo.override } : {});
+    : loadConfig({ ...(configInfo.override ? { path: configInfo.override } : {}), warn: (m) => log.warn(m) });
   const loadedConfig = options.secretValues ? applySecretsToConfig(baseConfig, options.secretValues) : baseConfig;
   // QOUCHPOTATO_JELLYFIN_API_KEY overrides media.jellyfin.api_key (copy: the caller's config stays untouched).
   const jellyfinKeyEnv = env["QOUCHPOTATO_JELLYFIN_API_KEY"]?.trim();
@@ -524,7 +529,14 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     options.settingsStore ??
     new SettingsStore({
       file: path.join(installContext.dirs.state, SETTINGS_FILE_NAME),
-      defaults: { ui: uiSettingsDefaults(config.ui) },
+      defaults: {
+        ui: uiSettingsDefaults(config.ui),
+        jellyfin: {
+          enabled: config.jellyfin.enabled,
+          server_url: config.jellyfin.server_url,
+          dashboard_mode: config.jellyfin.dashboard.mode,
+        },
+      },
       ...(options.settingsDebounceMs !== undefined ? { debounceMs: options.settingsDebounceMs } : {}),
       onError: (e) => log.warn(`[settings] saving failed: ${errMsg(e)}`),
     });
@@ -762,6 +774,24 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
 
   const mdns: MdnsAdvertiser = options.mdns ?? (native ? new CiaoMdnsAdvertiser({ log }) : new NoopMdnsAdvertiser());
 
+  const jellyfin = createJellyfinIntegration({
+    config: config.jellyfin,
+    settings,
+    secrets,
+    state,
+    catalog,
+    imageProxy,
+    signer: mediaSigner,
+    instanceId,
+    version: DAEMON_VERSION,
+    simulate,
+    ...(options.jellyfinFetch ? { fetch: options.jellyfinFetch } : {}),
+    ...(options.jellyfinWebSocket !== undefined ? { webSocket: options.jellyfinWebSocket } : {}),
+    onSessions: () => void media.pollNow(),
+    ...(hasRedaction(log) ? { onToken: (token: string) => log.addRedactedValues([token]) } : {}),
+    log,
+  });
+
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
   const api = new DaemonApiServer(
@@ -792,6 +822,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       mediaSigner,
       imageProxy,
       catalog,
+      jellyfin: jellyfin.accounts,
       capabilityProbe: capabilities,
       updates,
       // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
@@ -960,6 +991,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("api", () => api.stop());
       await step("pairing", () => pairing.close());
       await step("mqtt", () => mqtt.dispose());
+      await step("jellyfin", () => jellyfin.stop());
       await step("media", () => media.dispose());
       await step("bluetooth", () => bluetooth.dispose());
       await step("hyperion", () => hyperion.dispose());
@@ -1034,6 +1066,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         await bluetooth.start().catch((e) => log.warn(`[bluetooth] start failed: ${errMsg(e)}`));
         await media.start().catch((e) => log.warn(`[media] start failed: ${errMsg(e)}`));
         mqtt.start();
+        // After the settings were loaded: accounts, catalog provider and sockets.
+        jellyfin.start();
         const info = await api.start();
         logApiToken();
         // Background: probing the service name takes about a second and must neither delay nor fail the start.
@@ -1183,7 +1217,7 @@ export async function bootstrapDaemon(options: BootstrapDaemonOptions = {}): Pro
     const configInfo = resolveConfigPath({ cliPath: options.configPath, env, dataDir: ctx.dirs });
     const config = options.config
       ? applyConfigDefaults(options.config)
-      : loadConfig(configInfo.override ? { path: configInfo.override } : {});
+      : loadConfig({ ...(configInfo.override ? { path: configInfo.override } : {}), warn: (m) => log.warn(m) });
 
     const secrets = options.secretStore ?? defaultSecretStore(options, ctx, log);
     if (secrets.backend === "dpapi") {

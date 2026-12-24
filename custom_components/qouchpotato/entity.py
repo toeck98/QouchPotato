@@ -1,15 +1,38 @@
 """Base entity of the QouchPotato integration."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, override
 
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .client import Endpoint
 from .const import CONF_TLS, DEFAULT_NAME, DOMAIN
-from .runtime import QouchPotatoRuntime
+from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
+
+
+@callback
+def async_add_with_accounts(
+    entry: QouchPotatoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    create: Callable[[QouchPotatoRuntime], Entity],
+) -> None:
+    """Add an entity as soon as the daemon reports a Jellyfin account."""
+    runtime = entry.runtime_data
+    added = False
+
+    @callback
+    def add() -> None:
+        nonlocal added
+        if not added and runtime.profiles.jellyfin_accounts:
+            added = True
+            async_add_entities([create(runtime)])
+
+    entry.async_on_unload(runtime.async_add_listener(add))
+    add()
 
 
 class QouchPotatoEntity(Entity):
@@ -27,12 +50,14 @@ class QouchPotatoEntity(Entity):
         endpoint = Endpoint(
             data[CONF_HOST], data[CONF_PORT], data.get(CONF_TLS, False), True
         )
+        #: Base address of the daemon, for the relative URLs it reports.
+        self.daemon_url = endpoint.url("/")
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, runtime.instance_id)},
             name=runtime.entry.title,
             manufacturer=DEFAULT_NAME,
             sw_version=runtime.capabilities.version,
-            configuration_url=str(endpoint.url("/")),
+            configuration_url=str(self.daemon_url),
         )
 
     @property

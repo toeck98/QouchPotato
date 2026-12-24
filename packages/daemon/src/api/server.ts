@@ -20,6 +20,7 @@ import {
   catalogProfileIdSchema,
   CLIENT_CONTROL_MESSAGE_TYPES,
   COMMAND_MESSAGE_TYPES,
+  type CommandMessage,
   commandMessageSchema,
   DEFAULT_WS_TOPICS,
   defaultFeatureFlags,
@@ -38,6 +39,8 @@ import {
   PAIRING_COMPLETED_EVENT,
   PAIRING_REVOKED_EVENT,
   pairingCompleteBodySchema,
+  PROFILES_UPDATED_EVENT,
+  type ProfilesState,
   PROTOCOL_VERSION,
   pingMessageSchema,
   powerBodySchema,
@@ -92,6 +95,8 @@ import {
 import { AppLaunchError, type AppLaunchResult } from "../services/app-manager.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { CatalogError, CatalogService } from "../services/catalog/catalog-service.js";
+import { type JellyfinAccountManager, PIN_PATTERN } from "../services/catalog/jellyfin-account-manager.js";
+import { JellyfinError } from "../services/catalog/jellyfin-client.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { ImageProxy, ImageProxyError, MAX_IMAGE_REF_LENGTH, PROVIDER_NAME_PATTERN } from "../services/image-proxy.js";
 import { UpdateServiceError } from "../services/update-service.js";
@@ -161,6 +166,29 @@ export interface ApiBluetooth {
   remove(deviceId: string): Promise<BluetoothState>;
   /** A UI registers/unregisters Bluetooth observation (fast polling while a Bluetooth page is open). */
   setBoostMode?(on: boolean): void;
+}
+
+/** Jellyfin accounts (`JellyfinAccountManager`). Nothing it returns contains a token or a PIN hash. */
+export type ApiJellyfin = Pick<
+  JellyfinAccountManager,
+  | "profiles"
+  | "defaultAccountId"
+  | "startQuickConnect"
+  | "quickConnectStatus"
+  | "loginWithPassword"
+  | "updateAccount"
+  | "deleteAccount"
+  | "setActiveProfile"
+  | "on"
+  | "off"
+>;
+
+/** PIN hashes never leave the daemon, not even to clients that may read the settings. */
+export function redactSettings(settings: unknown): unknown {
+  const jellyfin = (settings as { jellyfin?: { accounts?: readonly object[] } } | null)?.jellyfin;
+  if (!jellyfin?.accounts?.length) return settings;
+  const accounts = jellyfin.accounts.map((a) => ({ ...a, pin_hash: null }));
+  return { ...(settings as object), jellyfin: { ...jellyfin, accounts } };
 }
 
 /** Runtime settings (`SettingsStore`). The returned objects never contain secrets. */
@@ -313,6 +341,8 @@ export interface DaemonApiDeps {
   updates?: ApiUpdates;
   /** Media catalog (`/api/v1/catalog/*`). Default: an empty catalog without providers. */
   catalog?: CatalogService;
+  /** `/api/v1/jellyfin/profiles*` and `jellyfin.set_active_profile` (absent: 503 `jellyfin_unavailable`). */
+  jellyfin?: ApiJellyfin;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
@@ -463,6 +493,45 @@ const catalogSectionParamsSchema = z.object({ section: z.enum(CATALOG_SECTIONS) 
 const catalogItemParamsSchema = z.object({ id: z.string().min(1).max(CATALOG_ITEM_ID_MAX_LENGTH) });
 const catalogQuerySchema = z.object({ profile: catalogProfileIdSchema.optional() });
 
+const jellyfinAccountName = z.string().trim().min(1).max(128);
+const jellyfinNewAccountShape = {
+  name: jellyfinAccountName.optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "must be a #rrggbb color")
+    .optional(),
+  trailers_enabled: z.boolean().optional(),
+};
+const jellyfinQuickConnectBodySchema = z.object(jellyfinNewAccountShape).strict();
+const jellyfinLoginBodySchema = z
+  .object({
+    ...jellyfinNewAccountShape,
+    username: z.string().trim().min(1).max(128),
+    password: z.string().max(512),
+  })
+  .strict();
+const jellyfinPatchBodySchema = z
+  .object({
+    ...jellyfinNewAccountShape,
+    pin: z.string().regex(PIN_PATTERN, "must have 4 to 8 digits").nullable().optional(),
+    default: z.boolean().optional(),
+  })
+  .strict();
+const jellyfinActiveBodySchema = z
+  .object({ id: z.string().min(1).max(128), pin: z.string().max(16).optional() })
+  .strict();
+const jellyfinIdParamsSchema = z.object({ id: z.string().min(1).max(128) });
+const jellyfinSessionParamsSchema = z.object({ sessionId: z.string().min(1).max(64) });
+
+/** Permission of every v1 command message. */
+const COMMAND_PERMISSIONS: Readonly<Record<CommandMessage["type"], ApiPermission>> = Object.freeze({
+  INPUT_KEY: "input",
+  INPUT_TEXT: "input",
+  LAUNCH_APP: "apps",
+  VPN_ACTION: "vpn",
+  AMBILIGHT_ACTION: "ambilight",
+});
+
 /** v2 `REQUEST` params of `vpn.disconnect`, `state.get`, `capabilities.get` (nothing or an empty object). */
 const emptyParamsSchema = z.object({}).strict().optional();
 
@@ -543,6 +612,7 @@ export function mapError(err: unknown): MappedError {
     return { status, code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) };
   }
   if (err instanceof CatalogError) return { status: err.status, code: err.code, message: err.message };
+  if (err instanceof JellyfinError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
   const message = err instanceof Error ? err.message : String(err);
@@ -717,6 +787,7 @@ const REQUEST_METHOD_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Obje
   "updates.check": "updates",
   "updates.install": "updates",
   "updates.cancel": "updates",
+  "jellyfin.set_active_profile": "apps",
 });
 
 /**
@@ -792,6 +863,15 @@ export class DaemonApiServer {
   readonly catalog: CatalogService;
   private readonly onCatalogInvalidated = (payload: CatalogInvalidatedPayload): void => {
     this.broadcastCatalogInvalidated(payload);
+  };
+  private readonly onProfilesUpdated = (profiles: ProfilesState): void => {
+    this.broadcast(
+      { type: "EVENT", name: PROFILES_UPDATED_EVENT, payload: profiles, ts: new Date().toISOString() },
+      (c) =>
+        c.protocol === 2 &&
+        (c.topics.has("events") || c.topics.has("state")) &&
+        roleAllows(c.auth.role, "catalog.read"),
+    );
   };
   /** Effective API token ("" = authentication explicitly disabled via `allow_insecure_no_auth`). */
   private readonly authToken: string;
@@ -884,6 +964,7 @@ export class DaemonApiServer {
     this.attachWebSocket();
     this.unsubscribe = deps.state.subscribe((event) => this.broadcastState(event.previous, event.state));
     this.catalog.on("invalidated", this.onCatalogInvalidated);
+    deps.jellyfin?.on("profiles_updated", this.onProfilesUpdated);
   }
 
   /**
@@ -1169,6 +1250,7 @@ export class DaemonApiServer {
     this.closed = true;
     this.unsubscribe();
     this.catalog.off("invalidated", this.onCatalogInvalidated);
+    this.deps.jellyfin?.off("profiles_updated", this.onProfilesUpdated);
     for (const pending of [...this.pendingAcks.values()]) pending.resolve(false);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
@@ -1571,13 +1653,19 @@ export class DaemonApiServer {
       return { ok: true, action, ...(await this.powerAction(action)) };
     });
 
-    app.get("/api/v1/settings", async () => ({ ok: true, settings: this.requireSettings().get() }));
+    app.get("/api/v1/settings", async () => ({ ok: true, settings: redactSettings(this.requireSettings().get()) }));
 
     // HTTP patches are flushed right away: the daemon may be stopped (or the box switched off) soon after.
     app.patch("/api/v1/settings", { ...limited("settings"), bodyLimit: SETTINGS_BODY_LIMIT }, async (req) => {
+      // Accounts belong to their own routes: a patch of the redacted list would drop the PINs.
+      if ((req.body as { jellyfin?: { accounts?: unknown } } | null)?.jellyfin?.accounts !== undefined) {
+        throw new ApiError(400, "validation_error", "jellyfin.accounts is managed via /api/v1/jellyfin/profiles");
+      }
       const settings = await this.requireSettings().patch(req.body, { flush: true });
-      return { ok: true, settings };
+      return { ok: true, settings: redactSettings(settings) };
     });
+
+    this.registerJellyfinRoutes(app, limited);
 
     app.get("/api/v1/diagnostics", async () => {
       if (!this.deps.diagnostics) {
@@ -1656,6 +1744,62 @@ export class DaemonApiServer {
     });
 
     app.post("/api/v1/catalog/play", async (req) => this.catalog.play(parse(catalogPlayRequestSchema, req.body)));
+  }
+
+  // ---- Jellyfin accounts --------------------------------------------------------
+
+  private requireJellyfin(): ApiJellyfin {
+    if (!this.deps.jellyfin) throw new ApiError(503, "jellyfin_unavailable", "Jellyfin is not available");
+    return this.deps.jellyfin;
+  }
+
+  private registerJellyfinRoutes(
+    app: FastifyInstance,
+    limited: (group: "settings" | "input") => RouteShorthandOptions,
+  ): void {
+    const base = "/api/v1/jellyfin/profiles";
+    app.get(base, async () => {
+      const jellyfin = this.requireJellyfin();
+      const { jellyfin_active, jellyfin_accounts } = jellyfin.profiles();
+      return {
+        ok: true,
+        active: jellyfin_active,
+        default_account_id: jellyfin.defaultAccountId(),
+        accounts: jellyfin_accounts,
+      };
+    });
+
+    app.post(`${base}/quickconnect`, limited("settings"), async (req) => {
+      const options = parse(jellyfinQuickConnectBodySchema, req.body ?? {});
+      return { ok: true, ...(await this.requireJellyfin().startQuickConnect(options)) };
+    });
+
+    app.get(`${base}/quickconnect/:sessionId`, async (req) => {
+      const { sessionId } = parse(jellyfinSessionParamsSchema, req.params, "params");
+      return { ok: true, ...this.requireJellyfin().quickConnectStatus(sessionId) };
+    });
+
+    app.post(`${base}/login`, limited("settings"), async (req) => {
+      const body = parse(jellyfinLoginBodySchema, req.body);
+      return { ok: true, account: await this.requireJellyfin().loginWithPassword(body) };
+    });
+
+    app.patch(`${base}/:id`, limited("settings"), async (req) => {
+      const { id } = parse(jellyfinIdParamsSchema, req.params, "params");
+      const patch = parse(jellyfinPatchBodySchema, req.body);
+      return { ok: true, account: await this.requireJellyfin().updateAccount(id, patch) };
+    });
+
+    app.delete(`${base}/:id`, limited("settings"), async (req) => {
+      const { id } = parse(jellyfinIdParamsSchema, req.params, "params");
+      await this.requireJellyfin().deleteAccount(id);
+      return { ok: true };
+    });
+
+    app.post(`${base}/active`, limited("input"), async (req) => {
+      const { id, pin } = parse(jellyfinActiveBodySchema, req.body);
+      return { ok: true, profiles: await this.requireJellyfin().setActiveProfile(id, pin) };
+    });
   }
 
   // ---- self-update (PR 15) ----------------------------------------------------
@@ -1929,26 +2073,23 @@ export class DaemonApiServer {
       const msg = parse(commandMessageSchema, json, "");
       const client = this.wsClients.get(ws);
       if (!client) return;
+      // Permission first: a refused command must not reset the idle timer.
+      this.requirePermission(client, COMMAND_PERMISSIONS[msg.type]);
       this.deps.activity?.recordActivity("api");
       switch (msg.type) {
         case "INPUT_KEY":
-          this.requirePermission(client, "input");
           this.keyAction(msg.payload.key, msg.payload.target);
           break;
         case "INPUT_TEXT":
-          this.requirePermission(client, "input");
           this.sendText(msg.payload.text, msg.payload.submit ?? false);
           break;
         case "LAUNCH_APP":
-          this.requirePermission(client, "apps");
           await this.launchApp(msg.payload.app);
           break;
         case "VPN_ACTION":
-          this.requirePermission(client, "vpn");
           await this.vpnAction(msg.payload.action, msg.payload.country);
           break;
         case "AMBILIGHT_ACTION":
-          this.requirePermission(client, "ambilight");
           await this.ambilightAction(msg.payload as AmbilightPatch);
           break;
       }
@@ -2127,6 +2268,10 @@ export class DaemonApiServer {
         requireEmptyBody(p, "params");
         const updates = this.requireUpdates();
         return { ...updates.cancel(), updates: updates.status() };
+      }
+      case "jellyfin.set_active_profile": {
+        const { id, pin } = parse(jellyfinActiveBodySchema, p, "params");
+        return this.requireJellyfin().setActiveProfile(id, pin);
       }
       default:
         throw new ApiError(400, "unknown_method", `Unknown method "${req.method}"`);

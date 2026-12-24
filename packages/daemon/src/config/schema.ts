@@ -156,6 +156,59 @@ export function uiSettingsDefaults(ui: UiConfig): Partial<Settings["ui"]> {
   return { ...rest, ...oled_protection };
 }
 
+export const JELLYFIN_ROWS = [
+  "continue_watching",
+  "next_up",
+  "latest",
+  "recommended_movies",
+  "recommended_series",
+  "favorites",
+] as const;
+export type JellyfinRowId = (typeof JELLYFIN_ROWS)[number];
+
+/**
+ * Jellyfin catalog with several accounts. The values are the appliance defaults: server URL, dashboard mode and
+ * accounts changed in the launcher live in `settings.json` and win. Tokens are never part of the config.
+ */
+export const jellyfinConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    server_url: z
+      .string()
+      .refine((v) => v === "" || /^https?:\/\/[^/@]+(\/.*)?$/.test(v), "must be empty or an http(s) URL")
+      .default(""),
+    device_name: nonEmpty.default("QouchPotato"),
+    jmp_device_name: nonEmpty.default("QouchPotato-JMP"),
+    player: z.enum(["auto", "jmp_remote", "qp_mpv"]).default("auto"),
+    prefer_jmp_ui: z.boolean().default(false),
+    on_leave: z.enum(["stop", "pause", "keep"]).default("stop"),
+    dashboard: z
+      .object({
+        mode: z.enum(["all", "active"]).default("all"),
+        dedupe_shared: z.boolean().default(true),
+      })
+      .strict()
+      .prefault({}),
+    app_start: z
+      .object({ profile_picker: z.boolean().default(true) })
+      .strict()
+      .prefault({}),
+    /** Account id or name used when nothing else decides who plays. */
+    default_account: z.string().default(""),
+    rows: z.array(z.enum(JELLYFIN_ROWS)).default([...JELLYFIN_ROWS]),
+    row_limit: z.number().int().min(1).max(100).default(20),
+    images: z
+      .object({
+        backdrop_max_width: z.number().int().min(320).max(7680).default(3840),
+        quality: z.number().int().min(1).max(100).default(85),
+        format: z.enum(["webp", "jpg", "png"]).default("webp"),
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict();
+export type JellyfinConfig = z.infer<typeof jellyfinConfigSchema>;
+
 export const configSchema = z
   .object({
     server: serverSchema,
@@ -258,6 +311,7 @@ export const configSchema = z
       })
       .strict(),
     media: mediaSchema.prefault({}),
+    jellyfin: jellyfinConfigSchema.prefault({}),
     updates: updatesConfigSchema.prefault({}),
     network: networkSchema.prefault({}),
     ui: uiConfigSchema.prefault({}),
@@ -299,8 +353,10 @@ export type ServerConfigInput = z.input<typeof serverSchema>;
  */
 export type QouchPotatoConfigInput = Omit<
   QouchPotatoConfig,
-  "server" | "apps" | "media" | "updates" | "network" | "ui"
+  "server" | "apps" | "media" | "jellyfin" | "updates" | "network" | "ui"
 > & {
+  /** Optional: a missing `jellyfin` section falls back to the schema defaults (disabled). */
+  jellyfin?: z.input<typeof jellyfinConfigSchema>;
   server: ServerConfigInput;
   apps: Omit<QouchPotatoConfig["apps"], "launcher"> & { launcher: z.input<typeof launcherSchema> };
   /** Optional: a missing `media` section (or missing fields in it) falls back to the schema defaults. */
@@ -323,6 +379,7 @@ export function applyConfigDefaults(config: QouchPotatoConfigInput): QouchPotato
     updates,
     network: { wol_mac: config.network?.wol_mac ?? "" },
     ui: uiConfigSchema.parse(config.ui ?? {}),
+    jellyfin: jellyfinConfigSchema.parse(config.jellyfin ?? {}),
     media: {
       enabled: media?.enabled ?? true,
       poll_interval_ms: media?.poll_interval_ms ?? 2000,
