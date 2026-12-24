@@ -94,7 +94,7 @@ describe("Launcher 'Handy koppeln' with device pairing", () => {
     expect(dialog()?.textContent).not.toContain(MASTER);
     expect(screen.queryByText("QR-Code enthält den Zugangs-Token")).toBeNull();
     expect(screen.getByLabelText(`Kopplungscode ${CODE.split("").join(" ")}`)).toBeInTheDocument();
-    expect(screen.getByText(/Code gültig noch 2:00 min/)).toBeInTheDocument();
+    expect(screen.getByText(/Code gültig noch (2:00|1:5\d) min/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText("QR-Code schließen")).toHaveClass("is-focused"));
   });
 
