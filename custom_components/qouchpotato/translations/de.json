@@ -124,6 +124,7 @@
         "launcher": "Launcher",
         "youtube": "YouTube",
         "jellyfin": "Jellyfin",
+        "twitch": "Twitch",
         "steam": "Steam",
         "emulationstation": "EmulationStation"
       }
@@ -240,6 +241,7 @@
           "launcher": "Launcher",
           "youtube": "YouTube",
           "jellyfin": "Jellyfin",
+          "twitch": "Twitch",
           "steam": "Steam",
           "emulationstation": "EmulationStation",
           "steam_game": "Steam-Spiel"

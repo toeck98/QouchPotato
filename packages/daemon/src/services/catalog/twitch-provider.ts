@@ -32,7 +32,7 @@ const TEXT = {
 };
 
 export interface TwitchProviderOptions {
-  twitch: Pick<TwitchService, "followed" | "streams" | "topGames">;
+  twitch: Pick<TwitchService, "followed" | "find" | "streams" | "topGames">;
   imageProxy: ImageProxy;
   signer: MediaUrlSigner;
   language: () => "de" | "en";
@@ -74,8 +74,7 @@ export class TwitchProvider implements CatalogProvider {
   async detail(itemId: string): Promise<CatalogItemDetail | null> {
     const login = ITEM_ID.exec(itemId)?.[1];
     if (!login) return null;
-    const known = (await this.options.twitch.followed()).find((s) => s.login === login);
-    const stream = known ?? (await this.options.twitch.streams({ login, first: 1 }))[0];
+    const stream = await this.options.twitch.find(login);
     return stream ? this.item(stream) : null;
   }
 

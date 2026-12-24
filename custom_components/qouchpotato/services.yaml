@@ -26,6 +26,7 @@ launch_app:
             - launcher
             - youtube
             - jellyfin
+            - twitch
             - steam
             - emulationstation
     config_entry_id:

@@ -90,6 +90,7 @@ import {
   type MusicStateResponse,
   musicTransportRequestSchema,
   musicVolumeRequestSchema,
+  twitchChatRequestSchema,
   twitchLoginRequestSchema,
   type TwitchStatus,
   type TwitchStatusResponse,
@@ -142,6 +143,7 @@ import { AmbientBlockedError, type AmbientService } from "../services/ambient-se
 import { MusicError } from "../services/music/music-backend.js";
 import type { MusicService } from "../services/music/music-service.js";
 import { TwitchError } from "../services/twitch/twitch-client.js";
+import { TWITCH_PLAYER_PAGE, type TwitchPlayer } from "../services/twitch/twitch-player.js";
 import type { TwitchService } from "../services/twitch/twitch-service.js";
 import { ImmichError } from "../services/photos/immich-client.js";
 import type { PhotoLibrary } from "../services/photos/photo-library.js";
@@ -428,6 +430,8 @@ export interface DaemonApiDeps {
   music?: ApiMusic;
   /** `/api/v1/twitch/auth*` (absent: 503 `twitch_unavailable`). */
   twitch?: ApiTwitch;
+  /** Page that plays Twitch and `/api/v1/twitch/chat`. */
+  twitchPlayer?: Pick<TwitchPlayer, "registerRoutes" | "setChat">;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
@@ -580,6 +584,12 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze(
 export const UI_CONTENT_SECURITY_POLICY =
   "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
   "connect-src 'self' ws: wss:; frame-ancestors 'none'";
+
+/** The page with the Twitch player: the only one that runs a script and shows frames of somebody else. */
+export const TWITCH_CONTENT_SECURITY_POLICY =
+  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+  "script-src 'self' https://player.twitch.tv; " +
+  "frame-src https://player.twitch.tv https://www.twitch.tv; connect-src 'self'; frame-ancestors 'none'";
 
 export type DaemonApiServerOptions = DaemonApiDeps;
 
@@ -1589,10 +1599,13 @@ export class DaemonApiServer {
     this.app.addHook("onRequest", async (_req, reply) => {
       reply.headers(SECURITY_HEADERS);
     });
-    this.app.addHook("onSend", async (_req, reply, payload) => {
+    this.app.addHook("onSend", async (req, reply, payload) => {
       const type = reply.getHeader("content-type");
       if (typeof type === "string" && type.toLowerCase().startsWith("text/html")) {
-        reply.header("Content-Security-Policy", UI_CONTENT_SECURITY_POLICY);
+        const twitch = requestPath(req.url) === TWITCH_PLAYER_PAGE;
+        reply.header("Content-Security-Policy", twitch ? TWITCH_CONTENT_SECURITY_POLICY : UI_CONTENT_SECURITY_POLICY);
+        // Twitch checks where it is embedded.
+        if (twitch) reply.header("Referrer-Policy", "strict-origin");
       }
       return payload;
     });
@@ -2282,6 +2295,13 @@ export class DaemonApiServer {
       answer(await twitch().beginLogin(parse(twitchLoginRequestSchema, req.body ?? {}))),
     );
     app.delete("/api/v1/twitch/auth/device", limited("settings"), async () => answer(twitch().cancelLogin()));
+    app.post("/api/v1/twitch/chat", async (req) => {
+      const { enabled } = parse(twitchChatRequestSchema, req.body);
+      const status = twitch();
+      await this.deps.twitchPlayer?.setChat(enabled);
+      return answer(status.status());
+    });
+    this.deps.twitchPlayer?.registerRoutes(this.app);
   }
 
   private registerPhotoRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {

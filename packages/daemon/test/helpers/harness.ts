@@ -15,6 +15,7 @@ import type { LightMyRequestResponse } from "fastify";
 import { WebSocket } from "ws";
 import {
   ACTION_LAUNCH_JELLYFIN,
+  ACTION_LAUNCH_TWITCH,
   ACTION_LAUNCH_YOUTUBE,
   ACTION_SWITCH_TO_LAUNCHER,
   ACTION_TOGGLE_AMBILIGHT,
@@ -137,6 +138,8 @@ export async function createHarness(opts: HarnessOptions = {}) {
           return apps.launch("youtube");
         case ACTION_LAUNCH_JELLYFIN:
           return apps.launch("jellyfin");
+        case ACTION_LAUNCH_TWITCH:
+          return apps.launch("twitch");
         case ACTION_SWITCH_TO_LAUNCHER:
           return apps.launch("launcher");
         case ACTION_TOGGLE_AMBILIGHT:

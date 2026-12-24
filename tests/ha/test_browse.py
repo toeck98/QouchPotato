@@ -5,15 +5,17 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.qouchpotato.browse import PlayTarget, parse_play_target
 from custom_components.qouchpotato.client import CannotConnectError, RequestError
+from custom_components.qouchpotato.protocol import parse_capabilities
 from homeassistant.components.media_player import DATA_COMPONENT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .common import FakeClient, call_entity, profiles_doc
+from .common import FakeClient, call_entity, capabilities_doc, profiles_doc
 
 PLAYER = "media_player.qouchpotato"
 STEAM_ID = "7656119" + "0" * 9 + "1"
@@ -131,6 +133,29 @@ async def test_browse(client: FakeClient, browse: Any, account: str) -> None:
     assert ids(await browse(f"steam/{STEAM_ID}")) == [
         f"steam/{STEAM_ID}/games/steam_recent"
     ]
+
+
+async def test_browse_twitch(
+    hass: HomeAssistant, client: FakeClient, mock_entry: MockConfigEntry
+) -> None:
+    mock_entry.runtime_data.capabilities = parse_capabilities(
+        capabilities_doc(features={"twitch": True})
+    )
+    entity = hass.data[DATA_COMPONENT].get_entity(PLAYER)
+    assert entity is not None
+    root = await entity.async_browse_media()
+    assert root.children is not None
+    assert (root.children[-1].title, root.children[-1].media_content_id) == (
+        "Twitch",
+        "twitch/tv",
+    )
+    stream = item(id="tw:anna", kind="stream", actions=["play"])
+    client.async_get_catalog.return_value = [row("followed", stream, provider="twitch")]
+    folder = await entity.async_browse_media("x", "twitch/tv/live/followed")
+    client.async_get_catalog.assert_awaited_with("live", "tv")
+    assert folder.children is not None
+    assert folder.children[0].can_play
+    assert folder.children[0].media_content_id == "play/tv/tw:anna"
 
 
 async def test_browse_unknown(client: FakeClient, browse: Any, account: str) -> None:

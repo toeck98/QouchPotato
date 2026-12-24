@@ -109,12 +109,13 @@ export class TwitchService {
   }
 
   status(): TwitchStatus {
-    const { client_id, user_name } = this.options.settings.get().twitch;
+    const { client_id, user_name, chat } = this.options.settings.get().twitch;
     const { login, error } = this;
     return {
       state: login ? "pending" : error ? "error" : this.session ? "ready" : "off",
       client_id,
       user_name: (this.session && user_name) || null,
+      chat,
       login: login && {
         user_code: login.user_code,
         verification_uri: login.verification_uri,
@@ -170,6 +171,12 @@ export class TwitchService {
     const streams = await this.request((access) => this.client.followed(access, user_id));
     if (session === this.session) this.live = { at: this.now(), streams };
     return streams;
+  }
+
+  /** The stream of a channel, `null` if it is not live. */
+  async find(login: string): Promise<TwitchStream | null> {
+    const known = (await this.followed()).find((s) => s.login === login);
+    return known ?? (await this.streams({ login, first: 1 }))[0] ?? null;
   }
 
   streams(query: TwitchStreamQuery): Promise<TwitchStream[]> {

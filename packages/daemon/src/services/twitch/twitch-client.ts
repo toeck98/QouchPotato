@@ -16,6 +16,8 @@ export type TwitchErrorCode =
   | "code_expired"
   | "access_denied"
   | "login_expired"
+  | "channel_offline"
+  | "nothing_live"
   | "token_rejected"
   | "rate_limited"
   | "upstream_error"
@@ -31,6 +33,8 @@ const ERRORS: Readonly<Record<TwitchErrorCode, readonly [status: number, message
   code_expired: [410, "Der Code ist abgelaufen."],
   access_denied: [403, "Die Anmeldung wurde abgelehnt."],
   login_expired: [403, "Die Twitch-Anmeldung ist abgelaufen. Bitte melde dich neu an."],
+  channel_offline: [409, "Dieser Kanal ist gerade nicht live."],
+  nothing_live: [409, "Gerade ist keiner deiner Kanäle live."],
   token_rejected: [502, "Twitch lehnt den Zugriff ab."],
   rate_limited: [503, "Zu viele Anfragen an Twitch. Bitte versuche es gleich noch einmal."],
   upstream_error: [502, "Twitch meldet einen Fehler."],

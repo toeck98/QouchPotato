@@ -19,10 +19,12 @@ from .runtime import QouchPotatoRuntime
 
 JELLYFIN: Final = "jellyfin"
 STEAM: Final = "steam"
+TWITCH: Final = "twitch"
 #: The first section is shown right in the folder of the account.
 SECTIONS: Final[dict[str, dict[str, str]]] = {
     JELLYFIN: {"home": "", "movies": "Movies", "series": "TV shows"},
     STEAM: {"games": ""},
+    TWITCH: {"live": ""},
 }
 #: Signed artwork of the daemon; nothing else is fetched for the browser.
 IMAGE_PATH: Final = re.compile(r"/img/v1/[\w-]+/[^/?#\\]+\?[^#\\]+", re.ASCII)
@@ -83,6 +85,9 @@ def _accounts(runtime: QouchPotatoRuntime) -> dict[str, str]:
     }
     for account in profiles.steam_accounts:
         folders[f"{STEAM}/{account.steam_id}"] = f"Steam: {account.persona}"
+    # One account for the whole appliance; without it the folder is empty.
+    if runtime.capabilities.features.get(TWITCH):
+        folders[f"{TWITCH}/tv"] = "Twitch"
     return folders
 
 

@@ -261,6 +261,21 @@ Der Launcher zeigt unter „Start“ und „Live“, welche Kanäle deines Twitc
 2. _Anmelden:_ In der PWA unter „Mediathek → Konten“ oder am TV unter „Einstellungen → Twitch“ die Client-ID eintragen
    und den angezeigten Code bei Twitch bestätigen.
 
+Streams laufen im offiziellen Twitch-Player in einem eigenen Fenster, mit Werbung wie auf twitch.tv:
+
+| Taste                        | Aktion                                        |
+| ---------------------------- | --------------------------------------------- |
+| ▲ / ▼, Kanal +/−, Vor/Zurück | Nächster / vorheriger gefolgter Live-Kanal    |
+| ◀ / ▶                        | Chat ein- und ausblenden                      |
+| OK, Play/Pause               | Anhalten und fortsetzen                       |
+| Back, Home, Stop             | Zurück zum Launcher; das Fenster wird beendet |
+
+- **Einmal mit der Maus:** Den Cookie-Hinweis im Chat und Warnungen vor Inhalten für Erwachsene zeigt Twitch in seinem
+  Fenster. Sie lassen sich nur mit einer Maus bestätigen, ebenso eine Anmeldung zum Mitschreiben.
+- **Eigene Taste:** `ACTION_LAUNCH_TWITCH` lässt sich in `keymaps.global_intercept_keys` belegen. Die Aktion öffnet den
+  zuletzt gesehenen Kanal, sonst den gefolgten mit den meisten Zuschauern.
+- **Am Handy:** In der PWA lassen sich Streams starten, der Kanal wechseln und der Chat umschalten.
+
 QouchPotato darf nur lesen, welchen Kanälen du folgst. Ist der HTPC länger als 30 Tage aus, läuft die Anmeldung ab und
 muss wiederholt werden.
 
@@ -277,6 +292,7 @@ muss wiederholt werden.
 | 🔵 Blau (F1)        | VPN-Overlay umschalten                           |
 | Pfeile / OK / Back  | Navigation (`VK_UP` … `VK_RETURN` / `VK_ESCAPE`) |
 | Play / Pause / Stop | Medientasten                                     |
+| Kanal + / −         | Kanalwechsel, solange Twitch läuft               |
 
 **Bluetooth / Gamepad** – Controller im Launcher unter _Bluetooth_ koppeln; Navigation per D-Pad/Stick, Bestätigen/Zurück per A/B. Globale Hotkeys: `Browser Home` und `F10` (Ambilight).
 
@@ -318,12 +334,12 @@ _Optionen_ (_Geräte & Dienste → QouchPotato → Konfigurieren_):
   und in Windows aktiviert sein; Home Assistant muss im selben Netz stehen.
 
 _Aktionen:_ `qouchpotato.send_text` (`text`, optional `submit`) tippt einen Text, `qouchpotato.launch_app` (`app`: `launcher`,
-`youtube`, `jellyfin`, `steam`, `emulationstation`) startet eine App, `qouchpotato.switch_steam_account` (`account`: Profilname oder SteamID64) wechselt das
+`youtube`, `jellyfin`, `twitch`, `steam`, `emulationstation`) startet eine App, `qouchpotato.switch_steam_account` (`account`: Profilname oder SteamID64) wechselt das
 Steam-Konto. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
 
 _Medienbrowser:_ Er zeigt jedes Jellyfin- und Steam-Konto als eigenen Ordner; ein Eintrag startet mit dem Konto, unter dem
-er gefunden wurde. Bei Steam-Spielen meldet QouchPotato dafür bei Bedarf das andere Konto an und startet Steam neu.
-`media_player.play_media` nimmt auch eine reine Eintrags-ID (`jf:…`, `steam:…`) an, dann wählt der HTPC das Konto.
+er gefunden wurde. Der Ordner „Twitch“ enthält die Live-Streams. Bei Steam-Spielen meldet QouchPotato dafür bei Bedarf das andere Konto an und startet Steam neu.
+`media_player.play_media` nimmt auch eine reine Eintrags-ID (`jf:…`, `steam:…`, `tw:<Kanal>`) an, dann wählt der HTPC das Konto.
 Die Entität für die Musik zeigt Favoriten und zuletzt Gehörtes und spielt auch Links von YouTube Music.
 
 **Home Assistant (MQTT, eingefroren)** – `mqtt.enabled: true` setzen; die Entitäten erscheinen per Auto-Discovery unter dem

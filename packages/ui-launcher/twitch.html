@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <!-- Part of how the daemon finds the window; must not look like the launcher. -->
+    <title>Twitch</title>
+  </head>
+  <body>
+    <main>
+      <div id="video"></div>
+      <footer id="info" hidden><b id="name"></b><span id="title"></span><small id="help"></small></footer>
+      <p id="message" role="status" hidden></p>
+    </main>
+    <iframe id="chat" title="Chat" hidden></iframe>
+    <script type="module" src="/src/twitch-page.ts"></script>
+  </body>
+</html>

@@ -81,6 +81,13 @@ describe("Twitch settings", () => {
     expect(screen.getByRole("button", { name: "Anmelden" })).toBeInTheDocument();
   });
 
+  it("hides the chat", async () => {
+    status = { ...READY, chat: true };
+    await open();
+    await press("Aus");
+    expect(calls).toEqual([{ path: "POST /api/v1/twitch/chat", body: { enabled: false } }]);
+  });
+
   it("says what is wrong with the account", async () => {
     status = { ...OFF, state: "error", client_id: CLIENT, error: { code: "login_expired", message: "Abgelaufen." } };
     await open();

@@ -96,6 +96,7 @@ async def test_playing(hass: HomeAssistant, setup_integration: Setup) -> None:
         "Launcher",
         "YouTube",
         "Jellyfin",
+        "Twitch",
         "Steam",
         "EmulationStation",
     ]

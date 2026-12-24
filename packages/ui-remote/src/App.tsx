@@ -48,6 +48,7 @@ import {
 } from "@qouchpotato/ui-core";
 import { UpdateBanner, UpdatingBanner } from "./UpdateBanner";
 import { BluetoothView } from "./BluetoothView";
+import { TwitchControls } from "./TwitchAccount";
 import { LibraryView } from "./LibraryView";
 import { exchangePairingCode, PairingForm, pairingErrorMessage } from "./PairingForm";
 import { STEAM_SWITCH_PATH, SteamSwitchBanner } from "./SteamSwitch";
@@ -283,6 +284,7 @@ function RemoteApp({
     { id: "launcher", label: "Launcher" },
     { id: "youtube", label: "YouTube" },
     { id: "jellyfin", label: "Jellyfin" },
+    { id: "twitch", label: "Twitch" },
     { id: "steam", label: "Steam" },
     { id: "emulationstation", label: "ES-DE" },
   ];
@@ -367,6 +369,8 @@ function RemoteApp({
               </Btn>
             ))}
           </div>
+
+          {state?.active_app === "twitch" && <TwitchControls client={d.client} />}
 
           {/* Remote */}
           <Section title="Fernbedienung" icon={<Gamepad2 className="h-4 w-4" />}>

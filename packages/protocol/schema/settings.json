@@ -501,6 +501,10 @@
     "twitch": {
       "additionalProperties": false,
       "properties": {
+        "chat": {
+          "default": true,
+          "type": "boolean"
+        },
         "client_id": {
           "anyOf": [
             {
@@ -547,7 +551,8 @@
         "client_id",
         "user_id",
         "user_login",
-        "user_name"
+        "user_name",
+        "chat"
       ],
       "type": "object"
     },

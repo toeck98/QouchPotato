@@ -11,6 +11,7 @@ import {
 } from "../platform/win32-input.js";
 import type { StateStore } from "../state/state-store.js";
 import type { ProcessExit } from "./app-manager.js";
+import type { MediaKey } from "./audio-arbiter.js";
 
 /**
  * LG SIMPLINK / HDMI-CEC integration via the `cec-client` (libcec) subprocess.
@@ -157,6 +158,8 @@ export const CEC_KEY_CODE_TOKENS: Readonly<Record<number, string>> = {
   4: "RIGHT",
   9: "ROOT_MENU",
   13: "EXIT",
+  48: "CHANNEL_UP",
+  49: "CHANNEL_DOWN",
   65: "VOLUME_UP",
   66: "VOLUME_DOWN",
   67: "MUTE",
@@ -197,12 +200,14 @@ export const CEC_REMOTE_KEYS: Readonly<Record<string, RemoteKey>> = {
 };
 
 /** Unlike the keys of a keyboard, a remote tells play from pause. */
-const CEC_MEDIA_KEYS: Readonly<Record<string, "play" | "pause" | "stop" | "next" | "previous">> = {
+const CEC_MEDIA_KEYS: Readonly<Record<string, Exclude<MediaKey, "toggle">>> = {
   PLAY: "play",
   PAUSE: "pause",
   STOP: "stop",
   FORWARD: "next",
   BACKWARD: "previous",
+  CHANNEL_UP: "channel_up",
+  CHANNEL_DOWN: "channel_down",
 };
 
 /** cec-client console commands for the volume of the TV / AV receiver. */
@@ -340,7 +345,7 @@ export interface CecSimplinkDeps {
   state: StateStore;
   injector: InputInjector;
   /** `true`: the key was handled and is not pressed on this computer. */
-  onMediaKey?: (key: "play" | "pause" | "stop" | "next" | "previous") => boolean;
+  onMediaKey?: (key: MediaKey) => boolean;
   runner?: CecProcessRunner;
   /** Base reconnect delay (doubles per attempt: 1 s → 2 s → … → 60 s). Default 1000 ms. */
   reconnectDelayMs?: number;

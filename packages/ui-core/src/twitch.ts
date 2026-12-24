@@ -20,6 +20,8 @@ export interface UseTwitch {
   login: (clientId?: string) => void;
   cancel: () => void;
   disconnect: () => void;
+  /** Shows or hides the chat beside the stream. */
+  setChat: (enabled: boolean) => void;
 }
 
 export function useTwitch(client: DaemonClient): UseTwitch {
@@ -68,6 +70,10 @@ export function useTwitch(client: DaemonClient): UseTwitch {
   );
   const cancel = useCallback(() => run(client.http.delete(`${TWITCH_AUTH_PATH}/device`)), [client, run]);
   const disconnect = useCallback(() => run(client.http.delete(TWITCH_AUTH_PATH)), [client, run]);
+  const setChat = useCallback(
+    (enabled: boolean) => run(client.http.post("/api/v1/twitch/chat", { enabled })),
+    [client, run],
+  );
 
-  return { status, busy, error: refused ?? status?.error?.message ?? null, login, cancel, disconnect };
+  return { status, busy, error: refused ?? status?.error?.message ?? null, login, cancel, disconnect, setChat };
 }

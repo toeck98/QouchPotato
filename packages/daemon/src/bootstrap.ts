@@ -59,6 +59,7 @@ import { SETTINGS_FILE_NAME, SettingsStore } from "./core/settings-store.js";
 import { resolveWolMac } from "./core/wol-mac.js";
 import {
   ACTION_LAUNCH_JELLYFIN,
+  ACTION_LAUNCH_TWITCH,
   ACTION_LAUNCH_YOUTUBE,
   ACTION_SWITCH_TO_LAUNCHER,
   ACTION_TOGGLE_AMBILIGHT,
@@ -147,6 +148,7 @@ import { WindowsPearApp } from "./services/music/pear-app.js";
 import { PearBackend } from "./services/music/pear-backend.js";
 import { SimulatedMusicBackend } from "./services/music/simulated-music.js";
 import { TwitchProvider } from "./services/catalog/twitch-provider.js";
+import { TwitchPlayer } from "./services/twitch/twitch-player.js";
 import { TwitchService } from "./services/twitch/twitch-service.js";
 import { PhotoLibrary } from "./services/photos/photo-library.js";
 import { StateStore } from "./state/state-store.js";
@@ -760,7 +762,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   // The API server is created further down; the PREVIEW_RELEASE hook only runs on launches, i.e. after start().
   let apiRef: DaemonApiServer | null = null;
   let arbiterRef: AudioArbiter | null = null;
-  const onMediaKey = (key: MediaKey): boolean => arbiterRef?.handleKey(key) ?? false;
+  const onMediaKey = (key: MediaKey): boolean => twitchPlayer.handleKey(key) || (arbiterRef?.handleKey(key) ?? false);
   const focusGuard = new FocusGuard(windows);
   const appManager = new AppManager({
     config,
@@ -887,8 +889,28 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...options.playerOptions,
   });
 
+  const twitchFetch = options.twitchFetch ?? (simulate ? null : globalThis.fetch);
+  const twitch = new TwitchService({
+    settings,
+    secrets,
+    fetch: twitchFetch,
+    env,
+    watching: () => state.getState().active_app === "launcher" && state.getState().ambient?.active !== true,
+    ...(hasRedaction(log) ? { onKey: (key: string) => log.addRedactedValues([key]) } : {}),
+    log,
+  });
+  const twitchPlayer = new TwitchPlayer({
+    twitch,
+    apps: appManager,
+    settings,
+    port: () => api.address?.port ?? config.server.port,
+    onChanged: () => void media.pollNow(),
+    log,
+  });
+
   const mediaAdapters: MediaTelemetryAdapter[] = [
     player,
+    twitchPlayer,
     ...(options.mediaAdapters ?? defaultMediaAdapters(config, native)),
   ];
   const media = new MediaBridgeService(config, { state, adapters: mediaAdapters });
@@ -900,6 +922,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
    * through here. Without a launcher to ask, or with JMP already on screen, the app is opened right away.
    */
   const openApp = async (app: AppId, params?: AppLaunchParams): Promise<AppLaunchResult> => {
+    if (app === "twitch") return twitchPlayer.open();
     const ask =
       app === "jellyfin" &&
       !params?.extra_args &&
@@ -1030,21 +1053,12 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     log,
   });
 
-  const twitchFetch = options.twitchFetch ?? (simulate ? null : globalThis.fetch);
-  const twitch = new TwitchService({
-    settings,
-    secrets,
-    fetch: twitchFetch,
-    env,
-    watching: () => state.getState().active_app === "launcher" && state.getState().ambient?.active !== true,
-    ...(hasRedaction(log) ? { onKey: (key: string) => log.addRedactedValues([key]) } : {}),
-    log,
-  });
   const twitchProvider = new TwitchProvider({
     twitch,
     imageProxy,
     signer: mediaSigner,
     language: () => settings.get().ui.language,
+    play: (login) => twitchPlayer.play(login),
   });
   twitch.onConnection = (connected) => {
     if (connected) catalog.registerProvider(twitchProvider);
@@ -1159,7 +1173,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ...(trailers ? { trailers: trailers.api } : {}),
       ...(immichFetch ? { photos } : {}),
       music,
-      ...(twitchFetch ? { twitch } : {}),
+      ...(twitchFetch ? { twitch, twitchPlayer } : {}),
       ambient,
       integrations: { mqtt_discovery: config.mqtt.enabled },
       wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
@@ -1268,6 +1282,9 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       case ACTION_LAUNCH_JELLYFIN:
         launch("jellyfin");
         break;
+      case ACTION_LAUNCH_TWITCH:
+        launch("twitch");
+        break;
       case ACTION_TOGGLE_AMBILIGHT:
         hyperion.toggle().catch((e) => log.warn(`[action] ambilight toggle failed: ${errMsg(e)}`));
         break;
@@ -1330,6 +1347,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("activity", () => activity.stop());
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("mdns", () => mdns.stop());
+      // Its open connection would keep the server from closing.
+      await step("twitch-player", () => twitchPlayer.stop());
       await step("api", () => api.stop());
       await step("tls", () => tls?.stop());
       await step("pairing", () => pairing.close());
