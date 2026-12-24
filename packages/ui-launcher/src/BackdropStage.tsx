@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import { blurHashToDataUrl, type CatalogImage } from "@qouchpotato/ui-core";
 import { backdropLoader, type ImageLoader } from "./imageLoader";
 
@@ -12,6 +12,8 @@ export interface BackdropStageProps {
   kenBurns?: boolean;
   /** Tests. */
   loader?: ImageLoader;
+  /** Trailer, above the picture and below the shade. */
+  children?: ReactNode;
 }
 
 type Slot = 0 | 1;
@@ -47,6 +49,7 @@ export const BackdropStage = memo(function BackdropStage({
   image,
   kenBurns = false,
   loader = backdropLoader,
+  children,
 }: BackdropStageProps) {
   const [stage, setStage] = useState<Stage>(EMPTY);
   const url = image?.url ?? null;
@@ -112,6 +115,7 @@ export const BackdropStage = memo(function BackdropStage({
           />
         ))}
       </div>
+      {children}
       <div className="qp-backdrop-shade absolute inset-0" />
     </div>
   );

@@ -12,8 +12,9 @@ import {
 import { BackdropStage } from "./BackdropStage";
 import { backdropOf, secondaryTitle } from "./catalog-ui";
 import { Focusable } from "./Focusable";
-import { ItemActions, ItemMeta, ItemProgress, ItemTitle, type PlayHandler } from "./HeroInfo";
+import { ItemActions, ItemMeta, ItemProgress, ItemTitle, type PlayHandler, type TrailerSound } from "./HeroInfo";
 import { AvatarStack } from "./MediaCard";
+import { TrailerLayer, type TrailerSession } from "./TrailerLayer";
 
 const STREAM_LABELS: Readonly<Record<string, string>> = { video: "Video", audio: "Ton", subtitle: "Untertitel" };
 const MAX_CAST = 12;
@@ -60,6 +61,8 @@ export interface DetailsPageProps {
   client: DaemonClient;
   onPlay: PlayHandler;
   onClose: () => void;
+  trailers?: TrailerSession | null;
+  trailerSound?: TrailerSound | undefined;
 }
 
 /** „Abspielen als ▾“: opens the accounts next to the button; picking one closes the list again. */
@@ -106,7 +109,14 @@ function PlayAs({
   );
 }
 
-export function DetailsPage({ item: preview, client, onPlay, onClose }: DetailsPageProps) {
+export function DetailsPage({
+  item: preview,
+  client,
+  onPlay,
+  onClose,
+  trailers = null,
+  trailerSound,
+}: DetailsPageProps) {
   // A card of one account starts with that account; shared cards leave the choice to the daemon.
   const [chosen, setChosen] = useState<string | undefined>(() =>
     preview.provider === "jellyfin" && preview.accounts?.length === 1 ? preview.accounts[0]?.id : undefined,
@@ -143,7 +153,9 @@ export function DetailsPage({ item: preview, client, onPlay, onClose }: DetailsP
         aria-busy={loading}
         className="fixed inset-0 z-40 flex flex-col bg-[#05060a]"
       >
-        <BackdropStage image={backdropOf(item)} />
+        <BackdropStage image={backdropOf(item)}>
+          {trailers && <TrailerLayer itemId={item.id} session={trailers} />}
+        </BackdropStage>
         <div className="qp-page relative z-10 flex min-h-0 flex-1 flex-col justify-between gap-[2rem]">
           <div className="flex">
             <Focusable
@@ -166,7 +178,7 @@ export function DetailsPage({ item: preview, client, onPlay, onClose }: DetailsP
             )}
             <ItemProgress item={item} className="w-[28rem]" />
             <div className="flex items-center gap-[1.2rem] py-[0.6rem]">
-              <ItemActions item={item} keyPrefix="DETAILS" onPlay={play} />
+              <ItemActions item={item} keyPrefix="DETAILS" onPlay={play} trailerSound={trailerSound} />
               {selected && <PlayAs accounts={accounts} selected={selected} onSelect={setChosen} />}
             </div>
             {error && (

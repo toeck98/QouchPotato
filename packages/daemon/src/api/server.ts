@@ -18,6 +18,8 @@ import {
   type CatalogInvalidatedPayload,
   catalogPlayRequestSchema,
   TRAILER_READY_EVENT,
+  type PreviewReport,
+  previewReportSchema,
   type TrailerCodec,
   type TrailerPreviewResponse,
   type TrailerReadyPayload,
@@ -228,6 +230,7 @@ export interface ApiActivity {
   recordActivity(source: "api" | "ui"): void;
   /** `manual`: blocks ambient mode and automatic updates until it is released. */
   setInhibitor?(kind: "manual", active: boolean, reason?: string): void;
+  setSoftInhibitor?(kind: "preview_playing" | "cinema_mode", active: boolean): void;
 }
 
 /** Builds the `GET /api/v1/diagnostics` report (secret names only, redacted log entries). */
@@ -1565,7 +1568,9 @@ export class DaemonApiServer {
           .send({ ok: false, error: "forbidden", message: `Role "${auth.role}" may not use this endpoint` });
       }
       // Polling reads (/health, state, diagnostics, …) must not reset the idle timer; control requests do.
-      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+      // The launcher talks about trailers on its own as well, that is no sign of a viewer.
+      const automatic = routeUrl.startsWith("/api/v1/trailers/");
+      if (!automatic && req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
         this.deps.activity?.recordActivity("api");
       }
     });
@@ -2012,6 +2017,18 @@ export class DaemonApiServer {
 
   // ---- signed image proxy ----------------------------------------------------
 
+  /** `null`: the launcher is gone, whatever it played is over. */
+  private reportPreview(report: PreviewReport | null): void {
+    const current = this.deps.state.getState().preview;
+    const next = report ?? { phase: "idle" as const, item_id: null, muted: true };
+    if (!current && next.phase === "idle") return;
+    const since = current?.phase === next.phase ? current.since : new Date().toISOString();
+    this.deps.state.setPreview({ ...next, since });
+    // Trailers put the screensaver off for a while, they do not prevent it.
+    this.deps.activity?.setSoftInhibitor?.("preview_playing", next.phase === "playing");
+    this.deps.activity?.setSoftInhibitor?.("cinema_mode", next.phase === "cinema");
+  }
+
   private registerTrailerRoutes(app: FastifyInstance, limited: (group: "videos") => RouteShorthandOptions): void {
     const { trailers } = this.deps;
     app.post("/api/v1/trailers/preview", async (req): Promise<TrailerPreviewResponse> => {
@@ -2025,6 +2042,11 @@ export class DaemonApiServer {
       const ttl = TRAILER_URL_TTL_S - (now % TRAILER_URL_BUCKET_S);
       const url = this.mediaSigner.buildSignedPath("video", "trailer", key, ttl);
       return { ok: true, status, trailer: { key, url, duration_s, width, height, has_audio } };
+    });
+
+    app.post("/api/v1/trailers/state", async (req) => {
+      this.reportPreview(parse(previewReportSchema, req.body));
+      return { ok: true };
     });
 
     app.post("/api/v1/trailers/error", async (req) => {
@@ -2159,6 +2181,10 @@ export class DaemonApiServer {
         protocol: 1,
         topics: new Set(),
         stateSeq: null,
+      });
+      ws.on("close", () => {
+        const others = [...this.wss.clients].some((c) => c !== ws && this.wsClients.get(c)?.clientKind === "launcher");
+        if (this.wsClients.get(ws)?.clientKind === "launcher" && !others) this.reportPreview(null);
       });
       this.sendTo(ws, { type: "STATE_UPDATED", payload: this.deps.state.getState() });
     });

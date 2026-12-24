@@ -174,6 +174,27 @@ describe("trailer routes", () => {
     expect(trailers.broken).toHaveBeenCalledWith(KEY);
   });
 
+  it("shows the preview of the launcher in the state without calling it activity", async () => {
+    const activity = { recordActivity: vi.fn(), setSoftInhibitor: vi.fn() };
+    const state = new StateStore();
+    const target = create({ trailers, activity, state } as never);
+    const report = (payload: object) =>
+      target.app.inject({ method: "POST", url: "/api/v1/trailers/state", headers: auth, payload });
+    await report({ phase: "idle", item_id: null, muted: true });
+    expect(state.getState().preview).toBeUndefined();
+    await report({ phase: "playing", item_id: "jf:1", muted: true });
+    const first = state.getState().preview;
+    expect(first).toMatchObject({ phase: "playing", item_id: "jf:1", muted: true });
+    expect(activity.setSoftInhibitor).toHaveBeenCalledWith("preview_playing", true);
+    await report({ phase: "playing", item_id: "jf:1", muted: false });
+    expect(state.getState().preview).toEqual({ ...first, muted: false });
+    await report({ phase: "idle", item_id: null, muted: true });
+    expect(activity.setSoftInhibitor).toHaveBeenLastCalledWith("cinema_mode", false);
+    expect((await report({ phase: "flying", item_id: null, muted: true })).statusCode).toBe(400);
+    expect(activity.recordActivity).not.toHaveBeenCalled();
+    await target.stop();
+  });
+
   it("announces finished trailers and lets go at the end", async () => {
     const broadcast = vi.spyOn(api, "broadcastEvent");
     trailers.ready?.(["jf:1"]);

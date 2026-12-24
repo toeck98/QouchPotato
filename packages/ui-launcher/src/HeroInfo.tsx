@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { Info, Play, RotateCcw } from "lucide-react";
+import { Info, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import type { CatalogItem } from "@qouchpotato/ui-core";
 import { badgeLabel, metaParts, primaryAction, primaryTitle, progressOf, secondaryTitle } from "./catalog-ui";
 import { Focusable } from "./Focusable";
@@ -84,10 +84,17 @@ export interface ItemActionsProps {
   onPlay: PlayHandler;
   /** Absent on the details page itself. */
   onDetails?: (item: CatalogItem) => void;
+  /** Only while a trailer with sound is playing. */
+  trailerSound?: TrailerSound | undefined;
+}
+
+export interface TrailerSound {
+  on: boolean;
+  toggle: () => void;
 }
 
 /** „Abspielen“ / „Fortsetzen“, „Von vorne“ and „Details“, as far as the item offers them. */
-export function ItemActions({ item, keyPrefix, onPlay, onDetails }: ItemActionsProps) {
+export function ItemActions({ item, keyPrefix, onPlay, onDetails, trailerSound }: ItemActionsProps) {
   const primary = primaryAction(item);
   return (
     <>
@@ -118,6 +125,20 @@ export function ItemActions({ item, keyPrefix, onPlay, onDetails }: ItemActionsP
           <Info className="h-[1.6rem] w-[1.6rem]" aria-hidden="true" /> Details
         </Focusable>
       )}
+      {trailerSound && (
+        <Focusable
+          focusKey={`${keyPrefix}_SOUND`}
+          onPress={trailerSound.toggle}
+          label={trailerSound.on ? "Trailer stummschalten" : "Trailer mit Ton"}
+          className="rounded-full bg-white/10 p-[0.9rem]"
+        >
+          {trailerSound.on ? (
+            <Volume2 className="h-[1.8rem] w-[1.8rem]" aria-hidden="true" />
+          ) : (
+            <VolumeX className="h-[1.8rem] w-[1.8rem]" aria-hidden="true" />
+          )}
+        </Focusable>
+      )}
     </>
   );
 }
@@ -126,10 +147,11 @@ export interface HeroInfoProps {
   item: CatalogItem;
   onPlay: PlayHandler;
   onDetails: (item: CatalogItem) => void;
+  trailerSound?: TrailerSound | undefined;
 }
 
 /** Title, metadata and actions of the focused item, to the left above the rows. */
-export const HeroInfo = memo(function HeroInfo({ item, onPlay, onDetails }: HeroInfoProps) {
+export const HeroInfo = memo(function HeroInfo({ item, onPlay, onDetails, trailerSound }: HeroInfoProps) {
   const { ref, focusKey } = useFocusable<object, HTMLDivElement>({
     focusKey: "HERO",
     preferredChildFocusKey: "HERO_PLAY",
@@ -150,7 +172,7 @@ export const HeroInfo = memo(function HeroInfo({ item, onPlay, onDetails }: Hero
         {item.overview && <p className="line-clamp-3 text-[1.35rem] leading-relaxed text-slate-300">{item.overview}</p>}
         <ItemProgress item={item} className="w-[24rem]" />
         <div className="mt-[0.4rem] flex items-center gap-[1.2rem]">
-          <ItemActions item={item} keyPrefix="HERO" onPlay={onPlay} onDetails={onDetails} />
+          <ItemActions item={item} keyPrefix="HERO" onPlay={onPlay} onDetails={onDetails} trailerSound={trailerSound} />
         </div>
       </section>
     </FocusContext.Provider>

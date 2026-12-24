@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CATALOG_ITEM_ID_MAX_LENGTH } from "./catalog.js";
+import { PREVIEW_PHASES } from "./state.js";
 
 /** Trailers of the dashboard cards: `POST /api/v1/trailers/preview` and `EVENT trailer_ready`. */
 
@@ -45,6 +46,12 @@ export type TrailerPreviewResponse = z.output<typeof trailerPreviewResponseSchem
 
 /** `POST /api/v1/trailers/error`: the file cannot be played; it is replaced by another trailer. */
 export const trailerErrorRequestSchema = z.object({ key: z.string().min(1).max(128) }).strict();
+
+/** `POST /api/v1/trailers/state`: what the launcher shows right now (→ `state.preview`). */
+export const previewReportSchema = z
+  .object({ phase: z.enum(PREVIEW_PHASES), item_id: itemId.nullable(), muted: z.boolean() })
+  .strict();
+export type PreviewReport = z.output<typeof previewReportSchema>;
 
 /** `EVENT.name`: trailers a client asked for are ready now. */
 export const TRAILER_READY_EVENT = "trailer_ready";
