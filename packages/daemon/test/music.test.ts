@@ -433,7 +433,10 @@ describe("MusicService", () => {
     proxy = new ImageProxy({ cacheDir: null });
     await create().start();
   });
-  afterEach(() => service.stop());
+  afterEach(async () => {
+    await service.stop();
+    await settings.close();
+  });
 
   it("is off until it is set up", async () => {
     expect(music()).toMatchObject({ status: "off", state: "idle" });

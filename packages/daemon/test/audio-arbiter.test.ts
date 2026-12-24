@@ -140,6 +140,8 @@ describe("AudioArbiter", () => {
     arbiter.stop();
     await music.stop();
     vi.useRealTimers();
+    // Waits for the debounced write, which would otherwise race with removing the folder.
+    await settings.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
