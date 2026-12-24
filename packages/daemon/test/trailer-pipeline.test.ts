@@ -70,7 +70,8 @@ describe("ProcessToolRunner", () => {
     expect(env["TEMP"]).toBe(dir);
   });
 
-  it("kills the whole process tree on a timeout or an abort", async () => {
+  // On Windows the job object of the native helper does this (JobRunnerTests.cs).
+  it.skipIf(process.platform === "win32")("kills the whole process group on a timeout or an abort", async () => {
     install("ffmpeg");
     const marker = path.join(dir, "alive");
     // The grandchild would write the marker if it survived.
@@ -84,6 +85,23 @@ describe("ProcessToolRunner", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("runs the tool through the job host", async () => {
+    install("ffmpeg");
+    const jobHost = path.join(dir, "job-host");
+    const script = `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)));\nprocess.stdin.resume().on("end", () => process.exit(7));`;
+    await writeFile(jobHost, script, { mode: 0o755 });
+    const runner = new ProcessToolRunner({ toolsDir: dir, jobHost });
+    const options = { signal: signal(), cwd: dir };
+    // It only ends when stdin closes, which is what happens when the daemon is gone.
+    await expect(runner.run("ffmpeg", ["-i", "x"], { ...options, timeoutMs: 800 })).rejects.toMatchObject({
+      reason: "timeout",
+    });
+    await writeFile(jobHost, script.replace(/process\.stdin.*/, "process.exit(3);"), { mode: 0o755 });
+    const result = await runner.run("ffmpeg", ["-i", "x"], { ...options, timeoutMs: 10_000 });
+    expect(result.code).toBe(3);
+    expect(JSON.parse(result.stdout)).toEqual(["--run-job", path.join(dir, "ffmpeg"), "-i", "x"]);
   });
 
   it("reports a missing tool and ignores relative PATH entries", async () => {
