@@ -21,7 +21,7 @@ export interface UseDaemonOptions {
    * Called for daemon → UI commands (e.g. the blue remote key toggles the VPN overlay). `PREVIEW_RELEASE` is
    * acknowledged (`UI_ACK`) automatically once the handler returned / its promise settled.
    */
-  onUiCommand?: (command: UiCommand) => void | Promise<void>;
+  onUiCommand?: (command: UiCommand, options: { fadeMs?: number }) => void | Promise<void>;
 }
 
 /** Live daemon connection: WebSocket (/ws, protocol v2 with v1 fallback) + initial REST state. */

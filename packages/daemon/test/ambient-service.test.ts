@@ -31,7 +31,15 @@ describe("AmbientService", () => {
   const helper = { setExecutionState: vi.fn(async (r: object) => ({ supported: true, ...r }) as never) };
   const tvStandby = vi.fn(async () => true);
   const showLauncher = vi.fn(async () => void state.setActiveApp("launcher"));
+  const releasePreviews = vi.fn(async (_fadeMs: number) => {});
   const block = () => state.getState().ambient;
+  /** What the launcher reports about its trailer. */
+  const trailer = (phase: "idle" | "playing" | "cinema") => {
+    state.setPreview({ phase, item_id: phase === "idle" ? null : "steam:1", muted: true, since: at() });
+    activity.setSoftInhibitor("preview_playing", phase === "playing");
+    activity.setSoftInhibitor("cinema_mode", phase === "cinema");
+  };
+  const at = () => new Date(now).toISOString();
   const wait = (ms: number) => {
     now += ms;
     tick();
@@ -57,6 +65,7 @@ describe("AmbientService", () => {
       helper,
       showLauncher,
       tvStandby,
+      releasePreviews,
       now: () => now,
       setInterval: (fn) => {
         tick = fn;
@@ -103,13 +112,72 @@ describe("AmbientService", () => {
     expect(block()?.active).toBe(false);
   });
 
-  it("waits for a trailer, but not forever", () => {
-    now += 10 * MIN;
-    activity.setSoftInhibitor("cinema_mode", true);
-    wait(0);
-    expect(block()).toMatchObject({ active: false, inhibited_by: ["cinema_mode"] });
-    wait(5 * MIN);
-    expect(block()?.active).toBe(true);
+  describe("with a trailer", () => {
+    beforeEach(() => {
+      now += 9 * MIN;
+      trailer("cinema");
+      wait(2 * MIN);
+    });
+
+    it("lets it end and rests for a moment", () => {
+      expect(block()).toMatchObject({ active: false, inhibited_by: ["cinema_mode"] });
+      trailer("idle");
+      wait(3700);
+      expect(block()?.active).toBe(false);
+      wait(100);
+      expect(block()?.active).toBe(true);
+      expect(releasePreviews).not.toHaveBeenCalled();
+    });
+
+    it("asks it to make room after five minutes", () => {
+      wait(3 * MIN - 1);
+      expect(releasePreviews).not.toHaveBeenCalled();
+      wait(1);
+      expect(releasePreviews).toHaveBeenCalledExactlyOnceWith(800);
+      expect(block()?.active).toBe(false);
+      now += 100;
+      trailer("idle");
+      wait(3700);
+      expect(block()?.active).toBe(false);
+      wait(100);
+      expect(block()?.active).toBe(true);
+    });
+
+    it("starts even if the launcher does not react", async () => {
+      releasePreviews.mockRejectedValueOnce(new Error("gone"));
+      wait(3 * MIN);
+      await Promise.resolve();
+      wait(1000);
+      expect(block()?.active).toBe(false);
+      wait(2800);
+      expect(block()?.active).toBe(true);
+      expect(releasePreviews).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays away if somebody comes back meanwhile", () => {
+      wait(3 * MIN);
+      activity.recordActivity("ui");
+      wait(4000);
+      expect(block()?.active).toBe(false);
+      // The next time it asks again.
+      wait(10 * MIN);
+      expect(releasePreviews).toHaveBeenCalledTimes(2);
+    });
+
+    it("fades it out at once when started by hand", async () => {
+      let done = () => {};
+      const faded = new Promise<void>((resolve) => {
+        done = resolve;
+      });
+      releasePreviews.mockReturnValueOnce(faded);
+      const started = ambient.begin();
+      await Promise.resolve();
+      expect(releasePreviews).toHaveBeenCalledWith(800);
+      expect(block()?.active).toBe(false);
+      done();
+      await started;
+      expect(block()).toMatchObject({ active: true, reason: "manual" });
+    });
   });
 
   it("follows the settings", async () => {

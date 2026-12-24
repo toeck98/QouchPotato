@@ -119,7 +119,7 @@ describe("useDaemon: acknowledges PREVIEW_RELEASE only with a handler", () => {
     const ws = FakeWebSocket.last;
     ws.serverOpen();
     ws.serverSend({ type: "UI_COMMAND", payload: { command: "PREVIEW_RELEASE", request_id: "x1" } });
-    expect(onUiCommand).toHaveBeenCalledWith("PREVIEW_RELEASE");
+    expect(onUiCommand).toHaveBeenCalledWith("PREVIEW_RELEASE", {});
     await flushAsync();
     expect(ws.messages.some((m) => m.type === "UI_ACK")).toBe(false);
     release();

@@ -49,6 +49,7 @@ export type PowerAction = SystemPowerAction;
  * - `toggle_vpn_overlay`: blue remote key → the launcher toggles its VPN drawer.
  * - `PREVIEW_RELEASE`: an app is about to start → the launcher stops video/audio previews (decoder + audio device)
  *   and answers `UI_ACK { request_id }`. The daemon waits at most ~300 ms for the ack, then launches anyway.
+ *   Before the screensaver it comes with `fade_ms`: the preview fades out first, the ack follows afterwards.
  * - `open_jellyfin_profile_picker`: Jellyfin is about to start and several accounts are connected → the launcher
  *   asks „Wer schaut?“ and starts it through `POST /api/v1/jellyfin/app-launch`.
  * - `UI_REVEAL`: somebody uses the appliance from elsewhere while the launcher shows nothing but a trailer → it

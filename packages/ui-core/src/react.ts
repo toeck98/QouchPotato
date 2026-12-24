@@ -100,7 +100,7 @@ export interface UseDaemonOptions {
    * `request_id` (`PREVIEW_RELEASE`) are acknowledged with `UI_ACK` once the handler returned (or its promise
    * settled) – only UIs that register a handler acknowledge.
    */
-  onUiCommand?: (command: UiCommand) => void | Promise<void>;
+  onUiCommand?: (command: UiCommand, options: { fadeMs?: number }) => void | Promise<void>;
   /** Reconnect immediately when the page becomes visible again (phones suspend background sockets). */
   reconnectOnVisible?: boolean;
   /** WebSocket protocol to negotiate (default 2). */
@@ -199,7 +199,7 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
           // `null` (not `undefined`): the handler may return nothing; Promise.resolve() treats both alike.
           let result: unknown = null;
           try {
-            result = handler(event.command);
+            result = handler(event.command, event.fadeMs === undefined ? {} : { fadeMs: event.fadeMs });
           } catch (e) {
             console.error("[useDaemon] onUiCommand threw:", e);
           }

@@ -140,7 +140,7 @@ describe("Launcher useDaemon: UI commands", () => {
     FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "toString" } });
     FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: null });
     FakeWebSocket.last.serverSend({ type: "UI_COMMAND" });
-    expect(onUiCommand.mock.calls).toEqual([["toggle_vpn_overlay"]]);
+    expect(onUiCommand.mock.calls).toEqual([["toggle_vpn_overlay", {}]]);
     expect(result.current.state).toBe(before); // commands never touch the state
   });
 

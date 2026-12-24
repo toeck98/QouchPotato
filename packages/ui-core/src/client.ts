@@ -62,7 +62,7 @@ export interface DaemonSnapshot {
 
 export type DaemonEvent =
   /** `requestId`: the daemon expects a `UI_ACK` (see {@link DaemonClient.ackUiCommand}). */
-  | { type: "ui_command"; command: UiCommand; requestId?: string }
+  | { type: "ui_command"; command: UiCommand; requestId?: string; fadeMs?: number }
   /** Daemon `ERROR` push; `message`/`error` are `null` when missing or blank. */
   | { type: "error"; error: string | null; message: string | null }
   /** `GET /api/v1/state` answered 401: the token is missing or wrong. */
@@ -504,7 +504,13 @@ export class DaemonClient {
   private emitUiCommand(payload: unknown): void {
     if (!isObject(payload) || !isUiCommand(payload["command"])) return;
     const requestId = nonBlank(payload["request_id"]);
-    this.emit({ type: "ui_command", command: payload["command"], ...(requestId ? { requestId } : {}) });
+    const fadeMs = payload["fade_ms"];
+    this.emit({
+      type: "ui_command",
+      command: payload["command"],
+      ...(requestId ? { requestId } : {}),
+      ...(typeof fadeMs === "number" ? { fadeMs } : {}),
+    });
   }
 
   private onPatch(ws: WebSocketLike, msg: Obj): void {
