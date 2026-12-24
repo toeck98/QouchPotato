@@ -130,9 +130,12 @@ export const trailerSettingsSchema = z
   .object({
     enabled: z.boolean().default(true),
     cache_enabled: z.boolean().default(true),
-    max_height: z.number().int().min(144).max(2160).default(1080),
-    max_cache_gb: z.number().min(0.5).max(1000).default(5),
-    retention_days: z.number().int().min(1).max(365).default(30),
+    max_height: z.number().int().min(144).max(2160).default(2160),
+    max_cache_gb: z.number().min(0.5).max(1000).default(50),
+    /** No downloads while less than this is free on the drive. */
+    min_free_gb: z.number().min(1).max(2000).default(100),
+    /** Days a trailer is kept after its title left the dashboard. */
+    retention_days: z.number().int().min(1).max(365).default(14),
     start_muted: z.boolean().default(true),
     debounce_ms: z.number().int().min(0).max(10_000).default(800),
     cinema_idle_s: z.number().int().min(0).max(600).default(8),
@@ -161,6 +164,7 @@ export const settingsSchema = z
   })
   .strict();
 
+export type TrailerSettings = z.output<typeof trailerSettingsSchema>;
 export type Settings = z.output<typeof settingsSchema>;
 export type SettingsPatch = DeepPartial<Settings>;
 export type SettingsSection = Exclude<keyof Settings, "schema_version">;

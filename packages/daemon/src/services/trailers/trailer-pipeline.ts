@@ -32,6 +32,8 @@ export interface TrailerPipelineOptions {
   decoders?: () => readonly TrailerCodec[] | null;
   /** Height of the TV mode; `null` = unknown. */
   displayHeight?: () => number | null;
+  /** Upper limit from the settings of the launcher. */
+  heightLimit?: () => number;
   /** Converting on the CPU is acceptable right now (nobody is watching). */
   allowSoftwareEncoder?: () => boolean;
   fetch?: typeof fetch;
@@ -60,7 +62,7 @@ export class TrailerPipeline {
   maxHeight(): number {
     // Not below 1080: a TV that is off or in a low mode for a moment must not shrink the trailers.
     const display = Math.max(this.options.displayHeight?.() ?? 2160, 1080);
-    return Math.min(this.options.config.max_height, display);
+    return Math.min(this.options.config.max_height, this.options.heightLimit?.() ?? 2160, display);
   }
 
   /** File name for the current settings. */

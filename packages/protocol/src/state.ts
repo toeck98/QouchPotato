@@ -157,6 +157,25 @@ export interface AmbilightState {
   color_rgb: RgbColor | null;
 }
 
+export const TRAILER_SYNC_PHASES = ["idle", "scanning", "resolving", "downloading", "paused", "disabled"] as const;
+export type TrailerSyncPhase = (typeof TRAILER_SYNC_PHASES)[number];
+export const TRAILER_PAUSE_REASONS = ["gaming", "foreground_media", "vpn", "app", "disk", "manual"] as const;
+export type TrailerPauseReason = (typeof TRAILER_PAUSE_REASONS)[number];
+
+/** Background download of the dashboard trailers. */
+export interface TrailerSyncState {
+  phase: TrailerSyncPhase;
+  /** `vpn` only stops YouTube. */
+  paused_reasons: TrailerPauseReason[];
+  queued: number;
+  ready: number;
+  /** Titles without a trailer that works. */
+  failed: number;
+  youtube_breaker: { state: "closed" | "open" | "half_open"; until: string | null; reason: string | null };
+  disk_used_mb: number;
+  disk_budget_mb: number;
+}
+
 /** State document as accepted by clients (tolerant towards older daemons). */
 export interface SystemState {
   active_app: AppId;
@@ -178,6 +197,8 @@ export interface SystemState {
   gaming?: GamingState | null;
   /** Steam account switch (`null`: none). Absent until the first one and on older daemons. */
   steam_switch?: SteamSwitchState | null;
+  /** Absent in simulate mode and on older daemons. */
+  trailers?: TrailerSyncState;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -267,6 +288,22 @@ export const steamSwitchStateSchema = z.object({
   message: z.string().max(512).optional(),
 });
 
+const wholeNumber = z.number().int().min(0);
+export const trailerSyncStateSchema = z.object({
+  phase: z.enum(TRAILER_SYNC_PHASES),
+  paused_reasons: z.array(z.enum(TRAILER_PAUSE_REASONS)),
+  queued: wholeNumber,
+  ready: wholeNumber,
+  failed: wholeNumber,
+  youtube_breaker: z.object({
+    state: z.enum(["closed", "open", "half_open"]),
+    until: nullableString,
+    reason: nullableString,
+  }),
+  disk_used_mb: wholeNumber,
+  disk_budget_mb: wholeNumber,
+});
+
 export const activityStateSchema = z.object({ manual_inhibitor: z.boolean() });
 
 const vpnBase = {
@@ -306,6 +343,7 @@ export const systemStateSchema = z.object({
   profiles: profilesStateSchema.optional(),
   gaming: gamingStateSchema.nullable().optional(),
   steam_switch: steamSwitchStateSchema.nullable().optional(),
+  trailers: trailerSyncStateSchema.optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

@@ -1,0 +1,668 @@
+/** PR 31: which trailers are loaded, in which order, when it pauses and what is deleted. */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  type CatalogItem,
+  type CatalogResponse,
+  type CatalogSection,
+  defaultSettings,
+  type TrailerSettings,
+  trailerSyncStateSchema,
+} from "@qouchpotato/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ActivityTracker,
+  CatalogService,
+  createTrailerIntegration,
+  JsonClient,
+  metadataSchema,
+  planTrailers,
+  type ResolvedTrailers,
+  SettingsStore,
+  StateStore,
+  type StoredCandidate,
+  type TrailerCandidate,
+  TrailerError,
+  type TrailerErrorCode,
+  TrailerIndex,
+  TrailerResolver,
+  TrailerStore,
+  TrailerSync,
+  type TrailerSyncOptions,
+  type TrailerTitle,
+  titleOf,
+  trailerKey,
+  trailersSchema,
+} from "../src/index.js";
+import { waitFor } from "./helpers/fakes.js";
+
+const MB = 1024 ** 2;
+const DAY = 24 * 3_600_000;
+
+let dir: string;
+const cleanup: (() => Promise<unknown>)[] = [];
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "qp-sync-"));
+});
+afterEach(async () => {
+  for (const stop of cleanup.splice(0)) await stop();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+});
+
+const movie = (id: string, account = "a", extra: Partial<CatalogItem> = {}): CatalogItem => ({
+  id: `jf:${id}`,
+  provider: "jellyfin",
+  kind: "movie",
+  title: id,
+  badges: [],
+  images: {},
+  actions: [],
+  accounts: [{ id: account, name: account, color: "#fff" }],
+  ...extra,
+});
+const view = (section: CatalogSection, ...rows: CatalogItem[][]): CatalogResponse => ({
+  section,
+  profile: null,
+  generated_at: "2026-12-24T00:00:00Z",
+  rows: rows.map((items, i) => ({ id: `r${i}`, title: `r${i}`, provider: "jellyfin", items })) as never,
+});
+const ids = (count: number, prefix = "m") => Array.from({ length: count }, (_, i) => `${prefix}${i}`);
+
+describe("planTrailers", () => {
+  it("puts the first cards of every row first and lists every title once", () => {
+    const plan = planTrailers({
+      home: view(
+        "home",
+        ids(5).map((id) => movie(id)),
+        [movie("m4"), movie("x")],
+      ),
+      sections: [view("movies", [movie("m0"), movie("only-section")])],
+      stock: [view("home", [movie("x"), movie("stock", "b")])],
+    });
+    expect(plan.map((w) => [w.title.ref, w.priority])).toEqual([
+      ["m0", 1],
+      ["m1", 1],
+      ["m2", 1],
+      ["m4", 1],
+      ["x", 1],
+      ["m3", 2],
+      ["only-section", 3],
+      ["stock", 4],
+    ]);
+  });
+
+  it("lets the accounts take turns within a priority", () => {
+    const home = view(
+      "home",
+      ids(3).map((id) => movie(id, "alice")),
+      ids(3, "k").map((id) => movie(id, "kids")),
+    );
+    const plan = planTrailers({ home, sections: [], stock: [] });
+    expect(plan.map((w) => w.title.ref)).toEqual(["m0", "k0", "m1", "k1", "m2", "k2"]);
+  });
+
+  it("skips cards whose accounts turned trailers off", () => {
+    const home = view("home", [movie("off", "a", { meta: { trailers_enabled: "false" } }), movie("on")]);
+    expect(planTrailers({ home, sections: [], stock: [] }).map((w) => w.title.ref)).toEqual(["on"]);
+  });
+
+  it("gives all episodes of a season one trailer", () => {
+    const episode = (season: number, number: number) =>
+      movie(`e${season}${number}`, "a", {
+        kind: "episode",
+        episode: { series: "Show", season, episode: number },
+        meta: { series_id: "show" },
+      });
+    expect([episode(1, 1), episode(1, 2), episode(3, 1), episode(3, 9)].map((e) => titleOf(e)?.id)).toEqual([
+      "jf:show",
+      "jf:show",
+      "jf:show:s3",
+      "jf:show:s3",
+    ]);
+    expect(titleOf(movie("show", "a", { kind: "series" }))?.id).toBe("jf:show");
+    expect(titleOf(movie("e", "a", { kind: "episode" }))).toBeNull();
+  });
+});
+
+describe("TrailerIndex", () => {
+  it("survives a restart and looks everything up again when the sources change", async () => {
+    const file = path.join(dir, "titles.json");
+    const first = new TrailerIndex({ file, sources: "one" });
+    await first.open();
+    const entry = first.seen("jf:1", "jellyfin");
+    entry.candidates = [{ lane: "youtube", ref: "aqz-KE-bpKQ" }];
+    entry.resolve_at = Date.now() + DAY;
+    first.block({ lane: "youtube", ref: "blocked" }, DAY);
+    await first.flush();
+
+    const same = new TrailerIndex({ file, sources: "one" });
+    await same.open();
+    expect(same.titles.get("jf:1")).toEqual(entry);
+    expect(same.isBlocked({ lane: "youtube", ref: "blocked" })).toBe(true);
+    expect(same.isBlocked({ lane: "youtube", ref: "other" })).toBe(false);
+
+    const other = new TrailerIndex({ file, sources: "two" });
+    await other.open();
+    expect(other.titles.get("jf:1")).toMatchObject({ candidates: entry.candidates, resolve_at: 0 });
+  });
+
+  it("starts empty with a damaged file", async () => {
+    const file = path.join(dir, "titles.json");
+    writeFileSync(file, "{");
+    const warn = vi.fn();
+    const index = new TrailerIndex({ file, sources: "", log: { warn } });
+    await index.open();
+    expect(index.titles.size).toBe(0);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("does not forget titles while their server is off", () => {
+    let now = 0;
+    const index = new TrailerIndex({ file: path.join(dir, "t.json"), sources: "", now: () => now });
+    index.seen("jf:1", "jellyfin");
+    index.seen("steam:1", "steam");
+    now = 30 * DAY;
+    index.seen("steam:2", "steam");
+    index.prune(14 * DAY);
+    expect([...index.titles.keys()]).toEqual(["jf:1", "steam:2"]);
+  });
+});
+
+/** A sync with a real cache; downloads are made up. */
+async function setup(
+  options: {
+    views?: Partial<Record<CatalogSection, CatalogResponse>> & Record<string, CatalogResponse>;
+    accounts?: { ids: string[]; all: boolean };
+    settings?: Partial<TrailerSettings>;
+    candidates?: (title: TrailerTitle) => ResolvedTrailers;
+    result?: (candidate: TrailerCandidate, attempt: number) => TrailerErrorCode | number | Promise<number>;
+    idle?: boolean;
+    free?: number;
+    sync?: Partial<TrailerSyncOptions>;
+    now?: () => number;
+  } = {},
+) {
+  const now = options.now ?? Date.now;
+  const settings: TrailerSettings = { ...defaultSettings().trailers, min_free_gb: 1, ...options.settings };
+  const views = options.views ?? { home: view("home", [movie("m0")]) };
+  const catalog = Object.assign(new CatalogService(), {
+    getSection: vi.fn(async (section: CatalogSection, account?: string) => ({
+      response: views[account ? `${section}:${account}` : section] ?? view(section),
+      etag: "",
+    })),
+    getDetail: vi.fn(async (id: string) => movie(id.slice(3))),
+  });
+  const state = new StateStore();
+  const store = new TrailerStore({ dir: path.join(dir, "cache"), now });
+  const index = new TrailerIndex({ file: path.join(dir, "cache", "titles.json"), sources: "", now });
+  const loads: string[] = [];
+  const env = { idle: options.idle ?? false, free: options.free ?? 500 * 1024 ** 3, settings, views };
+  const keyOf = (c: Pick<TrailerCandidate, "lane" | "ref">) => trailerKey(c, "0a1b2c3d");
+  const pipeline = {
+    keyOf,
+    codecs: () => ["vp9", "h264"] as const,
+    load: async (candidate: TrailerCandidate, signal: AbortSignal) => {
+      loads.push(candidate.ref);
+      const attempt = loads.filter((ref) => ref === candidate.ref).length;
+      const aborted = new Promise<never>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new TrailerError("ABORTED", "aborted")));
+      });
+      const result = await Promise.race([options.result?.(candidate, attempt) ?? 1, aborted]);
+      if (typeof result === "string") throw new TrailerError(result, result);
+      const key = keyOf(candidate);
+      const file = await store.withTempDir(async (tmp) => {
+        await writeFile(path.join(tmp, "x"), Buffer.alloc(result * 1000));
+        const info = { duration_s: 90, width: 1920, height: 1080, video_codec: "vp9", has_audio: true };
+        return store.commit(key, path.join(tmp, "x"), { lane: candidate.lane, ...info });
+      });
+      return { key, file };
+    },
+  };
+  const resolve = vi.fn(async (title: TrailerTitle): Promise<ResolvedTrailers> => {
+    return options.candidates?.(title) ?? { candidates: [{ lane: "jellyfin", ref: title.ref }], complete: true };
+  });
+  const sync = new TrailerSync({
+    config: trailersSchema.parse({}),
+    settings: () => env.settings,
+    accounts: () => options.accounts ?? { ids: ["a"], all: true },
+    catalog,
+    state,
+    resolver: { resolve, prepare: (c: StoredCandidate) => c as TrailerCandidate },
+    pipeline,
+    store,
+    index,
+    idle: () => env.idle,
+    freeBytes: async () => env.free,
+    timings: { startDelayMs: 0, debounceMs: 5, minDistanceMs: 0, resumeMs: 60, graceMs: 5, pollMs: 20, publishMs: 1 },
+    now,
+    ...options.sync,
+  });
+  cleanup.push(() => sync.stop());
+  await sync.start();
+  const settled = () => vi.waitFor(() => expect(state.getState().trailers?.phase).toBe("idle"), { timeout: 3000 });
+  return { sync, state, store, index, catalog, resolve, loads, env, settled, keyOf };
+}
+
+const playing = { state: "playing", source: "mpv" } as const;
+
+describe("TrailerSync", () => {
+  it("fills the cache in the order of importance and reports its state", async () => {
+    const t = await setup({
+      views: {
+        home: view(
+          "home",
+          ids(5).map((id) => movie(id)),
+        ),
+        movies: view("movies", [movie("later")]),
+      },
+    });
+    await waitFor(() => t.state.getState().trailers?.ready === 6);
+    expect(t.loads).toEqual(["m0", "m1", "m2", "m3", "m4", "later"]);
+    await t.settled();
+    const status = trailerSyncStateSchema.parse(t.state.getState().trailers);
+    expect(status).toMatchObject({ phase: "idle", queued: 0, failed: 0, paused_reasons: [], disk_budget_mb: 51_200 });
+  });
+
+  it("does not load or look up anything twice, also after a restart", async () => {
+    const first = await setup();
+    await waitFor(() => first.loads.length === 1);
+    await first.settled();
+    first.catalog.invalidate();
+    await waitFor(() => first.catalog.getSection.mock.calls.length > 4);
+    await first.settled();
+    expect(first.resolve).toHaveBeenCalledOnce();
+    await first.sync.stop();
+    const second = await setup();
+    await waitFor(() => second.state.getState().trailers?.ready === 1);
+    await second.settled();
+    expect(second.loads).toEqual([]);
+    expect(second.resolve).not.toHaveBeenCalled();
+  });
+
+  it("keeps files made with other settings as long as they can be played", async () => {
+    const t = await setup();
+    await waitFor(() => t.store.entries().size === 1);
+    await t.sync.stop();
+    const again = await setup({ sync: {} });
+    const [key] = [...again.store.entries().keys()];
+    expect(key).toBe(again.keyOf({ lane: "jellyfin", ref: "m0" }));
+    await again.sync.stop();
+    const other = await setup({
+      sync: {
+        pipeline: {
+          keyOf: (c) => trailerKey(c, "ffffffff"),
+          codecs: () => ["vp9"],
+          load: () => Promise.reject(new Error("must not be loaded")),
+        },
+      },
+    });
+    await waitFor(() => other.state.getState().trailers?.ready === 1);
+  });
+
+  it("takes the next video when one does not work and never asks for it again", async () => {
+    const candidates = (): ResolvedTrailers => ({
+      candidates: [
+        { lane: "jellyfin", ref: "bad" },
+        { lane: "steam", ref: "good", url: "https://x" },
+      ],
+      complete: true,
+    });
+    const t = await setup({ candidates, result: (c) => (c.ref === "bad" ? "GONE" : 1) });
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    expect(t.loads).toEqual(["bad", "good"]);
+    expect(t.index.titles.get("jf:m0")?.key).toBe(t.keyOf({ lane: "steam", ref: "good" }));
+  });
+
+  it("counts titles without any trailer as failed and asks again after a week", async () => {
+    let now = Date.now();
+    const t = await setup({ candidates: () => ({ candidates: [], complete: true }), now: () => now });
+    await waitFor(() => t.state.getState().trailers?.failed === 1);
+    expect(t.resolve).toHaveBeenCalledOnce();
+    now += 6 * DAY;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(t.resolve).toHaveBeenCalledOnce();
+    now += DAY;
+    await waitFor(() => t.resolve.mock.calls.length === 2);
+  });
+
+  it("does not let a source that is throttled hold up the others", async () => {
+    const t = await setup({
+      views: { home: view("home", [movie("y0"), movie("y1"), movie("y2"), movie("y3"), movie("local")]) },
+      candidates: ({ ref }) => ({
+        candidates: [{ lane: ref.startsWith("y") ? "youtube" : "jellyfin", ref }],
+        complete: true,
+      }),
+      result: (c) => (c.lane === "youtube" ? "BOT_CHECK" : 1),
+      sync: {
+        config: trailersSchema.parse({ youtube: { min_interval_s: 10, max_interval_s: 10 } }),
+        random: () => 0,
+      },
+    });
+    await waitFor(() => t.loads.length === 2);
+    await t.settled();
+    // One attempt, then the distance between two YouTube jobs.
+    expect(t.loads.sort()).toEqual(["local", "y0"]);
+  });
+
+  it("stops for a game, starts over some time after it and forgets nothing", async () => {
+    let release = (_mb: number): void => {};
+    const t = await setup({
+      result: (_c, attempt) => (attempt === 1 ? new Promise<number>((r) => (release = r)) : 1),
+    });
+    await waitFor(() => t.loads.length === 1);
+    const game = { running_appid: 1, title: "x", started_at: "2026-12-24T00:00:00Z", source: "steam" } as const;
+    t.state.setGaming(game);
+    await waitFor(() => t.state.getState().trailers?.phase === "paused");
+    expect(t.state.getState().trailers?.paused_reasons).toEqual(["gaming"]);
+    release(1);
+    t.state.setGaming(null);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(t.loads).toHaveLength(1);
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    expect(t.loads).toHaveLength(2);
+  });
+
+  it.each([
+    ["a film", "foreground_media", { media: playing }],
+    ["another app", "app", { active_app: "youtube" }],
+  ] as const)("does not start while %s is running", async (_name, reason, patch) => {
+    const t = await setup({ sync: { timings: { startDelayMs: 40, publishMs: 1, resumeMs: 20, pollMs: 10 } } });
+    t.state.update(patch);
+    await waitFor(() => t.state.getState().trailers?.paused_reasons.includes(reason) === true);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(t.loads).toEqual([]);
+  });
+
+  it("only stops YouTube for the VPN", async () => {
+    const t = await setup({
+      views: { home: view("home", [movie("y"), movie("local")]) },
+      candidates: ({ ref }) => ({ candidates: [{ lane: ref === "y" ? "youtube" : "jellyfin", ref }], complete: true }),
+      sync: { timings: { startDelayMs: 40, publishMs: 1, resumeMs: 20, pollMs: 10 } },
+    });
+    t.state.update({ vpn: { connected: true } });
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    expect(t.loads).toEqual(["local"]);
+    t.state.update({ vpn: { connected: false } });
+    await waitFor(() => t.state.getState().trailers?.ready === 2);
+  });
+
+  it("loads nothing when it is switched off, paused by hand or the drive is full", async () => {
+    const off = await setup({ settings: { enabled: false } });
+    await waitFor(() => off.state.getState().trailers?.phase === "disabled");
+    const full = await setup({ free: 100 * MB });
+    await waitFor(() => full.state.getState().trailers?.paused_reasons.includes("disk") === true);
+    expect([...off.loads, ...full.loads]).toEqual([]);
+    full.env.free = 500 * 1024 ** 3;
+    await waitFor(() => full.loads.length === 1);
+    full.sync.pause(true);
+    await waitFor(() => full.state.getState().trailers?.phase === "paused");
+    full.sync.pause(false);
+    await waitFor(() => full.state.getState().trailers?.phase === "idle");
+  });
+
+  it("loads the focused card first", async () => {
+    let release = (_size: number): void => {};
+    const t = await setup({
+      views: {
+        home: view(
+          "home",
+          ids(6).map((id) => movie(id)),
+        ),
+      },
+      result: (c) => (c.ref === "m0" ? new Promise<number>((r) => (release = r)) : 1),
+    });
+    await waitFor(() => t.loads.length === 1);
+    await t.sync.request("jf:new");
+    await waitFor(() => t.resolve.mock.calls.some(([title]) => title.ref === "new"));
+    await new Promise((r) => setTimeout(r, 20));
+    release(1);
+    await waitFor(() => t.state.getState().trailers?.ready === 7);
+    expect(t.loads.slice(0, 3)).toEqual(["m0", "new", "m1"]);
+  });
+
+  it("loads the stock of accounts that are not shown only when nobody is there", async () => {
+    const t = await setup({
+      accounts: { ids: ["a", "b"], all: false },
+      views: {
+        home: view("home", [movie("mine")]),
+        "home:a": view("home", [movie("mine")]),
+        "home:b": view("home", [movie("theirs", "b")]),
+      },
+    });
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(t.loads).toEqual(["mine"]);
+    t.env.idle = true;
+    await waitFor(() => t.loads.length === 2);
+  });
+
+  it("leaves slow conversions for later", async () => {
+    const t = await setup({ result: (_c, attempt) => (attempt === 1 ? "ENCODE_LATER" : 1) });
+    await waitFor(() => t.loads.length === 1);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(t.loads).toHaveLength(1);
+    t.env.idle = true;
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+  });
+
+  it("waits longer after every network failure", async () => {
+    let now = Date.now();
+    const t = await setup({ result: () => "NETWORK", now: () => now });
+    await waitFor(() => t.loads.length === 1);
+    now += 5 * 60_000;
+    await waitFor(() => t.loads.length === 2);
+    now += 5 * 60_000;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(t.loads).toHaveLength(2);
+    now += 5 * 60_000;
+    await waitFor(() => t.loads.length === 3);
+  });
+
+  it("deletes what left the dashboard 14 days ago, whoever watched it", async () => {
+    let now = Date.now();
+    const views = { home: view("home", [movie("old"), movie("kept", "b")]) };
+    const t = await setup({ views, now: () => now });
+    await waitFor(() => t.state.getState().trailers?.ready === 2);
+    await t.settled();
+    t.env.views["home"] = view("home", [movie("kept", "b")]);
+    now += 13 * DAY;
+    t.sync.refresh();
+    await waitFor(() => t.catalog.getSection.mock.calls.length >= 8);
+    await t.settled();
+    expect(t.store.entries().size).toBe(2);
+    now += 2 * DAY;
+    t.sync.refresh();
+    await waitFor(() => t.store.entries().size === 1);
+    expect([...t.store.entries().keys()]).toEqual([t.keyOf({ lane: "jellyfin", ref: "kept" })]);
+  });
+
+  it("stays within the budget and does not swap equally important trailers", async () => {
+    // Real sizes: 100 kB each, room for three.
+    const budget = 0.0003;
+    const t = await setup({
+      views: {
+        home: view(
+          "home",
+          ids(8).map((id) => movie(id)),
+        ),
+      },
+      settings: { max_cache_gb: budget },
+      result: () => 100,
+    });
+    await waitFor(() => t.loads.length === 3);
+    await t.settled();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(t.loads).toEqual(["m0", "m1", "m2"]);
+    // A new first card is worth more than one further back.
+    t.env.views["home"] = view("home", [movie("n0"), movie("n1"), movie("n2"), movie("m0"), movie("m1")]);
+    t.sync.refresh();
+    await waitFor(() => t.loads.length === 6);
+    await t.settled();
+    const refs = [...t.store.entries().keys()].map((key) => key.split("-")[1]);
+    expect(refs.sort()).toEqual(["n0", "n1", "n2"]);
+    expect(t.store.totalBytes()).toBeLessThanOrEqual(budget * 1024 ** 3);
+  });
+
+  it("installs the tools first and resets sources that missed them", async () => {
+    const installed: (() => void)[] = [];
+    const tools = vi.fn(() => new Promise<boolean>((r) => installed.push(() => r(true))));
+    const t = await setup({ sync: { tools } });
+    await waitFor(() => installed.length === 1);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(t.loads).toEqual([]);
+    installed[0]?.();
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+  });
+});
+
+describe("TrailerResolver", () => {
+  const title = (extra: Partial<TrailerTitle> = {}): TrailerTitle => ({
+    id: "jf:1",
+    provider: "jellyfin",
+    name: "Film",
+    kind: "movie",
+    ref: "1",
+    accounts: ["a", "b"],
+    ...extra,
+  });
+  const setupResolver = (options: { youtube?: boolean; steam?: unknown; item?: unknown } = {}) => {
+    const credential = (id: string, trailers_enabled: boolean) => ({
+      account: { id, user_id: `user-${id}`, trailers_enabled },
+      token: `token-${id}`,
+      deviceId: `device-${id}`,
+    });
+    const client = {
+      getTrailerInfo: vi.fn(async () => options.item as never),
+      getLocalTrailers: vi.fn(async () => [{ Id: "local1" }]),
+      videoDownload: vi.fn((id: string, token: string) => ({ url: id, headers: { token } })),
+    };
+    const youtube = { candidates: [{ video_id: "aqz-KE-bpKQ" }], complete: true } as never;
+    const metadata = { videoTrailers: vi.fn(async () => youtube), gameTrailers: vi.fn(async () => youtube) };
+    const steamFetch = vi.fn(async () => Response.json(options.steam ?? {}));
+    const resolver = new TrailerResolver({
+      jellyfin: {
+        client,
+        accounts: { credentials: async () => [credential("a", false), credential("b", true)] as never },
+      },
+      metadata,
+      steam: new JsonClient({ name: "Steam", fetch: steamFetch as never, gapMs: 0, limitPauseMs: 1000 }),
+      youtube: options.youtube ?? true,
+      language: () => "de",
+      maxHeight: () => 1080,
+    });
+    return { resolver, client, metadata, steamFetch };
+  };
+
+  it("prefers local files and asks with an account that wants trailers", async () => {
+    const t = setupResolver({
+      item: {
+        Id: "1",
+        LocalTrailerCount: 1,
+        ProviderIds: { Tmdb: "603", Imdb: "tt0133093" },
+        RemoteTrailers: [{ Url: "https://youtu.be/aqz-KE-bpKQ" }, {}],
+      },
+    });
+    const { candidates, complete } = await t.resolver.resolve(title());
+    expect(candidates).toEqual([
+      { lane: "jellyfin", ref: "local1" },
+      { lane: "youtube", ref: "aqz-KE-bpKQ" },
+    ]);
+    expect(complete).toBe(true);
+    expect(t.client.getTrailerInfo).toHaveBeenCalledWith("1", "user-b", "token-b", "device-b");
+    expect(t.metadata.videoTrailers).toHaveBeenCalledWith({
+      kind: "movie",
+      tmdb: 603,
+      imdb: "tt0133093",
+      remote_trailers: [{ url: "https://youtu.be/aqz-KE-bpKQ" }],
+    });
+    const [local] = candidates;
+    const prepared = local ? t.resolver.prepare(local, title()) : null;
+    if (prepared?.lane !== "jellyfin") throw new Error("expected a Jellyfin candidate");
+    expect(await prepared.open(false)).toEqual({ url: "local1", headers: { token: "token-b" } });
+  });
+
+  it("does not call a result final when the server cannot be asked", async () => {
+    const t = setupResolver();
+    t.client.getTrailerInfo.mockRejectedValue(new Error("offline"));
+    expect(await t.resolver.resolve(title())).toEqual({ candidates: [], complete: false });
+  });
+
+  it("asks nobody about YouTube when it is off", async () => {
+    const t = setupResolver({ youtube: false, item: { Id: "1" } });
+    expect(await t.resolver.resolve(title())).toEqual({ candidates: [], complete: true });
+    expect(t.metadata.videoTrailers).not.toHaveBeenCalled();
+  });
+
+  it("takes games from the store, then from IGDB; shortcuts by name", async () => {
+    const hls_h264 = "https://video.akamai.steamstatic.com/store_trailers/1/hls_264_master.m3u8";
+    const steam = { "620": { data: { movies: [{ id: 7, name: "Launch Trailer", hls_h264, highlight: true }] } } };
+    const game = title({ provider: "steam", kind: "game", ref: "620", name: "Portal 2" });
+    const store = setupResolver({ steam });
+    expect(await store.resolver.resolve(game)).toEqual({
+      candidates: [{ lane: "steam", ref: "7", url: hls_h264 }],
+      complete: true,
+    });
+    expect(store.metadata.gameTrailers).not.toHaveBeenCalled();
+
+    const empty = setupResolver();
+    expect((await empty.resolver.resolve(game)).candidates).toEqual([{ lane: "youtube", ref: "aqz-KE-bpKQ" }]);
+    expect(empty.metadata.gameTrailers).toHaveBeenCalledWith({ steam_appid: 620 });
+    await empty.resolver.resolve({ ...game, ref: "3000000000" });
+    expect(empty.metadata.gameTrailers).toHaveBeenLastCalledWith({ name: "Portal 2" });
+    expect(empty.steamFetch).toHaveBeenCalledOnce();
+  });
+});
+
+describe("createTrailerIntegration", () => {
+  it("connects everything, reacts to the settings and stops cleanly", async () => {
+    const settings = new SettingsStore({ file: path.join(dir, "settings.json") });
+    const state = new StateStore();
+    const fetchMock = vi.fn(async () => Response.json({}));
+    const getDisplayTopology = vi.fn(async () => ({ supported: true, adapters: [], displays: [], decoders: [] }));
+    const trailers = createTrailerIntegration({
+      config: trailersSchema.parse({}),
+      metadata: metadataSchema.parse({}),
+      settings,
+      state,
+      catalog: new CatalogService(),
+      jellyfin: { client: {} as never, accounts: { credentials: async () => [] } as never },
+      activity: new ActivityTracker(),
+      helper: { getDisplayTopology },
+      dirs: { trailers: path.join(dir, "t"), ytDlp: path.join(dir, "y"), tools: path.join(dir, "tools") },
+      installDir: dir,
+      secret: async () => null,
+      platform: "linux",
+      fetch: fetchMock as never,
+    });
+    cleanup.push(() => trailers.stop());
+    await trailers.start();
+    expect(trailers.summary()).toMatchObject({ phase: "idle", ready: 0, youtube: "closed", tools: null });
+    // A change of the settings does not wait for the delay after the start.
+    await settings.patch({ trailers: { enabled: false } });
+    await waitFor(() => state.getState().trailers?.phase === "disabled", 5000);
+    await settings.patch({ trailers: { enabled: true } });
+    await waitFor(() => getDisplayTopology.mock.calls.length > 0, 5000);
+    await trailers.stop();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("trailer settings", () => {
+  const load = async (trailers: Record<string, unknown>) => {
+    const file = path.join(dir, "settings.json");
+    writeFileSync(file, JSON.stringify({ schema_version: 1, trailers }));
+    const store = new SettingsStore({ file });
+    expect(await store.load()).toEqual([]);
+    return store.get().trailers;
+  };
+
+  it("replaces defaults saved before there were trailers, but nothing somebody chose", async () => {
+    const saved = { max_height: 1080, max_cache_gb: 5, retention_days: 30 };
+    const defaults = { max_height: 2160, max_cache_gb: 50, retention_days: 14, min_free_gb: 100 };
+    expect(await load(saved)).toMatchObject(defaults);
+    expect(await load({ ...saved, max_cache_gb: 80 })).toMatchObject({ ...defaults, max_cache_gb: 80 });
+    expect(await load({ ...saved, min_free_gb: 100 })).toMatchObject({ ...defaults, ...saved });
+  });
+});

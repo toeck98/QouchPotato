@@ -269,23 +269,29 @@
           "type": "boolean"
         },
         "max_cache_gb": {
-          "default": 5,
+          "default": 50,
           "maximum": 1000,
           "minimum": 0.5,
           "type": "number"
         },
         "max_height": {
-          "default": 1080,
+          "default": 2160,
           "maximum": 2160,
           "minimum": 144,
           "type": "integer"
+        },
+        "min_free_gb": {
+          "default": 100,
+          "maximum": 2000,
+          "minimum": 1,
+          "type": "number"
         },
         "pause_on_vpn": {
           "default": true,
           "type": "boolean"
         },
         "retention_days": {
-          "default": 30,
+          "default": 14,
           "maximum": 365,
           "minimum": 1,
           "type": "integer"
@@ -300,6 +306,7 @@
         "cache_enabled",
         "max_height",
         "max_cache_gb",
+        "min_free_gb",
         "retention_days",
         "start_muted",
         "debounce_ms",

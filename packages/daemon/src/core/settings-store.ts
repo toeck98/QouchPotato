@@ -49,6 +49,18 @@ export {
 export const SETTINGS_FILE_NAME = "settings.json";
 export const DEFAULT_SETTINGS_DEBOUNCE_MS = 500;
 
+/**
+ * Files written before trailers existed contain the defaults of that time (they are saved as a whole). Nobody chose
+ * them, so today's defaults apply. `min_free_gb` came with the feature: its absence marks such a file.
+ */
+function withoutUnusedTrailerDefaults(data: Record<string, unknown>): Record<string, unknown> {
+  const trailers = data["trailers"];
+  if (typeof trailers !== "object" || trailers === null || "min_free_gb" in trailers) return data;
+  const old: Record<string, unknown> = { max_height: 1080, max_cache_gb: 5, retention_days: 30 };
+  const kept = Object.entries(trailers).filter(([key, value]) => !(key in old && old[key] === value));
+  return { ...data, trailers: Object.fromEntries(kept) };
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -253,7 +265,7 @@ export class SettingsStore {
       warnings.push(`${this.file}: ${(e as Error).message}; using defaults`);
       return warnings;
     }
-    const data = deepMerge(this.defaults, migrated.data) as Record<string, unknown>;
+    const data = deepMerge(this.defaults, withoutUnusedTrailerDefaults(migrated.data)) as Record<string, unknown>;
     const parsed = settingsSchema.safeParse(data);
     let next: Settings;
     if (parsed.success) {
