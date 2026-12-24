@@ -23,6 +23,7 @@ import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
 import type { PlayHandler } from "./HeroInfo";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
+import { ProfilePickerOverlay } from "./ProfilePickerOverlay";
 import { QuickSettingsDrawer } from "./QuickSettingsDrawer";
 import { SectionPage } from "./SectionPage";
 import { SettingsPage, type SettingsTab } from "./SettingsPage";
@@ -186,6 +187,7 @@ export default function App() {
     onUiCommand: (command) => {
       if (command === "toggle_vpn_overlay") togglePanel("vpn");
       else if (command === "PREVIEW_RELEASE") releasePreviews();
+      else if (command === "open_jellyfin_profile_picker") openPicker();
     },
   });
   const { state, connected, client } = daemon;
@@ -196,6 +198,7 @@ export default function App() {
   const { page, overlay, navigate, open, back, setRoot } = router;
   const [panel, setPanel] = useState<Panel | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [message, setMessage] = useState<PlayMessage | null>(null);
 
   useGamepadNavigation(true);
@@ -221,8 +224,8 @@ export default function App() {
   }, [loaded, ui.default_section, setRoot]);
 
   // Latest values for the global key handler and the stable callbacks below.
-  const live = useRef({ state, daemon, panel, pairOpen, page, overlay, updates });
-  live.current = { state, daemon, panel, pairOpen, page, overlay, updates };
+  const live = useRef({ state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates });
+  live.current = { state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates };
 
   // Leaving a page with its own update state: re-read it so the banner reflects a check / install done there.
   const previousPage = useRef(page.name);
@@ -239,7 +242,7 @@ export default function App() {
   /** Focused again when the open panel (and everything opened from it) is closed. */
   const panelReturn = useRef<string>("TILE_YOUTUBE");
   const showPanel = (next: Panel): void => {
-    if (live.current.pairOpen) return;
+    if (live.current.pairOpen || live.current.pickerOpen) return;
     if (live.current.panel === null) {
       // The VPN pill is the home of the VPN drawer, no matter how it was opened.
       const pill = next === "vpn" && !live.current.overlay && doesFocusableExist("BTN_VPN");
@@ -264,6 +267,21 @@ export default function App() {
   const closePair = (): void => {
     setPairOpen(false);
     focusLater(pairReturn.current, fallbackKey());
+  };
+
+  /** „Wer schaut?“: replaces an open panel; closing returns to where that was opened from. */
+  const pickerReturn = useRef<string>("TILE_JELLYFIN");
+  const openPicker = (): void => {
+    const { pickerOpen: already, panel: openPanel, pairOpen: pairing } = live.current;
+    if (already) return;
+    pickerReturn.current = pairing ? pairReturn.current : openPanel ? panelReturn.current : getCurrentFocusKey();
+    setPanel(null);
+    setPairOpen(false);
+    setPickerOpen(true);
+  };
+  const closePicker = (): void => {
+    setPickerOpen(false);
+    focusLater(pickerReturn.current, fallbackKey());
   };
 
   const goBack = (): boolean => {
@@ -312,8 +330,8 @@ export default function App() {
   const openDetails = useCallback((item: CatalogItem) => open({ name: "details", item }), [open]);
   /** PLAY_PAUSE / gamepad X: starts the item on screen; `false` if there is none. */
   const playCurrent = (): boolean => {
-    const { overlay: top, panel: openPanel, pairOpen: pairing } = live.current;
-    if (openPanel || pairing || (top && top.name !== "details")) return false;
+    const { overlay: top, panel: openPanel, pairOpen: pairing, pickerOpen: picking } = live.current;
+    if (openPanel || pairing || picking || (top && top.name !== "details")) return false;
     const item = top ? top.item : /^(CARD_|HERO)/.test(getCurrentFocusKey()) ? focusedItem.current : null;
     if (!item) return false;
     const action = primaryAction(item);
@@ -331,8 +349,14 @@ export default function App() {
     [navigate],
   );
   const launchApp = useCallback((app: LaunchableApp) => live.current.daemon.launchApp(app), []);
+  /** The Jellyfin tile asks who is watching when there is a choice (the F3 / green key: the daemon decides). */
+  const launchTile = useCallback((app: LaunchableApp) => {
+    const accounts = live.current.state?.profiles?.jellyfin_accounts ?? [];
+    if (app === "jellyfin" && accounts.length > 1) handlersRef.current.openPicker();
+    else live.current.daemon.launchApp(app);
+  }, []);
 
-  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent };
+  const handlers = { togglePanel, closePanel, closePair, goBack, playCurrent, openPicker };
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const toggleQuickSettings = useCallback(() => handlersRef.current.togglePanel("quick"), []);
@@ -340,6 +364,8 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const h = handlersRef.current;
+      // The profile picker handles its own keys; nothing behind it reacts.
+      if (live.current.pickerOpen) return;
       switch (e.key) {
         case "F1":
           e.preventDefault();
@@ -413,7 +439,7 @@ export default function App() {
             section={page.name}
             client={client}
             activeApp={state?.active_app}
-            onLaunchApp={launchApp}
+            onLaunchApp={launchTile}
             onPlay={play}
             onDetails={openDetails}
             onOpenSettings={openSettings}
@@ -481,6 +507,14 @@ export default function App() {
           />
         )}
         {pairOpen && <PairPhoneOverlay daemon={daemon} onClose={closePair} />}
+        {pickerOpen && (
+          <ProfilePickerOverlay
+            accounts={state?.profiles?.jellyfin_accounts ?? []}
+            activeId={state?.profiles?.jellyfin_active ?? null}
+            client={client}
+            onClose={closePicker}
+          />
+        )}
 
         {/* REST/WebSocket errors and answers of the daemon to „Abspielen“ */}
         {banner && <Banner message={banner} />}

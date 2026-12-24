@@ -446,7 +446,7 @@ describe("Configurable CORS origins", () => {
 describe("Server → UI commands (UI_COMMAND)", () => {
   it("broadcastUiCommand pushes { type: UI_COMMAND } to every open client and returns the count", async () => {
     const { api } = makeServer();
-    expect(UI_COMMANDS).toEqual(["toggle_vpn_overlay", "PREVIEW_RELEASE"]);
+    expect(UI_COMMANDS).toEqual(["toggle_vpn_overlay", "PREVIEW_RELEASE", "open_jellyfin_profile_picker"]);
     expect(api.broadcastUiCommand("toggle_vpn_overlay")).toBe(0); // no clients yet: no-op
     const a = await handshake(api);
     const b = await handshake(api);

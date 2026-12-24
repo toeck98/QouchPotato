@@ -1735,7 +1735,8 @@
             "command": {
               "enum": [
                 "toggle_vpn_overlay",
-                "PREVIEW_RELEASE"
+                "PREVIEW_RELEASE",
+                "open_jellyfin_profile_picker"
               ],
               "type": "string"
             },

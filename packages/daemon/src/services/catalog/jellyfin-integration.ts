@@ -11,12 +11,11 @@ import {
   type JellyfinTimers,
 } from "./jellyfin-account-manager.js";
 import { JellyfinClient, parseServerUrl } from "./jellyfin-client.js";
+import { type JellyfinPlayerRouterOptions, JellyfinPlayerRouter, type JmpApps } from "./jellyfin-player-router.js";
 import { JELLYFIN_IMAGE_PROVIDER, JellyfinProvider, type JellyfinPlayHandler } from "./jellyfin-provider.js";
 import { QpJellyfinPlayer, type QpJellyfinPlayerOptions } from "./qp-jellyfin-player.js";
 
-/** Wires client, accounts and catalog provider, and follows changes of the settings. */
-
-export const JMP_PENDING_MESSAGE = "Jellyfin Media Player remote play arrives in a later update";
+/** Wires client, accounts, catalog provider and players, and follows changes of the settings. */
 
 export interface JellyfinIntegrationOptions {
   config: JellyfinConfig;
@@ -36,8 +35,13 @@ export interface JellyfinIntegrationOptions {
   now?: () => number;
   /** Replaces the built-in player routing (tests). */
   playHandler?: JellyfinPlayHandler;
-  /** Enables the built-in mpv player (`player: auto | qp_mpv`). */
-  player?: Pick<QpJellyfinPlayerOptions, "host" | "apps" | "nextEpisode" | "setTimeout" | "clearTimeout">;
+  /** Enables playback: the built-in mpv player and Jellyfin Media Player. */
+  player?: Pick<QpJellyfinPlayerOptions, "host" | "nextEpisode" | "setTimeout" | "clearTimeout"> & {
+    apps: JmpApps;
+    /** Holds the per-account JMP profile directories. */
+    dataDir: string;
+    jmp?: Pick<JellyfinPlayerRouterOptions, "profileArgs" | "setTimeout" | "now">;
+  };
   onSessions?: () => void;
   onToken?: (token: string) => void;
   log?: { warn(message: string): void };
@@ -48,6 +52,8 @@ export interface JellyfinIntegration {
   provider: JellyfinProvider;
   /** `null` without {@link JellyfinIntegrationOptions.player}. */
   player: QpJellyfinPlayer | null;
+  /** E7 routing and app start; `null` without {@link JellyfinIntegrationOptions.player}. */
+  router: JellyfinPlayerRouter | null;
   start(): void;
   stop(): void;
 }
@@ -95,17 +101,28 @@ export function createJellyfinIntegration(options: JellyfinIntegrationOptions): 
         ...(log ? { log } : {}),
       })
     : null;
-  /** The launcher's choice wins over the YAML one; `auto` uses the built-in player. */
-  const useBuiltInPlayer = (): boolean => {
-    const mode = settings.get().jellyfin.player_mode;
-    return mode === "mpv" || (mode === "auto" && config.player !== "jmp_remote");
-  };
+  const router =
+    options.player && player
+      ? new JellyfinPlayerRouter({
+          ...options.player.jmp,
+          accounts,
+          client,
+          qp: player,
+          apps: options.player.apps,
+          dataDir: options.player.dataDir,
+          config,
+          // The launcher's choice wins over the YAML one.
+          preference: () => {
+            const mode = settings.get().jellyfin.player_mode;
+            if (mode === "mpv") return "qp_mpv";
+            return mode === "jmp" ? "jmp_remote" : config.player;
+          },
+          language: () => settings.get().ui.language,
+          ...(log ? { log } : {}),
+        })
+      : null;
   const playHandler: JellyfinPlayHandler | undefined =
-    options.playHandler ??
-    (player
-      ? async (request) =>
-          useBuiltInPlayer() ? player.play(request) : { ok: true, started: false, message: JMP_PENDING_MESSAGE }
-      : undefined);
+    options.playHandler ?? (router ? (request) => router.play(request) : undefined);
   const provider = new JellyfinProvider({
     accounts,
     client,
@@ -149,6 +166,7 @@ export function createJellyfinIntegration(options: JellyfinIntegrationOptions): 
     accounts,
     provider,
     player,
+    router,
     start() {
       accounts.start();
       unsubscribe ??= settings.subscribe(sync);
@@ -157,6 +175,7 @@ export function createJellyfinIntegration(options: JellyfinIntegrationOptions): 
     stop() {
       unsubscribe?.();
       unsubscribe = null;
+      router?.dispose();
       accounts.stop();
     },
   };

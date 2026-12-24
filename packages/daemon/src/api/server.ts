@@ -349,6 +349,8 @@ export interface DaemonApiDeps {
   catalog?: CatalogService;
   /** `/api/v1/jellyfin/profiles*` and `jellyfin.set_active_profile` (absent: 503 `jellyfin_unavailable`). */
   jellyfin?: ApiJellyfin;
+  /** `POST /api/v1/jellyfin/app-launch`: PIN check, then JMP for that account (absent: 503). */
+  jellyfinApp?: { launchApp(accountId: string, pin?: string): Promise<AppLaunchResult> };
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
@@ -525,6 +527,9 @@ const jellyfinPatchBodySchema = z
   .strict();
 const jellyfinActiveBodySchema = z
   .object({ id: z.string().min(1).max(128), pin: z.string().max(16).optional() })
+  .strict();
+const jellyfinAppLaunchBodySchema = z
+  .object({ account_id: z.string().min(1).max(128), pin: z.string().max(16).optional() })
   .strict();
 const jellyfinIdParamsSchema = z.object({ id: z.string().min(1).max(128) });
 const jellyfinSessionParamsSchema = z.object({ sessionId: z.string().min(1).max(64) });
@@ -1282,7 +1287,11 @@ export class DaemonApiServer {
 
   // ---- shared actions (REST + WebSocket) -----------------------------------
 
-  private launchApp({ app, params }: z.output<typeof launchBodySchema>): Promise<AppLaunchResult> {
+  private launchApp({ app, params }: z.output<typeof launchBodySchema>, role: DeviceRole): Promise<AppLaunchResult> {
+    // Extra command-line arguments reach a process on the appliance: paired devices may not choose them.
+    if (params?.extra_args !== undefined && role !== "master") {
+      throw new ApiError(403, "forbidden", `Role "${role}" may not pass extra_args`);
+    }
     // Without params the call stays exactly `launch(app)`.
     return params ? this.deps.apps.launch(app, params as AppLaunchParams) : this.deps.apps.launch(app);
   }
@@ -1623,7 +1632,8 @@ export class DaemonApiServer {
     app.get("/api/v1/capabilities", async (req) => this.resolveCapabilities(req.socket.localAddress));
 
     app.post("/api/v1/apps/launch", async (req) => {
-      return { ok: true, result: await this.launchApp(parse(launchBodySchema, req.body)) };
+      const body = parse(launchBodySchema, req.body);
+      return { ok: true, result: await this.launchApp(body, req.auth?.role ?? "device") };
     });
 
     app.get("/api/v1/player/tracks", async () => ({
@@ -1826,6 +1836,13 @@ export class DaemonApiServer {
     app.post(`${base}/active`, limited("input"), async (req) => {
       const { id, pin } = parse(jellyfinActiveBodySchema, req.body);
       return { ok: true, profiles: await this.requireJellyfin().setActiveProfile(id, pin) };
+    });
+
+    app.post("/api/v1/jellyfin/app-launch", limited("input"), async (req) => {
+      const { account_id, pin } = parse(jellyfinAppLaunchBodySchema, req.body);
+      const jellyfinApp = this.deps.jellyfinApp;
+      if (!jellyfinApp) throw new ApiError(503, "jellyfin_unavailable", "Jellyfin is not available");
+      return { ok: true, result: await jellyfinApp.launchApp(account_id, pin) };
     });
   }
 
@@ -2111,7 +2128,7 @@ export class DaemonApiServer {
           this.sendText(msg.payload.text, msg.payload.submit ?? false);
           break;
         case "LAUNCH_APP":
-          await this.launchApp(msg.payload);
+          await this.launchApp(msg.payload, client.auth.role);
           break;
         case "VPN_ACTION":
           await this.vpnAction(msg.payload.action, msg.payload.country);
@@ -2245,7 +2262,7 @@ export class DaemonApiServer {
         parse(emptyParamsSchema, p, "params");
         return this.resolveCapabilities(client.localAddress);
       case "apps.launch":
-        return this.launchApp(parse(launchBodySchema, p, "params"));
+        return this.launchApp(parse(launchBodySchema, p, "params"), client.auth.role);
       case "input.key": {
         const { key, target } = parse(keyBodySchema, p, "params");
         this.keyAction(key, target);

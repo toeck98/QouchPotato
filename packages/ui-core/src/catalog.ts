@@ -114,8 +114,14 @@ export function playCatalogItem(options: PlayCatalogItemOptions): Promise<Catalo
     ...(resume !== undefined ? { resume } : {}),
     ...(profile !== undefined ? { profile } : {}),
   };
-  return client.http.post<CatalogPlayResult>(`${CATALOG_PATH}/play`, body, signal ? { signal } : {});
+  return client.http.post<CatalogPlayResult>(`${CATALOG_PATH}/play`, body, {
+    timeoutMs: PLAY_TIMEOUT_MS,
+    ...(signal ? { signal } : {}),
+  });
 }
+
+/** Starting Jellyfin Media Player and waiting for its session takes longer than an ordinary request. */
+export const PLAY_TIMEOUT_MS = 40_000;
 
 // ---------------------------------------------------------------------------
 // Hooks
