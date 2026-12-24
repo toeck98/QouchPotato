@@ -68,6 +68,9 @@
       },
       "trailer_cache_budget": {
         "default": "mdi:harddisk"
+      },
+      "ambient_tv_standby": {
+        "default": "mdi:television-off"
       }
     },
     "remote": {
@@ -87,6 +90,9 @@
       },
       "jellyfin_profile": {
         "default": "mdi:account-switch"
+      },
+      "ambient_light": {
+        "default": "mdi:led-strip-variant"
       }
     },
     "sensor": {
@@ -121,6 +127,9 @@
       },
       "auto_update": {
         "default": "mdi:update"
+      },
+      "ambient_enabled": {
+        "default": "mdi:image-multiple"
       }
     },
     "update": {

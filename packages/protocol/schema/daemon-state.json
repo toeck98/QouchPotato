@@ -26,6 +26,47 @@
       ],
       "type": "object"
     },
+    "ambient": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "inhibited_by": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "idle",
+                "manual"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "active",
+        "reason",
+        "since",
+        "inhibited_by"
+      ],
+      "type": "object"
+    },
     "ambilight": {
       "additionalProperties": false,
       "properties": {

@@ -150,6 +150,9 @@ export const REQUEST_METHODS = [
   "ambilight.set",
   "media.transport",
   "activity.set_manual_inhibitor",
+  /** Both without params: the screensaver. */
+  "ambient.start",
+  "ambient.stop",
   "system.power",
   /** PR 15 self-update: all three are strictly parameterless (`params` absent or `{}`). */
   "updates.check",

@@ -116,7 +116,16 @@ export type WsTopic = (typeof WS_TOPICS)[number];
 export const DEFAULT_WS_TOPICS: readonly WsTopic[] = ["state", "events"];
 
 /** Well-known `CapabilitiesResponse.features` flags (the record accepts further boolean flags). */
-export const FEATURE_FLAGS = ["pairing", "self_update", "broker", "trailers", "immich", "ytmusic", "twitch"] as const;
+export const FEATURE_FLAGS = [
+  "pairing",
+  "self_update",
+  "broker",
+  "trailers",
+  "immich",
+  "ambient",
+  "ytmusic",
+  "twitch",
+] as const;
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
 
 /**

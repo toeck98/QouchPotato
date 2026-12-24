@@ -1,6 +1,7 @@
 import type {
   ActivityState,
   GamingState,
+  AmbientState,
   PreviewState,
   ProfilesState,
   SteamAccountSummary,
@@ -267,8 +268,13 @@ export class StateStore {
     return this.setOptionalBlock("preview", value);
   }
 
+  /** Replaces the state of the screensaver (`state.ambient`). */
+  setAmbient(value: AmbientState): StateDiff | null {
+    return this.setOptionalBlock("ambient", value);
+  }
+
   private setOptionalBlock<
-    K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch" | "trailers" | "preview",
+    K extends "updates" | "activity" | "profiles" | "gaming" | "steam_switch" | "trailers" | "preview" | "ambient",
   >(key: K, value: Exclude<SystemState[K], undefined>): StateDiff | null {
     if (valuesEqual(this.state[key], value)) return null;
     const previous = this.state;

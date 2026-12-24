@@ -40,6 +40,9 @@
         "type": "boolean"
       },
       "properties": {
+        "ambient": {
+          "type": "boolean"
+        },
         "broker": {
           "type": "boolean"
         },
@@ -68,6 +71,7 @@
         "broker",
         "trailers",
         "immich",
+        "ambient",
         "ytmusic",
         "twitch"
       ],

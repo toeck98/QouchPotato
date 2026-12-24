@@ -47,7 +47,7 @@ SENSORS: Final = (
     ),
     QouchPotatoBinarySensorDescription(
         key="ambient_active",
-        # Off until a daemon reports the ambient mode.
+        # Off with a daemon that does not know the ambient mode.
         value=lambda runtime: runtime.block("ambient").get("active") is True,
     ),
 )

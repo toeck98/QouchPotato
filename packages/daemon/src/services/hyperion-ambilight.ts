@@ -191,6 +191,9 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
   private polling = false;
   private disposed = false;
   private saved: SavedLighting | null = null;
+  /** Lighting to go back to after {@link borrow}. */
+  private borrowed: SavedLighting | null = null;
+  private givingBack: Promise<unknown> = Promise.resolve();
   private lastMedia: MediaPlaybackState;
   private lastApp: AppId;
   private cleanups: (() => void)[] = [];
@@ -390,8 +393,48 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     return this.refreshStatus();
   }
 
+  /**
+   * Changes the light for a while. Light that is off stays off: somebody wanted it that way. {@link giveBack}
+   * restores what was there before the first call.
+   */
+  async borrow(mode: AmbilightMode, options: ModeOptions = {}): Promise<void> {
+    const current = this.state.getState().ambilight;
+    if (!this.cfg.enabled || this.disposed || !current.reachable) return;
+    if (!this.borrowed && !current.enabled) return;
+    this.borrowed ??= this.currentLighting();
+    await this.setMode(mode, options);
+  }
+
+  async giveBack(): Promise<void> {
+    const { borrowed } = this;
+    this.borrowed = null;
+    if (!borrowed) return;
+    const done = this.restore(borrowed);
+    this.givingBack = done.catch(() => {});
+    await done;
+  }
+
+  private currentLighting(): SavedLighting {
+    const { mode, active_effect, color_rgb } = this.state.getState().ambilight;
+    return { mode, effect: active_effect, color: color_rgb ? ([...color_rgb] as unknown as RgbColor) : null };
+  }
+
+  private async restore(saved: SavedLighting | null): Promise<void> {
+    // An effect whose name Hyperion did not report cannot be restarted: fall back to plain "LEDs on".
+    if (saved && saved.mode !== "off" && (saved.mode !== "effect" || saved.effect)) {
+      await this.setMode(saved.mode, {
+        effect: saved.effect ?? undefined,
+        color_rgb: saved.color ?? undefined,
+      });
+    } else {
+      await this.setEnabled(true);
+    }
+  }
+
   /** Central entry for REST / WebSocket / MQTT (`POST /api/v1/ambilight/state`). */
   async applyState(patch: AmbilightPatch): Promise<AmbilightState | null> {
+    // The command that ended the screensaver wins over the light it brings back.
+    await this.givingBack;
     if (patch.brightness !== undefined) validateBrightness(patch.brightness);
     if (patch.color_rgb !== undefined) validateRgb(patch.color_rgb);
     if (patch.mode === "effect" && !(patch.effect ?? "").trim()) {
@@ -423,13 +466,9 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
   async handleTvStandby(): Promise<boolean> {
     if (!this.autoSync("off_on_tv_standby")) return false;
     const a = this.state.getState().ambilight;
-    if (a.enabled) {
-      this.saved = {
-        mode: a.mode,
-        effect: a.active_effect,
-        color: a.color_rgb ? ([...a.color_rgb] as unknown as RgbColor) : null,
-      };
-    }
+    if (this.borrowed) this.saved = this.borrowed;
+    else if (a.enabled) this.saved = this.currentLighting();
+    this.borrowed = null;
     await this.setEnabled(false);
     return true;
   }
@@ -439,15 +478,7 @@ export class HyperionAmbilightService extends EventEmitter<HyperionEvents> {
     if (!this.autoSync("on_on_tv_wake")) return false;
     const saved = this.saved;
     this.saved = null;
-    // An effect whose name Hyperion did not report cannot be restarted: fall back to plain "LEDs on".
-    if (saved && saved.mode !== "off" && (saved.mode !== "effect" || saved.effect)) {
-      await this.setMode(saved.mode, {
-        effect: saved.effect ?? undefined,
-        color_rgb: saved.color ?? undefined,
-      });
-    } else {
-      await this.setEnabled(true);
-    }
+    await this.restore(saved);
     return true;
   }
 

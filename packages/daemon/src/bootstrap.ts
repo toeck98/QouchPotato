@@ -86,6 +86,7 @@ import {
   type WindowController,
 } from "./platform/win32-window.js";
 import { ActivityTracker, type ActivityTrackerOptions, type IdleSource } from "./services/activity-tracker.js";
+import { AmbientService, type AmbientServiceOptions } from "./services/ambient-service.js";
 import {
   AppManager,
   browserProfilesRootFor,
@@ -305,6 +306,8 @@ export interface CreateDaemonOptions {
   /** Jellyfin REST / WebSocket transports (tests). Simulate mode contacts no server unless a fetch is injected. */
   jellyfinFetch?: typeof fetch;
   jellyfinWebSocket?: JellyfinSocketConstructor | null;
+  /** Timers of the screensaver (tests). */
+  ambientOptions?: Pick<AmbientServiceOptions, "now" | "setInterval" | "clearInterval">;
   /** HTTP client for Immich. Default: none in simulate mode, else the global `fetch`. */
   immichFetch?: typeof fetch;
   /** Jellyfin Media Player remote play: profile argument, polling clock (tests). */
@@ -341,6 +344,7 @@ export type DaemonWinHelper = IdleSource &
       WinHelperClient,
       | "getCapabilities"
       | "launchBreakaway"
+      | "setExecutionState"
       | "getDisplayTopology"
       | "getAudioEndpoints"
       | "getSteamRunningAppId"
@@ -700,6 +704,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
 
   // ---- activity tracker (idle time + inhibitors) ------------------------------------
   let lastActivityWarning = "";
+  let ambientRef: AmbientService | null = null;
   const activity = new ActivityTracker({
     // A helper that stays broken fails every poll: say it once.
     onWarning: (m) => {
@@ -710,6 +715,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     // The launcher sees its own input; whatever comes from elsewhere brings its menu back.
     onActivity: (source) => {
       if (source !== "ui" && state.getState().preview?.phase === "cinema") apiRef?.broadcastUiCommand("UI_REVEAL");
+      ambientRef?.onActivity();
     },
     ...options.activityOptions,
     idleSource: winHelper,
@@ -891,6 +897,22 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     return { app, started: false, focused: false, pid: undefined };
   };
 
+  /**
+   * Same behaviour as POST /api/v1/system/power { action: "tv_standby" }: put the TV to standby and switch the LEDs
+   * off right away (the CEC STANDBY echo that follows is a no-op for the saved lighting).
+   */
+  const tvStandby = async (): Promise<boolean> => {
+    const ok = cec.standbyTv();
+    if (ok) {
+      try {
+        await hyperion.handleTvStandby();
+      } catch (e) {
+        log.warn(`[hyperion] standby sync failed: ${errMsg(e)}`);
+      }
+    }
+    return ok;
+  };
+
   const mqtt = new HomeAssistantMqttService(config, {
     state,
     handlers: {
@@ -899,20 +921,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       disconnectVpn: () => (activity.recordActivity("mqtt"), vpn.disconnect()),
       applyAmbilight: (patch) => (activity.recordActivity("mqtt"), hyperion.applyState(patch)),
       sendKey: (key) => (activity.recordActivity("mqtt"), inputRouter.routeKey(key)),
-      // Same behaviour as POST /api/v1/system/power { action: "tv_standby" }: put the TV to standby and switch
-      // the LEDs off right away (the CEC STANDBY echo that follows is a no-op for the saved lighting).
-      tvStandby: async () => {
-        activity.recordActivity("mqtt");
-        const ok = cec.standbyTv();
-        if (ok) {
-          try {
-            await hyperion.handleTvStandby();
-          } catch (e) {
-            log.warn(`[hyperion] standby sync failed: ${errMsg(e)}`);
-          }
-        }
-        return ok;
-      },
+      tvStandby: () => (activity.recordActivity("mqtt"), tvStandby()),
       mediaTransport: (command) => (activity.recordActivity("mqtt"), media.sendTransport(command)),
     },
     ...(options.mqttClientFactory ? { clientFactory: options.mqttClientFactory } : {}),
@@ -973,6 +982,19 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     },
     log,
   });
+
+  const ambient = new AmbientService({
+    settings,
+    state,
+    activity,
+    hyperion,
+    helper: winHelper,
+    showLauncher: () => appManager.launch("launcher"),
+    tvStandby,
+    ...options.ambientOptions,
+    log,
+  });
+  ambientRef = ambient;
 
   const immichFetch = options.immichFetch ?? (simulate ? null : globalThis.fetch);
   const photos = new PhotoLibrary({
@@ -1054,6 +1076,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
       ...(trailers ? { trailers: trailers.api } : {}),
       ...(immichFetch ? { photos } : {}),
+      ambient,
       integrations: { mqtt_discovery: config.mqtt.enabled },
       wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
     },
@@ -1218,6 +1241,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         }
       };
       await step("updates", () => updates.stop());
+      // Gives the light behind the TV back while Hyperion is still connected.
+      await step("ambient", () => ambient.dispose());
       await step("activity", () => activity.stop());
       await step("hotkeys", () => hotkeyAdapter?.stop());
       await step("mdns", () => mdns.stop());
@@ -1310,6 +1335,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         jellyfin.start();
         await steam.start();
         photos.start();
+        ambient.start();
         const info = await api.start();
         await tls?.start();
         logApiToken();

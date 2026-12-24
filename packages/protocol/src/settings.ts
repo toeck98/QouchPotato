@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CATALOG_SECTIONS } from "./constants.js";
+import { PHOTO_MAX_ALBUMS, PHOTO_ORDERS } from "./photos.js";
 import type { DeepPartial } from "./type-utils.js";
 
 /**
@@ -110,13 +111,47 @@ export const immichSettingsSchema = z
   .object({
     enabled: z.boolean().default(false),
     server_url: serverUrl,
-    album_ids: z.array(z.string().trim().min(1).max(128)).max(200).default([]),
+    album_ids: z.array(z.string().trim().min(1).max(128)).max(PHOTO_MAX_ALBUMS).default([]),
     memories_enabled: z.boolean().default(true),
-    slide_duration_s: z.number().int().min(3).max(300).default(10),
-    idle_start_minutes: z.number().int().min(1).max(240).default(10),
-    max_duration_minutes: z.number().int().min(1).max(1440).default(60),
   })
   .strict();
+
+export const AMBIENT_TRANSITIONS = ["kenburns", "crossfade"] as const;
+export const AMBIENT_PORTRAIT_MODES = ["blur", "pair", "contain"] as const;
+/** `palette`: average colour of the photo. `keep`: the light stays as it is. */
+export const AMBIENT_LIGHT_MODES = ["grabber", "palette", "bias_light", "keep", "off"] as const;
+
+/** Screensaver of the launcher. */
+export const ambientSettingsSchema = z
+  .object({
+    /** Start by itself; by hand always works. */
+    enabled: z.boolean().default(true),
+    idle_start_minutes: z.number().int().min(1).max(240).default(10),
+    /** `false`: also over apps that are open but neither play anything nor are games. */
+    only_in_launcher: z.boolean().default(true),
+    /** Minutes of screensaver until the TV goes into standby; 0 = never. */
+    tv_standby_after_min: z.number().int().min(0).max(1440).default(120),
+    slide_duration_s: z.number().int().min(3).max(300).default(12),
+    transition: z.enum(AMBIENT_TRANSITIONS).default("kenburns"),
+    transition_ms: z.number().int().min(0).max(5000).default(1500),
+    /** Photos in portrait format: blurred background, two side by side, or black bars. */
+    portrait_mode: z.enum(AMBIENT_PORTRAIT_MODES).default("blur"),
+    order: z.enum(PHOTO_ORDERS).default("shuffle"),
+    overlays: z
+      .object({
+        clock: z.boolean().default(true),
+        date: z.boolean().default(true),
+        album: z.boolean().default(false),
+        location: z.boolean().default(true),
+        taken_at: z.boolean().default(true),
+        now_playing: z.boolean().default(true),
+      })
+      .strict()
+      .prefault({}),
+    ambilight: z.enum(AMBIENT_LIGHT_MODES).default("grabber"),
+  })
+  .strict();
+export type AmbientSettings = z.output<typeof ambientSettingsSchema>;
 
 export const musicSettingsSchema = z
   .object({
@@ -167,6 +202,7 @@ export const settingsSchema = z
     ui: uiSettingsSchema.prefault({}),
     jellyfin: jellyfinSettingsSchema.prefault({}),
     immich: immichSettingsSchema.prefault({}),
+    ambient: ambientSettingsSchema.prefault({}),
     music: musicSettingsSchema.prefault({}),
     trailers: trailerSettingsSchema.prefault({}),
     pairing: pairingSettingsSchema.prefault({}),

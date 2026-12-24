@@ -260,6 +260,7 @@ describe("GET /api/v1/capabilities", () => {
         broker: false,
         trailers: false,
         immich: false,
+        ambient: false,
         ytmusic: false,
         twitch: false,
       },

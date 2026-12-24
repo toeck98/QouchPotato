@@ -27,7 +27,7 @@ class QouchPotatoNumberDescription(NumberEntityDescription):
 NUMBERS: Final = (
     QouchPotatoNumberDescription(
         key="ambient_idle_timeout",
-        section="immich",
+        section="ambient",
         setting="idle_start_minutes",
         integer=True,
         device_class=NumberDeviceClass.DURATION,
@@ -35,6 +35,17 @@ NUMBERS: Final = (
         native_min_value=1,
         native_max_value=240,
         native_step=1,
+    ),
+    QouchPotatoNumberDescription(
+        key="ambient_tv_standby",
+        section="ambient",
+        setting="tv_standby_after_min",
+        integer=True,
+        device_class=NumberDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        native_min_value=0,
+        native_max_value=1440,
+        native_step=5,
     ),
     QouchPotatoNumberDescription(
         key="trailer_cache_budget",

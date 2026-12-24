@@ -16,6 +16,7 @@ LIGHT = "light.qouchpotato_ambilight"
 COUNTRY = "select.qouchpotato_vpn_country"
 MODE = "select.qouchpotato_ambilight_mode"
 EFFECT = "select.qouchpotato_ambilight_effect"
+AMBIENT_LIGHT = "select.qouchpotato_ambient_mode_light"
 EFFECTS = ["Knight rider", "Rainbow"]
 
 type Setup = Callable[[], Awaitable[FakeClient]]
@@ -215,3 +216,25 @@ async def test_ambilight_effect(hass: HomeAssistant, setup_integration: Setup) -
     assert client.requests == [
         ("ambilight.set", {"mode": "effect", "effect": "Knight rider"})
     ]
+
+
+# ---- light of the screensaver ------------------------------------------------
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_select_ambient_light(
+    hass: HomeAssistant, setup_integration: Setup
+) -> None:
+    client = await setup_integration()
+    assert get_state(hass, AMBIENT_LIGHT).state == "grabber"
+    await call_entity(hass, AMBIENT_LIGHT, "select_option", option="palette")
+    client.async_patch_settings.assert_awaited_once_with(
+        {"ambient": {"ambilight": "palette"}}
+    )
+
+    # An older daemon does not know the setting.
+    client.async_get_settings.return_value = {"updates": {"auto_install": False}}
+    client.disconnect()
+    client.connect()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert get_state(hass, AMBIENT_LIGHT).state == STATE_UNAVAILABLE

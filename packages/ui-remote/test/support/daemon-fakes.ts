@@ -18,6 +18,7 @@ export function makeCapabilities(patch: Partial<CapabilitiesResponse> = {}): Cap
       broker: false,
       trailers: false,
       immich: false,
+      ambient: false,
       ytmusic: false,
       twitch: false,
     },

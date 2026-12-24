@@ -60,3 +60,4 @@ export * from "./api/file-range.js";
 export * from "./api/server.js";
 export * from "./bootstrap.js";
 export * from "./services/activity-tracker.js";
+export * from "./services/ambient-service.js";
