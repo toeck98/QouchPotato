@@ -26,7 +26,7 @@
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
 
-    <Version>0.2.10</Version> <!-- x-release-please-version -->
+    <Version>0.2.12</Version> <!-- x-release-please-version -->
     <Company>QouchPotato</Company>
     <Product>QouchPotato Native Helpers</Product>
     <Copyright>Copyright (c) QouchPotato contributors. MIT License.</Copyright>
