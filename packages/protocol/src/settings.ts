@@ -165,7 +165,7 @@ export const musicSettingsSchema = z
   })
   .strict();
 
-/** Written by the login (`/api/v1/twitch/auth/device`); the tokens are in the secret store. */
+/** The account is written by the login (`/api/v1/twitch/auth/device`); the tokens are in the secret store. */
 export const twitchSettingsSchema = z
   .object({
     enabled: z.boolean().default(false),
@@ -176,6 +176,8 @@ export const twitchSettingsSchema = z
       .default(""),
     user_login: z.union([z.literal(""), twitchLoginSchema]).default(""),
     user_name: z.string().max(100).default(""),
+    /** The chat beside the stream. */
+    chat: z.boolean().default(true),
   })
   .strict();
 

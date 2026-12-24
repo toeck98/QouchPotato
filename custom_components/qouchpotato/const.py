@@ -44,6 +44,7 @@ APPS: Final = {
     "launcher": "Launcher",
     "youtube": "YouTube",
     "jellyfin": "Jellyfin",
+    "twitch": "Twitch",
     "steam": "Steam",
     "emulationstation": "EmulationStation",
 }

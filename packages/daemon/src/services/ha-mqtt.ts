@@ -465,6 +465,7 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
       launcher: "Launcher",
       youtube: "YouTube",
       jellyfin: "Jellyfin",
+      twitch: "Twitch",
       steam: "Steam",
       emulationstation: "EmulationStation",
       steam_game: "Steam",

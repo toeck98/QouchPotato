@@ -50,6 +50,7 @@ export * from "./services/music/simulated-music.js";
 export * from "./services/photos/immich-client.js";
 export * from "./services/catalog/twitch-provider.js";
 export * from "./services/twitch/twitch-client.js";
+export * from "./services/twitch/twitch-player.js";
 export * from "./services/twitch/twitch-service.js";
 export * from "./services/photos/photo-library.js";
 export * from "./services/trailers/steam-trailers.js";

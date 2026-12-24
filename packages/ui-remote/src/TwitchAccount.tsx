@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react";
-import { ExternalLink, Radio } from "lucide-react";
-import { type DaemonClient, TWITCH_CONSOLE_URL, useTwitch } from "@qouchpotato/ui-core";
-import { Btn, INPUT, Section } from "./ui";
+import { ChevronDown, ChevronUp, ExternalLink, MessageSquare, Radio } from "lucide-react";
+import { type DaemonClient, daemonErrorMessage, TWITCH_CONSOLE_URL, useTwitch } from "@qouchpotato/ui-core";
+import { Btn, INPUT, Section, SELECTED } from "./ui";
 
 const LINK = "flex items-center justify-center gap-2 rounded-2xl px-3 py-3 text-base font-semibold";
 
@@ -65,6 +65,42 @@ export function TwitchAccount({ client }: { client: DaemonClient }) {
       {error && (
         <p role="alert" className="mt-2 text-sm text-red-300">
           {error}
+        </p>
+      )}
+    </Section>
+  );
+}
+
+/** While Twitch is on the screen: other channels and the chat. */
+export function TwitchControls({ client }: { client: DaemonClient }) {
+  const { status, busy, error, setChat } = useTwitch(client);
+  const [refused, setRefused] = useState<string | null>(null);
+  const change = (action: "next" | "previous"): void => {
+    setRefused(null);
+    client.http.post("/api/v1/media/transport", { action }).catch((e: unknown) => setRefused(daemonErrorMessage(e)));
+  };
+  const message = refused ?? error;
+  return (
+    <Section title="Twitch" icon={<Radio className="h-4 w-4" aria-hidden="true" />}>
+      <div className="grid grid-cols-3 gap-2">
+        <Btn onPress={() => change("previous")} label="Vorheriger Kanal">
+          <ChevronDown className="h-5 w-5" /> Kanal
+        </Btn>
+        <Btn onPress={() => change("next")} label="Nächster Kanal">
+          <ChevronUp className="h-5 w-5" /> Kanal
+        </Btn>
+        <Btn
+          onPress={() => setChat(!status?.chat)}
+          disabled={busy || status?.chat === undefined}
+          pressed={status?.chat === true}
+          className={status?.chat ? SELECTED : ""}
+        >
+          <MessageSquare className="h-5 w-5" /> Chat
+        </Btn>
+      </div>
+      {message && (
+        <p role="alert" className="mt-2 text-sm text-red-300">
+          {message}
         </p>
       )}
     </Section>

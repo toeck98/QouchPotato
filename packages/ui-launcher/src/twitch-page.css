@@ -1,0 +1,51 @@
+html {
+  font-size: calc(100vw / 120);
+}
+body {
+  display: flex;
+  height: 100vh;
+  margin: 0;
+  overflow: hidden;
+  background: #05060a;
+  color: #fff;
+  font-family: system-ui, "Segoe UI", sans-serif;
+}
+main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+#video {
+  flex: 1;
+  min-height: 0;
+}
+/* Beside and below the video, never on top: Twitch does not start covered players. */
+#info:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  gap: 1.6rem;
+  padding: 1rem 2rem;
+  font-size: 1.6rem;
+  white-space: nowrap;
+}
+#info span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #cbd5e1;
+}
+#info small {
+  font-size: 1.2rem;
+  color: #94a3b8;
+}
+#message {
+  margin: 0;
+  padding: 1.4rem 2rem;
+  background: #4c1d95;
+  font-size: 1.8rem;
+}
+#chat {
+  width: 25vw;
+  border: 0;
+}

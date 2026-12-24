@@ -11,8 +11,9 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": daemon,
+      "/twitch/": daemon,
       "/ws": { target: daemon, ws: true },
     },
   },
-  build: { target: "es2022", outDir: "dist" },
+  build: { target: "es2022", outDir: "dist", rolldownOptions: { input: ["index.html", "twitch.html"] } },
 });

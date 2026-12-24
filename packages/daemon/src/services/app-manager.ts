@@ -152,11 +152,15 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
   launcher: "kiosk",
   youtube: "kiosk",
   jellyfin: "mpv",
+  twitch: "kiosk",
   steam: "exe",
   emulationstation: "exe",
   // A state set by the Steam game watcher, never a process of its own.
   steam_game: "exe",
 });
+
+/** Closed as soon as something else is on the screen: a live stream has nothing to come back to. */
+const CLOSED_ON_LEAVE: ReadonlySet<AppId> = new Set(["twitch"]);
 
 /** Opens a URI with the OS handler, without a shell (`explorer.exe <uri>` / `open` / `xdg-open`). */
 export function defaultUriCommand(uri: string, platform: NodeJS.Platform = process.platform): LaunchCommand {
@@ -223,6 +227,8 @@ export interface ForegroundClaim {
 /** Arguments the daemon itself builds (never taken from a request): paths may contain spaces and backslashes. */
 export interface TrustedLaunchOptions {
   trustedArgs?: readonly string[];
+  /** Start URL of a kiosk app. */
+  url?: string;
 }
 
 export interface ForegroundClaimOptions {
@@ -389,6 +395,7 @@ const DEFAULT_MATCHERS: Record<AppId, WindowMatcher> = {
   launcher: { className: "Chrome_WidgetWin_1", titleIncludes: "QouchPotato" },
   youtube: { className: "Chrome_WidgetWin_1", titleIncludes: "YouTube" },
   jellyfin: { titleIncludes: "Jellyfin" },
+  twitch: { className: "Chrome_WidgetWin_1", titleIncludes: "Twitch" },
   steam: { titleIncludes: ["Steam Big Picture", "Steam"] },
   emulationstation: { titleIncludes: ["ES-DE", "EmulationStation"] },
   steam_game: { titleIncludes: [] }, // matches no window
@@ -685,6 +692,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       this.focusGuard.setTarget(null);
       const handle = this.findWindowByMatcher(app);
       const focused = handle !== null && this.windows.setForegroundWindow(handle);
+      await this.closeOthers(app);
       return { app, started: true, focused, pid: proc.pid };
     });
   }
@@ -733,6 +741,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       this.claim = claim;
       this.focusGuard.setTarget(null);
       this.state.setActiveApp(app);
+      await this.closeOthers(app);
       const isCurrent = (): boolean => this.claim === claim;
       return {
         get active() {
@@ -950,8 +959,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     if (definition) {
       switch (definition.type) {
         case "kiosk": {
-          const profile = definition.profile ?? (app === "launcher" ? "launcher" : "youtube");
-          const url = params.url ?? this.defaultUrlOf(app, definition);
+          const profile = definition.profile ?? (app === "launcher" || app === "twitch" ? app : "youtube");
+          const url = trusted?.url ?? params.url ?? this.defaultUrlOf(app, definition);
           if (!url) throw new AppLaunchError("unsupported", `No URL configured for kiosk app ${app}`);
           const dir = this.prepareProfile(profile);
           const cmd = buildKioskCommand(this.browser(definition), url, dir, definition.args ?? []);
@@ -990,6 +999,11 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
         const cmd = buildJellyfinCommand(this.config);
         return { command: cmd.command, args: [...cmd.args, ...extra, ...(params.url ? [params.url] : [])] };
       }
+      case "twitch":
+        if (!trusted?.url) throw new AppLaunchError("unsupported", "Twitch needs a channel");
+        return buildKioskCommand(this.browser(), trusted.url, this.prepareProfile("twitch"), [
+          "--autoplay-policy=no-user-gesture-required",
+        ]);
       case "steam": {
         const cmd = buildSteamCommand(this.config);
         return { command: cmd.command, args: [...cmd.args, ...extra] };
@@ -1131,12 +1145,14 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
 
     const focused = await this.focusApp(app, entry);
     entry.launching = false;
-    if (this.opts.closeOthersOnSwitch) {
-      for (const other of [...this.running.keys()]) {
-        if (other !== app && other !== "launcher") await this.doStop(other);
-      }
-    }
+    await this.closeOthers(app, this.opts.closeOthersOnSwitch === true);
     return { app, started, focused, pid: entry.proc.pid };
+  }
+
+  private async closeOthers(app: AppId, all = false): Promise<void> {
+    for (const other of [...this.running.keys()]) {
+      if (other !== app && other !== "launcher" && (all || CLOSED_ON_LEAVE.has(other))) await this.doStop(other);
+    }
   }
 
   /** Stops a claimed player, tells the previous app it is being left and prepares the launch of `app`. */

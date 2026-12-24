@@ -14,6 +14,7 @@ const AUDIO_CLASS: Readonly<Record<AppId, "ui" | "exclusive" | "media" | "game">
   launcher: "ui",
   jellyfin: "exclusive",
   youtube: "media",
+  twitch: "media",
   steam: "game",
   steam_game: "game",
   emulationstation: "game",
@@ -30,8 +31,8 @@ export const PREVIEW_ENDED_MS = 3000;
 const isPreviewAudible = ({ active_app, preview }: DaemonState): boolean =>
   active_app === "launcher" && preview !== undefined && preview.phase !== "idle" && !preview.muted;
 
-/** Keys of a remote, as far as they mean music. */
-export type MediaKey = "play" | "pause" | "toggle" | "stop" | "next" | "previous";
+/** Keys of a remote for whatever is playing. */
+export type MediaKey = "play" | "pause" | "toggle" | "stop" | "next" | "previous" | "channel_up" | "channel_down";
 
 export interface AudioArbiterOptions {
   music: Pick<MusicService, "hold" | "release" | "transport" | "isComingBack">;
@@ -111,6 +112,7 @@ export class AudioArbiter implements AudioArbiterHook {
 
   /** `true`: the key was for the music. Only in the launcher, and only if there is something to control. */
   handleKey(key: MediaKey): boolean {
+    if (key === "channel_up" || key === "channel_down") return false;
     const { state, music, log } = this.options;
     const { active_app, music: playing } = state.getState();
     if (active_app !== "launcher" || !playing || playing.state === "idle") return false;

@@ -1,7 +1,8 @@
-import type { CatalogItem, CatalogPlayResult, DashboardRow } from "@qouchpotato/ui-core";
+import { type CatalogItem, type CatalogPlayResult, DaemonClient, type DashboardRow } from "@qouchpotato/ui-core";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
+import { TwitchControls } from "../src/TwitchAccount";
 import type { SystemState } from "../src/types";
 import { FakeWebSocket, flushAsync, installDaemonFakes, makeState } from "./support/daemon-fakes";
 
@@ -385,6 +386,24 @@ describe("Twitch", () => {
     await openLibrary("Konten");
     expect(screen.getByText("Anna_TV")).toBeInTheDocument();
     expect(screen.queryByLabelText("Client-ID")).toBeNull();
+  });
+
+  it("changes channel and chat while Twitch is on the screen", async () => {
+    let chat = true;
+    routes["GET /api/v1/twitch/auth"] = () => twitch({ state: "ready", chat });
+    routes["POST /api/v1/twitch/chat"] = () => {
+      chat = false;
+      return twitch({ state: "ready", chat });
+    };
+    routes["POST /api/v1/media/transport"] = () => ({ body: { ok: true } });
+    render(<TwitchControls client={new DaemonClient({ baseUrl: "http://htpc.local:8080", token: "t" })} />);
+    await press("Nächster Kanal");
+    await press("Vorheriger Kanal");
+    expect(posts("/media/transport")).toEqual([{ action: "next" }, { action: "previous" }]);
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
+    await press("Chat");
+    expect(posts("/twitch/chat")).toEqual([{ enabled: false }]);
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("lists live streams without the filter for Jellyfin accounts", async () => {

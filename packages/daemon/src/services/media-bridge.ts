@@ -688,13 +688,16 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
     );
     if (this.disposed) return { ...this.last };
 
-    // The built-in player (`mpv`, the daemon's own playback) wins, then Jellyfin (richest metadata, incl.
+    // What the daemon plays itself wins (`mpv`, `twitch`), then Jellyfin (richest metadata, incl.
     // series/artist); otherwise the first adapter with an active (playing/paused) snapshot in configuration order.
     const active = results.filter((r): r is { adapter: MediaTelemetryAdapter; snapshot: MediaTelemetrySnapshot } =>
       isActive(r.snapshot),
     );
     const winner =
-      active.find((r) => r.adapter.name === "mpv") ?? active.find((r) => r.adapter.name === "jellyfin") ?? active[0];
+      active.find((r) => r.adapter.name === "mpv") ??
+      active.find((r) => r.adapter.name === "twitch") ??
+      active.find((r) => r.adapter.name === "jellyfin") ??
+      active[0];
     this.activeAdapter = winner?.adapter ?? null;
     const next: MediaTelemetrySnapshot = winner
       ? { ...winner.snapshot, source: winner.snapshot.source ?? winner.adapter.name }

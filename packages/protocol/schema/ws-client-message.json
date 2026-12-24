@@ -246,6 +246,7 @@
                     "launcher",
                     "youtube",
                     "jellyfin",
+                    "twitch",
                     "steam",
                     "emulationstation",
                     "steam_game"
@@ -274,6 +275,7 @@
                         "launcher",
                         "youtube",
                         "jellyfin",
+                        "twitch",
                         "steam",
                         "emulationstation",
                         "steam_game"

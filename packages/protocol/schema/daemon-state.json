@@ -8,6 +8,7 @@
         "launcher",
         "youtube",
         "jellyfin",
+        "twitch",
         "steam",
         "emulationstation",
         "steam_game"
@@ -317,6 +318,7 @@
             "smtc",
             "jellyfin",
             "mpv",
+            "twitch",
             "ytmusic",
             "none"
           ],

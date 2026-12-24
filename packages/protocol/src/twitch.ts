@@ -15,6 +15,8 @@ export const twitchStatusSchema = z.object({
   /** Empty until an application was entered. */
   client_id: z.string(),
   user_name: z.string().nullable(),
+  /** The chat is shown beside the stream. Older daemons cannot play. */
+  chat: z.boolean().optional(),
   /** While `pending`: the code and the page of Twitch where it is entered. */
   login: z.object({ user_code: z.string(), verification_uri: z.string(), expires_at: z.string() }).nullable(),
   /** `message` is German and shown as it is. */
@@ -27,3 +29,7 @@ export type TwitchStatusResponse = z.output<typeof twitchStatusResponseSchema>;
 /** `POST /api/v1/twitch/auth/device`; without `client_id` the known application is used. */
 export const twitchLoginRequestSchema = z.object({ client_id: twitchClientIdSchema.optional() }).strict();
 export type TwitchLoginRequest = z.output<typeof twitchLoginRequestSchema>;
+
+/** `POST /api/v1/twitch/chat` */
+export const twitchChatRequestSchema = z.object({ enabled: z.boolean() }).strict();
+export type TwitchChatRequest = z.output<typeof twitchChatRequestSchema>;

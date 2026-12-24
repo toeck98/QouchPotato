@@ -13,7 +13,15 @@ export const SUPPORTED_PROTOCOL_VERSIONS = [1, PROTOCOL_VERSION] as const;
  * Values of `state.active_app`. `steam_game` is set by the daemon while a game started through Steam runs; it is a
  * state, not an app that can be launched.
  */
-export const APP_IDS = ["launcher", "youtube", "jellyfin", "steam", "emulationstation", "steam_game"] as const;
+export const APP_IDS = [
+  "launcher",
+  "youtube",
+  "jellyfin",
+  "twitch",
+  "steam",
+  "emulationstation",
+  "steam_game",
+] as const;
 export type AppId = (typeof APP_IDS)[number];
 
 export const REMOTE_KEYS = [
@@ -72,7 +80,7 @@ export const MEDIA_PLAYBACK_STATES = ["idle", "playing", "paused"] as const;
 export type MediaPlaybackState = (typeof MEDIA_PLAYBACK_STATES)[number];
 
 /** `state.media.source`: which backend supplies the mirrored playback (`none` while idle / unknown). */
-export const MEDIA_SOURCES = ["smtc", "jellyfin", "mpv", "ytmusic", "none"] as const;
+export const MEDIA_SOURCES = ["smtc", "jellyfin", "mpv", "twitch", "ytmusic", "none"] as const;
 export type MediaSource = (typeof MEDIA_SOURCES)[number];
 
 /** Actions of `POST /api/v1/media/transport` and the `media.transport` REQUEST. */

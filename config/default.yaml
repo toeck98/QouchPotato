@@ -328,6 +328,8 @@ mqtt:
 # Tastenbelegung (Bluetooth-HID und LG SIMPLINK CEC)
 # ---------------------------------------------------------------------------
 keymaps:
+  # Aktionen: ACTION_SWITCH_TO_LAUNCHER, ACTION_LAUNCH_YOUTUBE, ACTION_LAUNCH_JELLYFIN, ACTION_LAUNCH_TWITCH,
+  # ACTION_TOGGLE_AMBILIGHT, ACTION_TOGGLE_VPN_OVERLAY
   global_intercept_keys:
     VK_BROWSER_HOME: "ACTION_SWITCH_TO_LAUNCHER"
     VK_F12: "ACTION_SWITCH_TO_LAUNCHER"

@@ -190,6 +190,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "GET /api/v1/twitch/auth": "accounts.add",
   "POST /api/v1/twitch/auth/device": "accounts.add",
   "DELETE /api/v1/twitch/auth/device": "accounts.add",
+  "POST /api/v1/twitch/chat": "input",
   "POST /api/v1/steam/switch-account": "apps",
   "POST /api/v1/steam/switch-account/cancel": "apps",
 });
