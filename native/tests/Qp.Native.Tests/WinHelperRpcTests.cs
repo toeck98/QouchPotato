@@ -110,11 +110,15 @@ public sealed class WinHelperRpcTests
 
         var missing = await server.HandleLineAsync("{\"id\":1,\"method\":\"process.spawnInJob\"}");
         var wrongType = await server.HandleLineAsync("{\"id\":2,\"method\":\"process.spawnInJob\",\"params\":{\"executable\":42}}");
+        var noEndpoint = await server.HandleLineAsync("{\"id\":4,\"method\":\"audio.selectEndpoint\",\"params\":{\"id\":\"\"}}");
+        var tooLoud = await server.HandleLineAsync("{\"id\":5,\"method\":\"audio.selectEndpoint\",\"params\":{\"id\":\"x\",\"volume\":1.5}}");
         var noState = await server.HandleLineAsync("{\"id\":3,\"method\":\"power.setExecutionState\"}");
 
         Assert.Equal(RpcErrorCodes.InvalidParams, missing.Error?.Code);
         Assert.Equal(RpcErrorCodes.InvalidParams, wrongType.Error?.Code);
         Assert.Equal(RpcErrorCodes.InvalidParams, noState.Error?.Code);
+        Assert.Equal(RpcErrorCodes.InvalidParams, noEndpoint.Error?.Code);
+        Assert.Equal(RpcErrorCodes.InvalidParams, tooLoud.Error?.Code);
     }
 
     [Fact]
@@ -160,6 +164,24 @@ public sealed class WinHelperRpcTests
             Assert.False(providers.Idle.IsSupported);
             Assert.False(providers.Processes.IsSupported);
             Assert.False(providers.Idle.GetIdle().Supported);
+        }
+    }
+
+    /// <summary>Reads only: a test must not change the sound of the computer it runs on.</summary>
+    [Fact]
+    public void Audio_endpoints_are_read_from_windows()
+    {
+        using var providers = HelperProviders.CreateForCurrentPlatform();
+        var result = providers.Audio.GetEndpoints();
+
+        Assert.Equal(OperatingSystem.IsWindows(), result.Supported);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal("coreaudio", result.Source);
+            Assert.All(result.Endpoints, e => Assert.False(string.IsNullOrEmpty(e.Id)));
+            Assert.True(result.Endpoints.Count(e => e.IsDefault == true) <= 1);
+            var unknown = Assert.Throws<RpcException>(() => providers.Audio.Select(new AudioSelectRequest { Id = "none" }));
+            Assert.NotEqual(RpcErrorCodes.InternalError, unknown.Code);
         }
     }
 

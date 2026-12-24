@@ -704,7 +704,7 @@ export class Win32GlobalHotkeyAdapter extends EventEmitter<Win32HotkeyAdapterEve
 
 export type RouteSource = "remote_key" | "virtual_key" | "hotkey";
 
-export type RouteResult = { kind: "action"; action: GlobalAction } | { kind: "key"; vk: number };
+export type RouteResult = { kind: "action"; action: GlobalAction } | { kind: "key"; vk: number } | { kind: "media" };
 
 export interface InputRouterEvents {
   action: [action: GlobalAction, source: RouteSource];
@@ -714,13 +714,23 @@ export interface InputRouterOptions {
   injector: InputInjector;
   /** Optional hotkey listener whose actions are forwarded and whose map applies to `routeVirtualKey`. */
   hotkeys?: GlobalHotkeyListener;
+  /** `true`: the key was handled and is not pressed on this computer. */
+  onMediaKey?: (key: "toggle" | "stop" | "next" | "previous") => boolean;
   /** Overrides `DEFAULT_REMOTE_KEY_ACTIONS`. */
   keyActions?: Readonly<Partial<Record<RemoteKey, GlobalAction>>>;
 }
 
+const MEDIA_KEYS: Readonly<Partial<Record<RemoteKey, "toggle" | "stop" | "next" | "previous">>> = {
+  PLAY_PAUSE: "toggle",
+  STOP: "stop",
+  NEXT: "next",
+  PREV: "previous",
+};
+
 export class InputRouter extends EventEmitter<InputRouterEvents> {
   private readonly injector: InputInjector;
   private readonly hotkeys: GlobalHotkeyListener | undefined;
+  private readonly onMediaKey: InputRouterOptions["onMediaKey"];
   private readonly keyActions: Readonly<Partial<Record<RemoteKey, GlobalAction>>>;
   private readonly onHotkeyAction = (action: GlobalAction): void => {
     this.emit("action", action, "hotkey");
@@ -729,6 +739,7 @@ export class InputRouter extends EventEmitter<InputRouterEvents> {
   constructor(options: InputRouterOptions) {
     super();
     this.injector = options.injector;
+    this.onMediaKey = options.onMediaKey;
     this.hotkeys = options.hotkeys;
     this.keyActions = options.keyActions ?? DEFAULT_REMOTE_KEY_ACTIONS;
     this.hotkeys?.on("action", this.onHotkeyAction);
@@ -741,6 +752,8 @@ export class InputRouter extends EventEmitter<InputRouterEvents> {
       this.emit("action", action, "remote_key");
       return { kind: "action", action };
     }
+    const media = MEDIA_KEYS[key];
+    if (media && this.onMediaKey?.(media)) return { kind: "media" };
     const vk = logicalKeyToVirtualKey(key);
     this.injector.sendVirtualKey(vk);
     return { kind: "key", vk };

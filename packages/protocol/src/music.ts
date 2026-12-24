@@ -35,6 +35,8 @@ export const musicStateSchema = z.object({
   repeat: z.enum(MUSIC_REPEAT_MODES),
   /** What was started last: name of the playlist, album or song. */
   source_label: nullableText,
+  /** An app has interrupted the music: ask whether it should go on. */
+  resume_offer: z.boolean(),
   /** Why the last command failed after it was accepted; German, shown as it is. */
   error: nullableText,
 });

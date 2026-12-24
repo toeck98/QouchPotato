@@ -26,6 +26,8 @@ namespace Qp.Common.Json;
 [JsonSerializable(typeof(ExecutionStateRequest))]
 [JsonSerializable(typeof(ExecutionStateResult))]
 [JsonSerializable(typeof(AudioEndpointsResult))]
+[JsonSerializable(typeof(AudioSelectRequest))]
+[JsonSerializable(typeof(AudioSelectResult))]
 [JsonSerializable(typeof(SmtcSnapshot))]
 [JsonSerializable(typeof(SteamState))]
 [JsonSerializable(typeof(DisplayTopology))]

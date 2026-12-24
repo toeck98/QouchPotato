@@ -12,6 +12,8 @@ export * from "./services/hyperion-ambilight.js";
 export * from "./services/bluetooth.js";
 export * from "./services/media-bridge.js";
 export * from "./services/player-host.js";
+export * from "./services/audio-arbiter.js";
+export * from "./services/tv-audio-output.js";
 export * from "./services/simulated-mpv.js";
 export * from "./services/catalog/qp-jellyfin-player.js";
 export * from "./services/ha-mqtt.js";

@@ -198,29 +198,6 @@ internal static unsafe partial class Kernel32
 }
 
 [SupportedOSPlatform("windows")]
-internal static unsafe partial class WinMm
-{
-    [LibraryImport("winmm.dll")]
-    public static partial uint waveOutGetNumDevs();
-
-    [LibraryImport("winmm.dll")]
-    public static partial uint waveOutGetDevCapsW(nuint uDeviceId, WaveOutCaps* pwoc, uint cbwoc);
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct WaveOutCaps
-    {
-        public ushort Mid;
-        public ushort Pid;
-        public uint DriverVersion;
-        public fixed char ProductName[32];
-        public uint Formats;
-        public ushort Channels;
-        public ushort Reserved1;
-        public uint Support;
-    }
-}
-
-[SupportedOSPlatform("windows")]
 internal static unsafe partial class Dxgi
 {
     public const int ErrorNotFound = unchecked((int)0x887A0002);

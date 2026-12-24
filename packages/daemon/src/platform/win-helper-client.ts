@@ -9,6 +9,7 @@ export const WIN_HELPER_METHODS = {
   getIdle: "idle.get",
   setExecutionState: "power.setExecutionState",
   getAudioEndpoints: "audio.getEndpoints",
+  selectAudioEndpoint: "audio.selectEndpoint",
   getSmtcState: "smtc.getState",
   getSteamRunningAppId: "steam.getRunningAppId",
   getDisplayTopology: "display.getTopology",
@@ -104,6 +105,17 @@ export interface WinHelperAudioEndpoints {
   reason?: string | null;
 }
 
+/** Makes an endpoint the default output; `volume` 0..1 also unmutes it. */
+export interface WinHelperAudioSelectRequest {
+  id: string;
+  volume?: number;
+}
+
+export interface WinHelperAudioSelectResult {
+  supported: boolean;
+  id: string;
+}
+
 export type WinHelperPlaybackStatus = "playing" | "paused" | "stopped" | "changing" | "closed" | "unknown";
 
 export interface WinHelperSmtcSession {
@@ -192,6 +204,7 @@ export interface WinHelperClient {
   getIdleMs(): Promise<WinHelperIdleInfo>;
   setExecutionState(request: WinHelperExecutionStateRequest): Promise<WinHelperExecutionStateResult>;
   getAudioEndpoints(): Promise<WinHelperAudioEndpoints>;
+  selectAudioEndpoint(request: WinHelperAudioSelectRequest): Promise<WinHelperAudioSelectResult>;
   getSmtcState(): Promise<WinHelperSmtcSnapshot>;
   getSteamRunningAppId(): Promise<WinHelperSteamState>;
   getDisplayTopology(): Promise<WinHelperDisplayTopology>;
@@ -301,6 +314,10 @@ export class ProcessWinHelperClient implements WinHelperClient {
   }
   getAudioEndpoints(): Promise<WinHelperAudioEndpoints> {
     return this.call(WIN_HELPER_METHODS.getAudioEndpoints);
+  }
+
+  selectAudioEndpoint(request: WinHelperAudioSelectRequest): Promise<WinHelperAudioSelectResult> {
+    return this.call(WIN_HELPER_METHODS.selectAudioEndpoint, request);
   }
   getSmtcState(): Promise<WinHelperSmtcSnapshot> {
     return this.call(WIN_HELPER_METHODS.getSmtcState);
@@ -697,6 +714,15 @@ export class SimulatedWinHelper implements WinHelperClient {
       volumeSupported: true,
       endpoints: this.audio.map((e) => ({ ...e })),
     };
+  }
+
+  async selectAudioEndpoint({ id, volume }: WinHelperAudioSelectRequest): Promise<WinHelperAudioSelectResult> {
+    this.guard();
+    const target = this.audio.find((e) => e.id === id);
+    if (!target) throw new WinHelperError("invalid_params", "Unknown audio endpoint.");
+    for (const e of this.audio) e.isDefault = e === target;
+    if (volume !== undefined) Object.assign(target, { volume, muted: false });
+    return { supported: true, id };
   }
 
   async getSmtcState(): Promise<WinHelperSmtcSnapshot> {

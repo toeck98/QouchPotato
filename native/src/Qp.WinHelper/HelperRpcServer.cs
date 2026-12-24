@@ -141,6 +141,15 @@ public sealed class HelperRpcServer : IDisposable
             case HelperMethods.GetAudioEndpoints:
                 return RpcCodec.Success(id, _providers.Audio.GetEndpoints(), ctx.AudioEndpointsResult);
 
+            case HelperMethods.SelectAudioEndpoint:
+                var select = RpcCodec.ReadParams(request, ctx.AudioSelectRequest);
+                if (string.IsNullOrEmpty(select?.Id) || select.Volume is < 0 or > 1 or double.NaN)
+                {
+                    throw RpcException.InvalidParams("params {id, volume 0..1} are required.");
+                }
+
+                return RpcCodec.Success(id, _providers.Audio.Select(select), ctx.AudioSelectResult);
+
             case HelperMethods.GetSmtcState:
                 return RpcCodec.Success(id, _providers.Smtc.GetSnapshot(), ctx.SmtcSnapshot);
 
