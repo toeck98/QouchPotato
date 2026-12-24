@@ -188,6 +188,9 @@
       },
       "trailer_cache_budget": {
         "name": "Speicherplatz für Trailer"
+      },
+      "ambient_tv_standby": {
+        "name": "TV-Standby nach Ambient-Modus"
       }
     },
     "remote": {
@@ -213,6 +216,16 @@
       },
       "jellyfin_profile": {
         "name": "Jellyfin-Profil"
+      },
+      "ambient_light": {
+        "name": "Licht im Ambient-Modus",
+        "state": {
+          "grabber": "Folgt dem Bild",
+          "palette": "Farbe des Fotos",
+          "bias_light": "Hintergrundlicht",
+          "keep": "Unverändert",
+          "off": "Aus"
+        }
       }
     },
     "sensor": {
@@ -257,6 +270,9 @@
       },
       "auto_update": {
         "name": "Automatische Updates"
+      },
+      "ambient_enabled": {
+        "name": "Automatischer Ambient-Modus"
       }
     },
     "update": {

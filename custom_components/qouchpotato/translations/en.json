@@ -188,6 +188,9 @@
       },
       "trailer_cache_budget": {
         "name": "Trailer cache budget"
+      },
+      "ambient_tv_standby": {
+        "name": "TV standby after ambient mode"
       }
     },
     "remote": {
@@ -213,6 +216,16 @@
       },
       "jellyfin_profile": {
         "name": "Jellyfin profile"
+      },
+      "ambient_light": {
+        "name": "Ambient mode light",
+        "state": {
+          "grabber": "Follows the picture",
+          "palette": "Colour of the photo",
+          "bias_light": "Bias light",
+          "keep": "Unchanged",
+          "off": "Off"
+        }
       }
     },
     "sensor": {
@@ -257,6 +270,9 @@
       },
       "auto_update": {
         "name": "Automatic updates"
+      },
+      "ambient_enabled": {
+        "name": "Automatic ambient mode"
       }
     },
     "update": {

@@ -80,6 +80,16 @@ describe("defaults & schema", () => {
     expect(existsSync(file)).toBe(false); // defaults are not written until something changes
   });
 
+  it("moves the timing of the slideshow out of the immich section", async () => {
+    const immich = { enabled: true, album_ids: ["a"], slide_duration_s: 10, max_duration_minutes: 60 };
+    writeRaw({ schema_version: 1, immich: { ...immich, idle_start_minutes: 25 } });
+    const s = make();
+    expect(await s.load()).toEqual([]);
+    expect(s.get().immich).toEqual({ enabled: true, album_ids: ["a"], server_url: "", memories_enabled: true });
+    // 10 s was the old default, nobody chose it.
+    expect(s.get().ambient).toEqual({ ...defaultSettings().ambient, idle_start_minutes: 25 });
+  });
+
   it("loads a valid file", async () => {
     writeRaw({ schema_version: 1, ui: { language: "en" } });
     const s = make();

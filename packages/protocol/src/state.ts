@@ -188,6 +188,16 @@ export interface PreviewState {
   since: string;
 }
 
+/** Screensaver of the launcher. */
+export interface AmbientState {
+  active: boolean;
+  /** `idle`: nobody was there; `manual`: started by a person. */
+  reason: "idle" | "manual" | null;
+  since: string | null;
+  /** What currently keeps it from starting by itself. */
+  inhibited_by: string[];
+}
+
 /** State document as accepted by clients (tolerant towards older daemons). */
 export interface SystemState {
   active_app: AppId;
@@ -213,6 +223,8 @@ export interface SystemState {
   trailers?: TrailerSyncState;
   /** Absent until the launcher played a trailer and on older daemons. */
   preview?: PreviewState;
+  /** Absent on older daemons. */
+  ambient?: AmbientState;
 }
 
 /** State document exactly as emitted by this daemon version. */
@@ -351,6 +363,13 @@ export const ambilightStateSchema = z.object({
   color_rgb: rgbColorSchema.nullable(),
 });
 
+export const ambientStateSchema = z.object({
+  active: z.boolean(),
+  reason: z.enum(["idle", "manual"]).nullable(),
+  since: nullableString,
+  inhibited_by: z.array(z.string()),
+});
+
 /** Client view of the state document (see {@link SystemState}). */
 export const systemStateSchema = z.object({
   active_app: appIdSchema,
@@ -366,6 +385,7 @@ export const systemStateSchema = z.object({
   steam_switch: steamSwitchStateSchema.nullable().optional(),
   trailers: trailerSyncStateSchema.optional(),
   preview: previewStateSchema.optional(),
+  ambient: ambientStateSchema.optional(),
 });
 
 /** Exactly what this daemon version emits (see {@link DaemonState}). */

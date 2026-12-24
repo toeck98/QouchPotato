@@ -36,7 +36,7 @@ BUTTONS: Final = (
     QouchPotatoButtonDescription(
         key="tv_standby", method="system.power", params={"action": "tv_standby"}
     ),
-    # Prepared: no daemon reports these two features yet.
+    # Older daemons do not report these features; none restarts itself yet.
     QouchPotatoButtonDescription(
         key="start_ambient", method="ambient.start", feature="ambient"
     ),

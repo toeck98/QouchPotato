@@ -1,8 +1,9 @@
-"""Selects: VPN country, Ambilight mode and effect, Jellyfin profile."""
+"""Selects: VPN country, Ambilight, Jellyfin profile, light of the screensaver."""
 
 from typing import Final, override
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -18,6 +19,8 @@ from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 PARALLEL_UPDATES = 1
 
 AMBILIGHT_MODES: Final = ("ambilight", "bias_light", "effect", "off")
+#: packages/protocol/src/settings.ts
+AMBIENT_LIGHT_MODES: Final = ("grabber", "palette", "bias_light", "keep", "off")
 
 
 async def async_setup_entry(
@@ -32,6 +35,7 @@ async def async_setup_entry(
             QouchPotatoVpnCountrySelect(runtime),
             QouchPotatoAmbilightModeSelect(runtime),
             QouchPotatoAmbilightEffectSelect(runtime),
+            QouchPotatoAmbientLightSelect(runtime),
         ]
     )
     async_add_with_accounts(entry, async_add_entities, JellyfinProfileSelect)
@@ -164,3 +168,33 @@ class QouchPotatoAmbilightEffectSelect(QouchPotatoAmbilightEntity, SelectEntity)
         await self.runtime.async_command(
             "ambilight.set", {"mode": "effect", "effect": option}
         )
+
+
+class QouchPotatoAmbientLightSelect(QouchPotatoEntity, SelectEntity):
+    """What the LEDs behind the TV do during the screensaver."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, runtime: QouchPotatoRuntime) -> None:
+        """Initialize the entity."""
+        super().__init__(runtime, "ambient_light")
+        self._attr_options = list(AMBIENT_LIGHT_MODES)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True while the setting is known."""
+        return super().available and self.current_option is not None
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the setting."""
+        value = self.runtime.setting("ambient", "ambilight")
+        return value if value in AMBIENT_LIGHT_MODES else None
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change the setting."""
+        await self.runtime.async_change_setting("ambient", "ambilight", option)

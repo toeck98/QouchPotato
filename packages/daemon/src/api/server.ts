@@ -76,6 +76,9 @@ import {
   vpnConnectBodySchema,
   WS_TOPICS,
   type WsTopic,
+  type AmbientState,
+  ambientColorRequestSchema,
+  ambientRequestSchema,
   immichConnectRequestSchema,
   type ImmichStatus,
   type ImmichStatusResponse,
@@ -122,6 +125,7 @@ import { sendFile } from "./file-range.js";
 import { CatalogError, CatalogService } from "../services/catalog/catalog-service.js";
 import { type JellyfinAccountManager, PIN_PATTERN } from "../services/catalog/jellyfin-account-manager.js";
 import { JellyfinError } from "../services/catalog/jellyfin-client.js";
+import { AmbientBlockedError, type AmbientService } from "../services/ambient-service.js";
 import { ImmichError } from "../services/photos/immich-client.js";
 import type { PhotoLibrary } from "../services/photos/photo-library.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -399,6 +403,8 @@ export interface DaemonApiDeps {
   steam?: { switchTo(steamId: string): Promise<void>; cancel(): boolean };
   /** `/api/v1/trailers/*` and `/video/v1/trailer/:key` (absent: every trailer is `disabled`). */
   trailers?: ApiTrailers;
+  /** `/api/v1/ambient*` (absent: 503 `ambient_unavailable`). */
+  ambient?: Pick<AmbientService, "begin" | "finish" | "setColor">;
   /** `/api/v1/immich/*` and `/api/v1/photos/playlist` (absent: 503 `photos_unavailable`). */
   photos?: ApiPhotos;
   /** `capabilities.integrations` (absent: not reported). */
@@ -510,10 +516,21 @@ declare module "fastify" {
   }
 }
 
-/** The launcher calls these on its own: no sign of a viewer. */
-const LAUNCHER_TRAILER_ROUTES: ReadonlySet<string> = new Set(
-  ["preview", "state", "error"].map((name) => `/api/v1/trailers/${name}`),
-);
+/**
+ * The launcher calls these on its own: no sign of a viewer. The ambient service itself decides what a start or stop
+ * means for the idle time.
+ */
+const AUTOMATIC_ROUTES: ReadonlySet<string> = new Set([
+  ...["preview", "state", "error"].map((name) => `/api/v1/trailers/${name}`),
+  "/api/v1/ambient",
+  "/api/v1/ambient/color",
+]);
+const AUTOMATIC_METHODS: ReadonlySet<string> = new Set([
+  "state.get",
+  "capabilities.get",
+  "ambient.start",
+  "ambient.stop",
+]);
 
 /** Body limit of `PATCH /api/v1/settings` (the whole settings document is a few KiB). */
 export const SETTINGS_BODY_LIMIT = 64 * 1024;
@@ -698,6 +715,7 @@ export function mapError(err: unknown): MappedError {
   if (err instanceof PlayerError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof CatalogError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof JellyfinError) return { status: err.status, code: err.code, message: err.message };
+  if (err instanceof AmbientBlockedError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImmichError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
@@ -869,6 +887,8 @@ const REQUEST_METHOD_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Obje
   "ambilight.set": "ambilight",
   "media.transport": "input",
   "activity.set_manual_inhibitor": "activity",
+  "ambient.start": "activity",
+  "ambient.stop": "activity",
   "system.power": "power",
   "updates.check": "updates",
   "updates.install": "updates",
@@ -1017,6 +1037,7 @@ export class DaemonApiServer {
         pairing: true,
         trailers: deps.trailers !== undefined,
         immich: deps.photos !== undefined,
+        ambient: deps.ambient !== undefined,
         ...deps.identity?.features,
       } as FeatureFlags,
     };
@@ -1431,6 +1452,13 @@ export class DaemonApiServer {
     return { manual_inhibitor: active };
   }
 
+  private async ambientAction(action: "start" | "stop"): Promise<AmbientState | null> {
+    const { ambient } = this.deps;
+    if (!ambient) throw new ApiError(503, "ambient_unavailable", "The screensaver is not available");
+    await (action === "start" ? ambient.begin() : ambient.finish());
+    return this.deps.state.getState().ambient ?? null;
+  }
+
   /** Same budget as `POST /api/v1/system/power`, counted per client IP in fixed windows. */
   private consumeWsPowerBudget(ip: string): void {
     const limits = this.rateLimits;
@@ -1600,7 +1628,7 @@ export class DaemonApiServer {
       }
       // Polling reads (/health, state, diagnostics, …) must not reset the idle timer; control requests do.
       // The launcher talks about trailers on its own as well, that is no sign of a viewer.
-      const automatic = LAUNCHER_TRAILER_ROUTES.has(routeUrl);
+      const automatic = AUTOMATIC_ROUTES.has(routeUrl);
       if (!automatic && req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
         this.deps.activity?.recordActivity("api");
       }
@@ -1774,6 +1802,16 @@ export class DaemonApiServer {
     app.post("/api/v1/system/power", limited("power"), async (req) => {
       const { action } = parse(powerBodySchema, req.body);
       return { ok: true, action, ...(await this.powerAction(action)) };
+    });
+
+    app.post("/api/v1/ambient", async (req) => ({
+      ok: true,
+      ambient: await this.ambientAction(parse(ambientRequestSchema, req.body).action),
+    }));
+
+    app.post("/api/v1/ambient/color", async (req) => {
+      await this.deps.ambient?.setColor(parse(ambientColorRequestSchema, req.body).color_rgb);
+      return { ok: true };
     });
 
     app.get("/api/v1/settings", async () => ({ ok: true, settings: redactSettings(this.requireSettings().get()) }));
@@ -2490,7 +2528,7 @@ export class DaemonApiServer {
     if (!roleAllows(client.auth.role, permission)) {
       throw new ApiError(403, "forbidden", `Role "${client.auth.role}" may not do this`);
     }
-    if (req.method !== "state.get" && req.method !== "capabilities.get") this.deps.activity?.recordActivity("api");
+    if (!AUTOMATIC_METHODS.has(req.method)) this.deps.activity?.recordActivity("api");
     switch (req.method) {
       case "state.get":
         parse(emptyParamsSchema, p, "params");
@@ -2524,6 +2562,10 @@ export class DaemonApiServer {
         const { active, reason } = parse(manualInhibitorBodySchema, p, "params");
         return this.manualInhibitorAction(active, reason);
       }
+      case "ambient.start":
+      case "ambient.stop":
+        requireEmptyBody(p, "params");
+        return this.ambientAction(req.method === "ambient.start" ? "start" : "stop");
       case "system.power": {
         const { action } = parse(powerBodySchema, p, "params");
         this.consumeWsPowerBudget(client.ip);

@@ -110,6 +110,7 @@ export const capabilities = {
     broker: false,
     trailers: false,
     immich: false,
+    ambient: false,
     ytmusic: false,
     twitch: false,
   },

@@ -44,6 +44,9 @@
                 "type": "boolean"
               },
               "properties": {
+                "ambient": {
+                  "type": "boolean"
+                },
                 "broker": {
                   "type": "boolean"
                 },
@@ -72,6 +75,7 @@
                 "broker",
                 "trailers",
                 "immich",
+                "ambient",
                 "ytmusic",
                 "twitch"
               ],
@@ -202,6 +206,46 @@
               },
               "required": [
                 "manual_inhibitor"
+              ],
+              "type": "object"
+            },
+            "ambient": {
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "inhibited_by": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "idle",
+                        "manual"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "since": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "active",
+                "reason",
+                "since",
+                "inhibited_by"
               ],
               "type": "object"
             },
@@ -1322,6 +1366,46 @@
               },
               "required": [
                 "manual_inhibitor"
+              ],
+              "type": "object"
+            },
+            "ambient": {
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "inhibited_by": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "idle",
+                        "manual"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "since": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "active",
+                "reason",
+                "since",
+                "inhibited_by"
               ],
               "type": "object"
             },

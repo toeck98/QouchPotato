@@ -64,6 +64,7 @@ def capabilities_doc(**overrides: Any) -> dict[str, Any]:
             "broker": True,
             "trailers": False,
             "immich": False,
+            "ambient": False,
             "ytmusic": False,
             "twitch": False,
         },
@@ -200,7 +201,12 @@ def settings_doc(**updates: Any) -> dict[str, Any]:
     """Return the part of the runtime settings the integration uses."""
     return {
         "updates": {"auto_install": False, **updates},
-        "immich": {"idle_start_minutes": 10},
+        "ambient": {
+            "enabled": True,
+            "idle_start_minutes": 10,
+            "tv_standby_after_min": 120,
+            "ambilight": "grabber",
+        },
         "trailers": {"max_cache_gb": 5},
     }
 

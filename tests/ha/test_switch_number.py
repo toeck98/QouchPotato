@@ -21,6 +21,8 @@ VPN = "switch.qouchpotato_vpn"
 INHIBITOR = "switch.qouchpotato_ambient_inhibitor"
 AUTO_UPDATE = "switch.qouchpotato_automatic_updates"
 IDLE_TIMEOUT = "number.qouchpotato_ambient_idle_timeout"
+TV_STANDBY = "number.qouchpotato_tv_standby_after_ambient_mode"
+AUTO_AMBIENT = "switch.qouchpotato_automatic_ambient_mode"
 CACHE_BUDGET = "number.qouchpotato_trailer_cache_budget"
 
 type Setup = Callable[[], Awaitable[FakeClient]]
@@ -118,6 +120,21 @@ async def test_auto_update(
     assert get_state(hass, AUTO_UPDATE).state == STATE_OFF
 
 
+async def test_automatic_ambient_mode(
+    hass: HomeAssistant, setup_integration: Setup
+) -> None:
+    client = await setup_integration()
+    assert get_state(hass, AUTO_AMBIENT).state == STATE_ON
+    settings = settings_doc()
+    settings["ambient"]["enabled"] = False
+    client.async_patch_settings.return_value = settings
+    await call_entity(hass, AUTO_AMBIENT, "turn_off")
+    client.async_patch_settings.assert_awaited_once_with(
+        {"ambient": {"enabled": False}}
+    )
+    assert get_state(hass, AUTO_AMBIENT).state == STATE_OFF
+
+
 async def test_unknown_settings(hass: HomeAssistant, setup_integration: Setup) -> None:
     client = await setup_integration()
     client.async_get_settings.side_effect = CannotConnectError()
@@ -153,7 +170,7 @@ async def test_numbers_are_disabled_by_default(
     setup_integration: Setup, entity_registry: er.EntityRegistry
 ) -> None:
     await setup_integration()
-    for entity_id in (IDLE_TIMEOUT, CACHE_BUDGET):
+    for entity_id in (IDLE_TIMEOUT, TV_STANDBY, CACHE_BUDGET):
         entry = entity_registry.async_get(entity_id)
         assert entry is not None
         assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
@@ -170,9 +187,14 @@ async def test_numbers(hass: HomeAssistant, setup_integration: Setup) -> None:
 
     await call_entity(hass, IDLE_TIMEOUT, "set_value", value=15)
     patch = client.async_patch_settings.call_args.args[0]
-    assert patch == {"immich": {"idle_start_minutes": 15}}
+    assert patch == {"ambient": {"idle_start_minutes": 15}}
     # The daemon only accepts an integer.
-    assert isinstance(patch["immich"]["idle_start_minutes"], int)
+    assert isinstance(patch["ambient"]["idle_start_minutes"], int)
+
+    assert float(get_state(hass, TV_STANDBY).state) == 120
+    await call_entity(hass, TV_STANDBY, "set_value", value=0)
+    patch = client.async_patch_settings.call_args.args[0]
+    assert patch == {"ambient": {"tv_standby_after_min": 0}}
 
     await call_entity(hass, CACHE_BUDGET, "set_value", value=2.5)
     patch = client.async_patch_settings.call_args.args[0]

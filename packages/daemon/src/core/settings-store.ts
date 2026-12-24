@@ -37,6 +37,7 @@ export {
   jellyfinSettingsSchema,
   musicSettingsSchema,
   pairingSettingsSchema,
+  ambientSettingsSchema,
   settingsSchema,
   trailerSettingsSchema,
   uiSettingsSchema,
@@ -59,6 +60,19 @@ function withoutUnusedTrailerDefaults(data: Record<string, unknown>): Record<str
   const old: Record<string, unknown> = { max_height: 1080, max_cache_gb: 5, retention_days: 30, cinema_idle_s: 8 };
   const kept = Object.entries(trailers).filter(([key, value]) => !(key in old && old[key] === value));
   return { ...data, trailers: Object.fromEntries(kept) };
+}
+
+/** The timing of the slideshow used to belong to `immich`. Values that differ from the old defaults are kept. */
+function withAmbientSection(data: Record<string, unknown>): Record<string, unknown> {
+  const { immich } = data;
+  if (typeof immich !== "object" || immich === null) return data;
+  const { idle_start_minutes, slide_duration_s, max_duration_minutes: _, ...rest } = immich as Record<string, unknown>;
+  const ambient = {
+    ...(idle_start_minutes === undefined || idle_start_minutes === 10 ? {} : { idle_start_minutes }),
+    ...(slide_duration_s === undefined || slide_duration_s === 10 ? {} : { slide_duration_s }),
+    ...(data["ambient"] as object | undefined),
+  };
+  return { ...data, immich: rest, ambient };
 }
 
 // ---------------------------------------------------------------------------
@@ -265,7 +279,10 @@ export class SettingsStore {
       warnings.push(`${this.file}: ${(e as Error).message}; using defaults`);
       return warnings;
     }
-    const data = deepMerge(this.defaults, withoutUnusedTrailerDefaults(migrated.data)) as Record<string, unknown>;
+    const data = deepMerge(this.defaults, withAmbientSection(withoutUnusedTrailerDefaults(migrated.data))) as Record<
+      string,
+      unknown
+    >;
     const parsed = settingsSchema.safeParse(data);
     let next: Settings;
     if (parsed.success) {

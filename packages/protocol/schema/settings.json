@@ -3,6 +3,132 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "ambient": {
+      "additionalProperties": false,
+      "properties": {
+        "ambilight": {
+          "default": "grabber",
+          "enum": [
+            "grabber",
+            "palette",
+            "bias_light",
+            "keep",
+            "off"
+          ],
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "idle_start_minutes": {
+          "default": 10,
+          "maximum": 240,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "only_in_launcher": {
+          "default": true,
+          "type": "boolean"
+        },
+        "order": {
+          "default": "shuffle",
+          "enum": [
+            "shuffle",
+            "chronological",
+            "memories_first"
+          ],
+          "type": "string"
+        },
+        "overlays": {
+          "additionalProperties": false,
+          "properties": {
+            "album": {
+              "default": false,
+              "type": "boolean"
+            },
+            "clock": {
+              "default": true,
+              "type": "boolean"
+            },
+            "date": {
+              "default": true,
+              "type": "boolean"
+            },
+            "location": {
+              "default": true,
+              "type": "boolean"
+            },
+            "now_playing": {
+              "default": true,
+              "type": "boolean"
+            },
+            "taken_at": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "clock",
+            "date",
+            "album",
+            "location",
+            "taken_at",
+            "now_playing"
+          ],
+          "type": "object"
+        },
+        "portrait_mode": {
+          "default": "blur",
+          "enum": [
+            "blur",
+            "pair",
+            "contain"
+          ],
+          "type": "string"
+        },
+        "slide_duration_s": {
+          "default": 12,
+          "maximum": 300,
+          "minimum": 3,
+          "type": "integer"
+        },
+        "transition": {
+          "default": "kenburns",
+          "enum": [
+            "kenburns",
+            "crossfade"
+          ],
+          "type": "string"
+        },
+        "transition_ms": {
+          "default": 1500,
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tv_standby_after_min": {
+          "default": 120,
+          "maximum": 1440,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enabled",
+        "idle_start_minutes",
+        "only_in_launcher",
+        "tv_standby_after_min",
+        "slide_duration_s",
+        "transition",
+        "transition_ms",
+        "portrait_mode",
+        "order",
+        "overlays",
+        "ambilight"
+      ],
+      "type": "object"
+    },
     "immich": {
       "additionalProperties": false,
       "properties": {
@@ -20,18 +146,6 @@
           "default": false,
           "type": "boolean"
         },
-        "idle_start_minutes": {
-          "default": 10,
-          "maximum": 240,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "max_duration_minutes": {
-          "default": 60,
-          "maximum": 1440,
-          "minimum": 1,
-          "type": "integer"
-        },
         "memories_enabled": {
           "default": true,
           "type": "boolean"
@@ -40,22 +154,13 @@
           "default": "",
           "maxLength": 2048,
           "type": "string"
-        },
-        "slide_duration_s": {
-          "default": 10,
-          "maximum": 300,
-          "minimum": 3,
-          "type": "integer"
         }
       },
       "required": [
         "enabled",
         "server_url",
         "album_ids",
-        "memories_enabled",
-        "slide_duration_s",
-        "idle_start_minutes",
-        "max_duration_minutes"
+        "memories_enabled"
       ],
       "type": "object"
     },
@@ -496,6 +601,7 @@
     "ui",
     "jellyfin",
     "immich",
+    "ambient",
     "music",
     "trailers",
     "pairing"

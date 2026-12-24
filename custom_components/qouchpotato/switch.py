@@ -1,6 +1,6 @@
-"""Switches: VPN, ambient inhibitor and automatic updates."""
+"""Switches: VPN, ambient inhibitor, screensaver and automatic updates."""
 
-from typing import Any, override
+from typing import Any, Final, override
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
@@ -14,6 +14,12 @@ from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 
 PARALLEL_UPDATES = 1
 
+#: Key of the entity, section and name of the setting.
+SETTING_SWITCHES: Final = (
+    ("auto_update", "updates", "auto_install"),
+    ("ambient_enabled", "ambient", "enabled"),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -26,7 +32,10 @@ async def async_setup_entry(
         [
             QouchPotatoVpnSwitch(runtime),
             QouchPotatoInhibitorSwitch(runtime),
-            QouchPotatoAutoUpdateSwitch(runtime),
+            *(
+                QouchPotatoSettingSwitch(runtime, *switch)
+                for switch in SETTING_SWITCHES
+            ),
         ]
     )
 
@@ -95,14 +104,18 @@ class QouchPotatoInhibitorSwitch(QouchPotatoEntity, SwitchEntity):
         await self._async_set(False)
 
 
-class QouchPotatoAutoUpdateSwitch(QouchPotatoEntity, SwitchEntity):
-    """Whether the appliance installs updates by itself while it is idle."""
+class QouchPotatoSettingSwitch(QouchPotatoEntity, SwitchEntity):
+    """Something the appliance does by itself while it is idle."""
 
     _attr_entity_category = EntityCategory.CONFIG
 
-    def __init__(self, runtime: QouchPotatoRuntime) -> None:
+    def __init__(
+        self, runtime: QouchPotatoRuntime, key: str, section: str, setting: str
+    ) -> None:
         """Initialize the entity."""
-        super().__init__(runtime, "auto_update")
+        super().__init__(runtime, key)
+        self._section = section
+        self._setting = setting
 
     @property
     @override
@@ -114,15 +127,15 @@ class QouchPotatoAutoUpdateSwitch(QouchPotatoEntity, SwitchEntity):
     @override
     def is_on(self) -> bool | None:
         """Return the setting."""
-        value = self.runtime.setting("updates", "auto_install")
+        value = self.runtime.setting(self._section, self._setting)
         return value if isinstance(value, bool) else None
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn automatic updates on."""
-        await self.runtime.async_change_setting("updates", "auto_install", True)
+        """Turn it on."""
+        await self.runtime.async_change_setting(self._section, self._setting, True)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn automatic updates off."""
-        await self.runtime.async_change_setting("updates", "auto_install", False)
+        """Turn it off."""
+        await self.runtime.async_change_setting(self._section, self._setting, False)
