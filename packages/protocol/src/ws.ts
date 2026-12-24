@@ -155,6 +155,8 @@ export const REQUEST_METHODS = [
   "updates.check",
   "updates.install",
   "updates.cancel",
+  /** Params `{ id, pin? }`. */
+  "jellyfin.set_active_profile",
 ] as const;
 export type RequestMethod = (typeof REQUEST_METHODS)[number];
 

@@ -3,6 +3,8 @@
 from datetime import datetime
 from typing import Final, override
 
+from yarl import URL
+
 from homeassistant.components.media_player import MediaPlayerEntity
 from homeassistant.components.media_player.const import (
     MediaPlayerDeviceClass,
@@ -115,6 +117,19 @@ class QouchPotatoMediaPlayer(QouchPotatoEntity, MediaPlayerEntity):
     def media_artist(self) -> str | None:
         """Return the artist or the name of the series."""
         return self.runtime.block("media").get("artist_or_series")
+
+    @property
+    @override
+    def media_image_url(self) -> str | None:
+        """Return the artwork of the media; Home Assistant proxies it."""
+        artwork = self.runtime.media_refs.artwork_url
+        if artwork is None:
+            return None
+        try:
+            url = self.daemon_url.join(URL(artwork))
+        except ValueError:
+            return None
+        return str(url) if url.scheme in ("http", "https") else None
 
     @property
     @override

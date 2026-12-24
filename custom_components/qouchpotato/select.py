@@ -1,4 +1,4 @@
-"""Selects: VPN country, Ambilight mode and Ambilight effect."""
+"""Selects: VPN country, Ambilight mode and effect, Jellyfin profile."""
 
 from typing import Final, override
 
@@ -8,7 +8,11 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .entity import QouchPotatoAmbilightEntity, QouchPotatoEntity
+from .entity import (
+    QouchPotatoAmbilightEntity,
+    QouchPotatoEntity,
+    async_add_with_accounts,
+)
 from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 
 PARALLEL_UPDATES = 1
@@ -30,6 +34,42 @@ async def async_setup_entry(
             QouchPotatoAmbilightEffectSelect(runtime),
         ]
     )
+    async_add_with_accounts(entry, async_add_entities, JellyfinProfileSelect)
+
+
+class JellyfinProfileSelect(QouchPotatoEntity, SelectEntity):
+    """Jellyfin account whose content the launcher shows."""
+
+    def __init__(self, runtime: QouchPotatoRuntime) -> None:
+        """Initialize the entity."""
+        super().__init__(runtime, "jellyfin_profile")
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True while accounts are connected."""
+        return super().available and bool(self.options)
+
+    @property
+    @override
+    def options(self) -> list[str]:
+        """Return the names of the accounts."""
+        return list(self.runtime.profiles.options)
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the active account, unknown while all accounts are shown."""
+        profiles = self.runtime.profiles
+        return profiles.label(profiles.jellyfin_active)
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Switch the profile; the daemon refuses accounts protected by a PIN."""
+        await self.runtime.async_command(
+            "jellyfin.set_active_profile",
+            {"id": self.runtime.profiles.options[option]},
+        )
 
 
 class QouchPotatoVpnCountrySelect(QouchPotatoEntity, SelectEntity):

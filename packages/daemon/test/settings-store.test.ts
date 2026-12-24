@@ -63,7 +63,15 @@ describe("defaults & schema", () => {
       max_ui_luminance_pct: 80,
       default_section: "home",
     });
-    expect(v.jellyfin).toEqual({ enabled: false, server_url: "", player_mode: "auto", active_profile_id: null });
+    expect(v.jellyfin).toEqual({
+      enabled: false,
+      server_url: "",
+      player_mode: "auto",
+      active_profile_id: null,
+      accounts: [],
+      default_account_id: null,
+      dashboard_mode: "all",
+    });
     expect(v.immich).toMatchObject({ enabled: false, album_ids: [], memories_enabled: true });
     expect(v.music).toEqual({ enabled: false, resume_on_return: "ask", on_game: "pause" });
     expect(v.trailers).toMatchObject({ enabled: true, start_muted: true, max_height: 1080 });

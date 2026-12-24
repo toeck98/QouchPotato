@@ -1,7 +1,14 @@
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { Loader2, RefreshCw, Settings } from "lucide-react";
-import { type CatalogItem, type CatalogSection, type DaemonClient, useCatalogSection } from "@qouchpotato/ui-core";
+import {
+  type CatalogItem,
+  type CatalogSection,
+  type DaemonClient,
+  type JellyfinAccountSummary,
+  useCatalogSection,
+} from "@qouchpotato/ui-core";
+import { AccountChips } from "./AccountChips";
 import { APPS_ROW_KEY, AppsRow, appTileHeight, type LaunchableApp } from "./AppsRow";
 import { BackdropStage } from "./BackdropStage";
 import { CatalogRow, rowHeight } from "./CatalogRow";
@@ -103,7 +110,18 @@ export interface SectionPageProps {
   onOpenSettings: (tab: SettingsTab) => void;
   /** Focused catalog item (`null`: an app tile); used by the global PLAY_PAUSE key. */
   onItemFocus: (item: CatalogItem | null) => void;
+  /** Connected Jellyfin accounts; with any, the Jellyfin sections offer filter chips. */
+  accounts?: readonly JellyfinAccountSummary[] | undefined;
+  /** Account of the active chip (`null`: „Alle“). */
+  profile?: string | null;
+  onProfileChange?: (id: string | null) => void;
 }
+
+/** Sections Jellyfin contributes to. */
+const ACCOUNT_SECTIONS: ReadonlySet<CatalogSection> = new Set(["home", "movies", "series"]);
+
+const sameCard = (a: CatalogItem, b: CatalogItem): boolean =>
+  a.id === b.id && a.accounts?.[0]?.id === b.accounts?.[0]?.id;
 
 /**
  * One section of the shell: backdrop and hero of the focused item above vertically scrolling rows. The focused row
@@ -118,8 +136,22 @@ export const SectionPage = memo(function SectionPage({
   onDetails,
   onOpenSettings,
   onItemFocus,
+  accounts,
+  profile = null,
+  onProfileChange,
 }: SectionPageProps) {
-  const { rows: allRows, loading, error, refresh } = useCatalogSection(section, { client });
+  const chips = ACCOUNT_SECTIONS.has(section) && accounts !== undefined && accounts.length > 0;
+  // A removed account must not keep filtering.
+  const active = chips && accounts.some((a) => a.id === profile) ? profile : null;
+  const {
+    rows: allRows,
+    loading,
+    error,
+    refresh,
+  } = useCatalogSection(section, {
+    client,
+    ...(active !== null ? { profile: active } : {}),
+  });
   const rows = useMemo(() => allRows.filter((row) => row.items.length > 0), [allRows]);
   const [selected, setSelected] = useState<CatalogItem | null>(null);
   const [activeRow, setActiveRow] = useState<string | null>(null);
@@ -127,11 +159,9 @@ export const SectionPage = memo(function SectionPage({
   // Progress, badges, … of the selected item may have changed with a refresh.
   const item = useMemo(() => {
     if (!selected) return null;
-    for (const row of rows) {
-      const fresh = row.items.find((i) => i.id === selected.id);
-      if (fresh) return fresh;
-    }
-    return selected;
+    const all = rows.flatMap((row) => row.items);
+    // Personal rows hold one card per account: prefer the card of the same account.
+    return all.find((i) => sameCard(i, selected)) ?? all.find((i) => i.id === selected.id) ?? selected;
   }, [rows, selected]);
 
   const home = section === "home";
@@ -165,6 +195,17 @@ export const SectionPage = memo(function SectionPage({
     <FocusContext.Provider value={focusKey}>
       <BackdropStage image={backdropOf(item)} />
       <main ref={ref} aria-busy={loading} className="relative z-10 flex min-h-0 flex-1 flex-col">
+        {chips && (
+          <AccountChips
+            accounts={accounts}
+            active={active}
+            onSelect={(id) => {
+              setSelected(null);
+              onItemFocus(null);
+              onProfileChange?.(id);
+            }}
+          />
+        )}
         {hasRows && (
           <div className="qp-page-x flex h-[23rem] shrink-0 flex-col justify-end pb-[1rem]">
             {item && <HeroInfo item={item} onPlay={onPlay} onDetails={onDetails} />}

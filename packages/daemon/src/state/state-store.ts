@@ -1,4 +1,4 @@
-import type { ActivityState, UpdateStatusDto } from "@qouchpotato/protocol";
+import type { ActivityState, ProfilesState, UpdateStatusDto } from "@qouchpotato/protocol";
 import type {
   AmbilightState,
   AppId,
@@ -89,6 +89,9 @@ function clone<T>(value: T): T {
   return value;
 }
 
+/** Fields that only appear once something sets them, so the initial state stays as older clients know it. */
+const OPTIONAL_FIELDS: ReadonlySet<string> = new Set(["media.item_id", "media.artwork_url", "media.account_id"]);
+
 /**
  * Applies `patch` to `current`. Returns the next value and the diff of leaves
  * that effectively changed (`undefined` if nothing changed). `undefined` in a
@@ -104,7 +107,7 @@ function applyPatch(
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
     // Own keys only: `in` would also accept inherited keys such as "constructor" or "__proto__".
-    if (!Object.hasOwn(current, key)) {
+    if (!Object.hasOwn(current, key) && !OPTIONAL_FIELDS.has(`${path}${key}`)) {
       throw new Error(`Unknown state field "${path}${key}"`);
     }
     const old = current[key];
@@ -184,7 +187,9 @@ export class StateStore {
 
   /** Replaces the whole media block (media bridge: new snapshot or reset to idle). */
   setMedia(media: MediaState): StateDiff | null {
-    return this.update({ media });
+    // Optional fields of the previous item must not stick to the new one.
+    const stale = ["item_id", "artwork_url", "account_id"].filter((k) => Object.hasOwn(this.state.media, k));
+    return this.update({ media: { ...Object.fromEntries(stale.map((k) => [k, null])), ...media } });
   }
 
   updateVpn(patch: Partial<VpnState>): StateDiff | null {
@@ -212,7 +217,12 @@ export class StateStore {
     return this.setOptionalBlock("activity", activity);
   }
 
-  private setOptionalBlock<K extends "updates" | "activity">(
+  /** Replaces the optional viewer profiles block (`state.profiles`). */
+  setProfiles(profiles: ProfilesState): StateDiff | null {
+    return this.setOptionalBlock("profiles", profiles);
+  }
+
+  private setOptionalBlock<K extends "updates" | "activity" | "profiles">(
     key: K,
     value: NonNullable<SystemState[K]>,
   ): StateDiff | null {

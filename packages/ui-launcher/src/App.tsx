@@ -272,6 +272,9 @@ export default function App() {
     return back();
   };
 
+  // Jellyfin filter chip; kept while moving between sections.
+  const [accountFilter, setAccountFilter] = useState<string | null>(null);
+
   // Playback of catalog items: one request at a time, errors and questions of the daemon appear as a banner.
   const starting = useRef(false);
   const play = useCallback<PlayHandler>(
@@ -279,7 +282,9 @@ export default function App() {
       if (starting.current) return;
       starting.current = true;
       setMessage(null);
-      playCatalogItem({ client, id: item.id, ...options })
+      // A card of exactly one account (e.g. its „Weiterschauen“) plays as that account.
+      const only = item.provider === "jellyfin" && item.accounts?.length === 1 ? item.accounts[0]?.id : undefined;
+      playCatalogItem({ client, id: item.id, ...(only ? { profile: only } : {}), ...options })
         .then(
           (result) => {
             if (result.message && (result.confirmation_required || !result.started)) {
@@ -413,6 +418,9 @@ export default function App() {
             onDetails={openDetails}
             onOpenSettings={openSettings}
             onItemFocus={handleItemFocus}
+            accounts={state?.profiles?.jellyfin_accounts}
+            profile={accountFilter}
+            onProfileChange={setAccountFilter}
           />
         )}
 

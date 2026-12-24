@@ -8,6 +8,8 @@ import { Focusable } from "./Focusable";
 export interface PlayOptions {
   /** `true`: continue, `false`: from the beginning, absent: the provider decides. */
   resume?: boolean;
+  /** Account to play as; absent: the daemon decides. */
+  profile?: string;
 }
 export type PlayHandler = (item: CatalogItem, options?: PlayOptions) => void;
 

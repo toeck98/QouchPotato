@@ -71,14 +71,30 @@ describe("DetailsPage", () => {
     expect(onPlay.mock.calls.map((c) => c[1])).toEqual([{ resume: true }, { resume: false }]);
   });
 
-  it("shows the disabled „Abspielen als“ slot when accounts are present", async () => {
-    const item = makeItem("1", { accounts: [{ id: "1", name: "Anna Berg" }] });
+  it("offers no choice for a single account but plays as it", async () => {
+    const item = makeItem("1", { accounts: [{ id: "a1", name: "Anna Berg" }] });
     const { onPlay } = await renderDetails(item, item);
-    const slot = button(/Abspielen als/);
+    const slot = button("Abspielen als Anna Berg");
     expect(slot).toHaveAttribute("aria-disabled", "true");
     expect(slot).toHaveTextContent("AB");
-    fireEvent.click(slot);
-    expect(onPlay).not.toHaveBeenCalled();
+    fireEvent.click(button("Abspielen"));
+    expect(onPlay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: item.id }), { profile: "a1" });
+  });
+
+  it("lets the user pick which account plays", async () => {
+    const item = makeItem("1", {
+      accounts: [
+        { id: "a1", name: "Anna" },
+        { id: "b2", name: "Ben" },
+      ],
+    });
+    const { onPlay } = await renderDetails(item, item);
+    fireEvent.click(button("Abspielen als Anna"));
+    fireEvent.click(button("Ben"));
+    await flushAsync();
+    expect(button("Abspielen als Ben")).toBeInTheDocument();
+    fireEvent.click(button("Abspielen"));
+    expect(onPlay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: item.id }), { profile: "b2" });
   });
 
   it("keeps the preview for unknown items and closes with „Zurück“", async () => {

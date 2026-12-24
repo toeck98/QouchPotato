@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import {
+  type CatalogAccountBadge,
   type CatalogItem,
   type CatalogItemDetail,
   type CatalogMediaStream,
@@ -61,9 +62,68 @@ export interface DetailsPageProps {
   onClose: () => void;
 }
 
+/** „Abspielen als ▾“: opens the accounts next to the button; picking one closes the list again. */
+function PlayAs({
+  accounts,
+  selected,
+  onSelect,
+}: {
+  accounts: readonly CatalogAccountBadge[];
+  selected: CatalogAccountBadge;
+  onSelect: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const single = accounts.length < 2;
+  const pill = "flex items-center gap-[0.8rem] rounded-full px-[1.6rem] py-[0.8rem] text-[1.4rem] font-bold";
+  return (
+    <>
+      <Focusable
+        focusKey="DETAILS_PLAY_AS"
+        disabled={single}
+        onPress={() => setOpen((v) => !v)}
+        label={`Abspielen als ${selected.name}`}
+        className={`${pill} bg-white/10`}
+      >
+        <AvatarStack accounts={[selected]} /> Abspielen als {selected.name}
+        {!single && <ChevronDown className="h-[1.5rem] w-[1.5rem]" aria-hidden="true" />}
+      </Focusable>
+      {open &&
+        accounts.map((account) => (
+          <Focusable
+            key={account.id}
+            focusKey={`DETAILS_ACCOUNT_${account.id}`}
+            onPress={() => {
+              onSelect(account.id);
+              setOpen(false);
+            }}
+            pressed={account.id === selected.id}
+            className={`${pill} ${account.id === selected.id ? "bg-indigo-600/60" : "bg-white/10"}`}
+          >
+            {account.name}
+          </Focusable>
+        ))}
+    </>
+  );
+}
+
 export function DetailsPage({ item: preview, client, onPlay, onClose }: DetailsPageProps) {
-  const { detail, loading, error } = useCatalogDetail(preview.id, { client });
-  const item: CatalogItemDetail = detail ?? preview;
+  // A card of one account starts with that account; shared cards leave the choice to the daemon.
+  const [chosen, setChosen] = useState<string | undefined>(() =>
+    preview.provider === "jellyfin" && preview.accounts?.length === 1 ? preview.accounts[0]?.id : undefined,
+  );
+  const { detail, loading, error } = useCatalogDetail(preview.id, {
+    client,
+    ...(chosen !== undefined ? { profile: chosen } : {}),
+  });
+  // While another account's details load, the previous ones stay on screen.
+  const last = useRef<CatalogItemDetail | null>(null);
+  if (detail) last.current = detail;
+  const item: CatalogItemDetail = detail ?? last.current ?? preview;
+  const accounts = item.accounts ?? [];
+  // Without a choice the daemon lists the account that would play first.
+  const selected = accounts.find((a) => a.id === chosen) ?? accounts[0];
+  const play: PlayHandler = (target, options = {}) =>
+    onPlay(target, chosen !== undefined ? { ...options, profile: chosen } : options);
   const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
     focusKey: "DETAILS_PAGE",
     isFocusBoundary: true,
@@ -106,19 +166,8 @@ export function DetailsPage({ item: preview, client, onPlay, onClose }: DetailsP
             )}
             <ItemProgress item={item} className="w-[28rem]" />
             <div className="flex items-center gap-[1.2rem] py-[0.6rem]">
-              <ItemActions item={item} keyPrefix="DETAILS" onPlay={onPlay} />
-              {item.accounts && item.accounts.length > 0 && (
-                // Choosing the account follows with the viewer profiles; until then it only shows who is meant.
-                <Focusable
-                  focusKey="DETAILS_PLAY_AS"
-                  disabled
-                  label="Abspielen als (noch nicht verfügbar)"
-                  className="flex items-center gap-[0.8rem] rounded-full bg-white/10 px-[1.6rem] py-[0.8rem] text-[1.4rem] font-bold"
-                >
-                  <AvatarStack accounts={item.accounts} /> Abspielen als
-                  <ChevronDown className="h-[1.5rem] w-[1.5rem]" aria-hidden="true" />
-                </Focusable>
-              )}
+              <ItemActions item={item} keyPrefix="DETAILS" onPlay={play} />
+              {selected && <PlayAs accounts={accounts} selected={selected} onSelect={setChosen} />}
             </div>
             {error && (
               <div role="status" className="text-[1.3rem] text-amber-200">

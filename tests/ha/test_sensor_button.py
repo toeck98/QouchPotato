@@ -8,8 +8,9 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .common import FakeClient, call_entity, get_state, state_doc
+from .common import FakeClient, call_entity, get_state, profiles_doc, state_doc
 
+JELLYFIN_ACCOUNT = "sensor.qouchpotato_jellyfin_account"
 ACTIVE_APP = "sensor.qouchpotato_active_app"
 INSTALL_MODE = "sensor.qouchpotato_installation_type"
 PUBLIC_IP = "sensor.qouchpotato_public_ip_address"
@@ -54,6 +55,22 @@ async def test_diagnostic_sensors(
     assert get_state(hass, PUBLIC_IP).state == "198.51.100.7"
     client.push(vpn={**state_doc()["vpn"], "ip": None})
     assert get_state(hass, PUBLIC_IP).state == STATE_UNKNOWN
+
+
+async def test_jellyfin_account(hass: HomeAssistant, setup_integration: Setup) -> None:
+    client = await setup_integration()
+    assert hass.states.get(JELLYFIN_ACCOUNT) is None
+
+    client.push(profiles=profiles_doc())
+    await hass.async_block_till_done()
+    assert get_state(hass, JELLYFIN_ACCOUNT).state == "Anna"
+    media = {**state_doc()["media"], "account_id": "a2"}
+    client.push(profiles=profiles_doc(), media=media)
+    assert get_state(hass, JELLYFIN_ACCOUNT).state == "Ben"
+    client.push(profiles=profiles_doc(active=None))
+    assert get_state(hass, JELLYFIN_ACCOUNT).state == STATE_UNKNOWN
+    client.push()
+    assert get_state(hass, JELLYFIN_ACCOUNT).state == STATE_UNAVAILABLE
 
 
 # ---- buttons -----------------------------------------------------------------

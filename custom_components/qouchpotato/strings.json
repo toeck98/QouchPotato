@@ -210,6 +210,9 @@
       },
       "ambilight_effect": {
         "name": "Ambilight effect"
+      },
+      "jellyfin_profile": {
+        "name": "Jellyfin profile"
       }
     },
     "sensor": {
@@ -233,6 +236,9 @@
       },
       "public_ip": {
         "name": "Public IP address"
+      },
+      "jellyfin_account": {
+        "name": "Jellyfin account"
       }
     },
     "switch": {

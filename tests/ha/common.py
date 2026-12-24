@@ -156,6 +156,26 @@ def state_doc(
     return state
 
 
+def profiles_doc(
+    active: str | None = "a1", names: tuple[str, ...] = ("Anna", "Ben")
+) -> dict[str, Any]:
+    """Return a ``state.profiles`` document with the accounts a1, a2, …."""
+    return {
+        "jellyfin_active": active,
+        "jellyfin_accounts": [
+            {
+                "id": f"a{number}",
+                "user_id": f"u{number}",
+                "name": name,
+                "color": "#38bdf8",
+                "trailers_enabled": True,
+                "has_pin": False,
+            }
+            for number, name in enumerate(names, 1)
+        ],
+    }
+
+
 def diagnostics_doc(
     *, broker: bool | None = True, helper: bool | None = True, configured: bool = True
 ) -> dict[str, Any]:

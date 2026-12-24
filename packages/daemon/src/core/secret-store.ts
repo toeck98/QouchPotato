@@ -31,11 +31,14 @@ export const SECRET_KEYS = [
   "hyperion.token",
   "media.url_signing_key",
 ] as const;
-export type SecretKey = (typeof SECRET_KEYS)[number];
+export type StaticSecretKey = (typeof SECRET_KEYS)[number];
+/** Per-account Jellyfin access token; the only key family that is not a fixed name. */
+export type JellyfinTokenKey = `jellyfin.account.${string}.token`;
+export type SecretKey = StaticSecretKey | JellyfinTokenKey;
 export type SecretBackend = "dpapi" | "file" | "memory";
 
 /** Environment variables that override the stored value (highest precedence). */
-export const SECRET_ENV_VARS: Readonly<Record<SecretKey, string>> = Object.freeze({
+export const SECRET_ENV_VARS: Readonly<Record<StaticSecretKey, string>> = Object.freeze({
   "api.master_token": API_TOKEN_ENV,
   "jellyfin.api_key": "QOUCHPOTATO_JELLYFIN_API_KEY",
   "immich.api_key": "QOUCHPOTATO_IMMICH_API_KEY",
@@ -58,8 +61,19 @@ export const SECRET_DIR_MODE = 0o700;
 
 const SECRET_KEY_SET: ReadonlySet<string> = new Set(SECRET_KEYS);
 
+/** The account id is restricted to `[a-z0-9-]`, so a key can never escape the secrets directory. */
+const JELLYFIN_TOKEN_KEY = /^jellyfin\.account\.[a-z0-9-]{1,64}\.token$/;
+
+const isStaticSecretKey = (v: string): v is StaticSecretKey => SECRET_KEY_SET.has(v);
+
 export function isSecretKey(v: unknown): v is SecretKey {
-  return typeof v === "string" && SECRET_KEY_SET.has(v);
+  return typeof v === "string" && (SECRET_KEY_SET.has(v) || JELLYFIN_TOKEN_KEY.test(v));
+}
+
+/** Configured keys in a stable order: the fixed ones first, then the account tokens (sorted). */
+function orderKeys(present: ReadonlySet<string>): SecretKey[] {
+  const accounts = [...present].filter((k): k is JellyfinTokenKey => JELLYFIN_TOKEN_KEY.test(k));
+  return [...SECRET_KEYS.filter((k) => present.has(k)), ...accounts.sort()];
 }
 
 export type SecretStoreErrorCode = "invalid_key" | "invalid_value" | "decrypt_failed" | "encrypt_failed";
@@ -83,7 +97,7 @@ export interface SecretStore {
   /** Removes the secret (no-op if absent). */
   delete(key: SecretKey): Promise<void>;
   has(key: SecretKey): Promise<boolean>;
-  /** Names of the configured secrets (in {@link SECRET_KEYS} order) – never their values. */
+  /** Names of the configured secrets ({@link SECRET_KEYS} order, then account tokens) – never their values. */
   listConfigured(): Promise<SecretKey[]>;
 }
 
@@ -139,7 +153,7 @@ export class MemorySecretStore implements SecretStore {
   }
 
   async listConfigured(): Promise<SecretKey[]> {
-    return SECRET_KEYS.filter((k) => this.values.has(k));
+    return orderKeys(new Set(this.values.keys()));
   }
 }
 
@@ -231,8 +245,8 @@ abstract class FileBackedSecretStore implements SecretStore {
       if (isErrno(e, "ENOENT")) return [];
       throw e;
     }
-    const present = new Set(names);
-    return SECRET_KEYS.filter((k) => present.has(`${k}${this.extension}`));
+    const stems = names.filter((n) => n.endsWith(this.extension)).map((n) => n.slice(0, -this.extension.length));
+    return orderKeys(new Set(stems));
   }
 
   private async ensureDir(): Promise<void> {
@@ -489,7 +503,8 @@ export interface ResolveSecretOptions {
 export async function resolveSecret(key: SecretKey, options: ResolveSecretOptions = {}): Promise<ResolvedSecret> {
   assertKey(key);
   const env = options.env ?? process.env;
-  const fromEnv = env[SECRET_ENV_VARS[key]]?.trim();
+  const envName = isStaticSecretKey(key) ? SECRET_ENV_VARS[key] : undefined;
+  const fromEnv = envName ? env[envName]?.trim() : undefined;
   if (fromEnv) return { key, value: fromEnv, source: "env" };
   if (options.store) {
     try {
@@ -505,7 +520,7 @@ export async function resolveSecret(key: SecretKey, options: ResolveSecretOption
   if (legacy) {
     options.warn?.(
       `[secrets] ${key} is read from the plaintext YAML config${options.legacyField ? ` (${options.legacyField})` : ""}; ` +
-        `move it to the secret store or set ${SECRET_ENV_VARS[key]}`,
+        `move it to the secret store${envName ? ` or set ${envName}` : ""}`,
     );
     return { key, value: legacy, source: "legacy_yaml" };
   }

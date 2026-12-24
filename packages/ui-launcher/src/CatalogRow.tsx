@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import type { CatalogItem, DashboardRow } from "@qouchpotato/ui-core";
 import { CARD_SIZE, cardKeyOf, rowKeyOf } from "./catalog-ui";
@@ -114,7 +114,16 @@ export function FocusRow<T>({
   );
 }
 
-const itemId = (item: CatalogItem): string => item.id;
+/**
+ * Card identity within a row. Personal rows may hold the same item once per account, so only repeated ids are
+ * qualified with the account.
+ */
+function cardIds(items: readonly CatalogItem[]): (item: CatalogItem) => string {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { id } of items) (seen.has(id) ? repeated : seen).add(id);
+  return (item) => (repeated.has(item.id) ? `${item.id}@${item.accounts?.[0]?.id ?? ""}` : item.id);
+}
 
 export interface CatalogRowProps {
   row: DashboardRow;
@@ -127,22 +136,23 @@ export const CatalogRow = memo(function CatalogRow({ row, onItemFocus, onItemPre
   const rowKey = rowKeyOf(row);
   const { w, h } = CARD_SIZE[row.layout];
   const handleFocus = useCallback((item: CatalogItem) => onItemFocus(item, rowKey), [onItemFocus, rowKey]);
+  const idOf = useMemo(() => cardIds(row.items), [row.items]);
   return (
     <FocusRow
       rowKey={rowKey}
       title={row.title}
       {...(row.heuristic ? { hint: "Vorschlag" } : {})}
       items={row.items}
-      idOf={itemId}
+      idOf={idOf}
       cardWidth={w}
       cardHeight={h}
       onItemFocus={handleFocus}
       renderCard={(item, onFocus) => (
         <MediaCard
-          key={item.id}
+          key={idOf(item)}
           item={item}
           layout={row.layout}
-          focusKey={cardKeyOf(rowKey, item.id)}
+          focusKey={cardKeyOf(rowKey, idOf(item))}
           onFocus={onFocus}
           onPress={() => onItemPress(item)}
         />

@@ -151,6 +151,48 @@ class UpdateStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class JellyfinAccount:
+    """A connected Jellyfin account (``state.profiles.jellyfin_accounts``)."""
+
+    id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Profiles:
+    """Viewer profiles (``state.profiles``), empty on older daemons."""
+
+    jellyfin_active: str | None = None
+    jellyfin_accounts: tuple[JellyfinAccount, ...] = ()
+
+    @property
+    def options(self) -> dict[str, str]:
+        """Return the account ID of every label; equal names are numbered."""
+        options: dict[str, str] = {}
+        for account in self.jellyfin_accounts:
+            label = account.name
+            number = 1
+            while label in options:
+                number += 1
+                label = f"{account.name} ({number})"
+            options[label] = account.id
+        return options
+
+    def label(self, account_id: str | None) -> str | None:
+        """Return the label of an account, None if it is unknown."""
+        return next((k for k, v in self.options.items() if v == account_id), None)
+
+
+@dataclass(frozen=True, slots=True)
+class MediaRefs:
+    """What daemons with profiles additionally report about the current media."""
+
+    item_id: str | None = None
+    artwork_url: str | None = None
+    account_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class HelloAck:
     """The daemon accepted the HELLO; ``protocol_version`` is the negotiated one."""
 
@@ -291,6 +333,38 @@ def parse_state(value: Any) -> JsonObject:
     for key in ("media", "vpn", "ambilight"):
         _object(data.get(key), key)
     return data
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def parse_profiles(value: Any) -> Profiles:
+    """Parse ``state.profiles``; never fails, unusable parts are left out."""
+    if not isinstance(value, dict):
+        return Profiles()
+    accounts = value.get("jellyfin_accounts")
+    if not isinstance(accounts, list):
+        accounts = []
+    return Profiles(
+        jellyfin_active=_text(value.get("jellyfin_active")),
+        jellyfin_accounts=tuple(
+            JellyfinAccount(id=account_id, name=name)
+            for account in accounts
+            if isinstance(account, dict)
+            and (account_id := _text(account.get("id")))
+            and (name := _text(account.get("name")))
+        ),
+    )
+
+
+def parse_media_refs(media: Mapping[str, Any]) -> MediaRefs:
+    """Parse the optional references of ``state.media``; never fails."""
+    return MediaRefs(
+        item_id=_text(media.get("item_id")),
+        artwork_url=_text(media.get("artwork_url")),
+        account_id=_text(media.get("account_id")),
+    )
 
 
 def _parse_update_result(value: Any) -> UpdateResult | None:

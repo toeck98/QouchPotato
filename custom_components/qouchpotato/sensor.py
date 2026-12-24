@@ -1,4 +1,4 @@
-"""Sensors: active app, installation type and public IP address."""
+"""Sensors: active app, installation type, public IP and Jellyfin account."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import APPS, INSTALL_MODES
-from .entity import QouchPotatoEntity
+from .entity import QouchPotatoEntity, async_add_with_accounts
 from .runtime import QouchPotatoConfigEntry, QouchPotatoRuntime
 
 PARALLEL_UPDATES = 0
@@ -58,6 +58,29 @@ async def async_setup_entry(
     async_add_entities(
         QouchPotatoSensor(entry.runtime_data, description) for description in SENSORS
     )
+    async_add_with_accounts(entry, async_add_entities, JellyfinAccountSensor)
+
+
+class JellyfinAccountSensor(QouchPotatoEntity, SensorEntity):
+    """Jellyfin account that is playing, else the active profile."""
+
+    def __init__(self, runtime: QouchPotatoRuntime) -> None:
+        """Initialize the entity."""
+        super().__init__(runtime, "jellyfin_account")
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True while accounts are connected."""
+        return super().available and bool(self.runtime.profiles.jellyfin_accounts)
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the name of the account."""
+        profiles = self.runtime.profiles
+        playing = self.runtime.media_refs.account_id
+        return profiles.label(playing or profiles.jellyfin_active)
 
 
 class QouchPotatoSensor(QouchPotatoEntity, SensorEntity):

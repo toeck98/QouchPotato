@@ -17,6 +17,7 @@ from homeassistant.components.media_player.const import MediaPlayerEntityFeature
 from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.util import dt as dt_util
 
 from .common import REPORTED_MAC, WOL_MAC, FakeClient, call_entity, get_state, state_doc
@@ -98,6 +99,33 @@ async def test_playing(hass: HomeAssistant, setup_integration: Setup) -> None:
         "Steam",
         "EmulationStation",
     ]
+
+
+@pytest.mark.parametrize(
+    ("artwork", "url"),
+    [
+        ("/api/v1/images/x?sig=1", "http://192.0.2.10:8080/api/v1/images/x?sig=1"),
+        ("https://images.example/cover.webp", "https://images.example/cover.webp"),
+        ("file:///etc/passwd", None),
+        ("http://[", None),
+        (None, None),
+    ],
+)
+async def test_artwork(
+    hass: HomeAssistant,
+    setup_integration: Setup,
+    artwork: str | None,
+    url: str | None,
+) -> None:
+    client = await setup_integration()
+    client.push(media=media(artwork_url=artwork))
+    player: Any = hass.data[DATA_INSTANCES]["media_player"].get_entity(PLAYER)
+    assert player.media_image_url == url
+    picture = get_state(hass, PLAYER).attributes.get("entity_picture")
+    if url is None:
+        assert picture is None
+    else:
+        assert picture.startswith(f"/api/media_player_proxy/{PLAYER}?")
 
 
 @pytest.mark.parametrize(
