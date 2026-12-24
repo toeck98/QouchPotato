@@ -162,6 +162,8 @@ try {
     }
     $help = Invoke-Daemon -AppDir $appDir -Arguments @('--help')
     Check ($help.ExitCode -eq 0 -and $help.Output -match 'qouchpotato-daemon repair') 'node.exe packages\daemon\dist\main.js --help'
+    $koffi = & (Join-Path $appDir 'node.exe') -e (Get-QpKoffiProbe) (Join-Path $appDir 'packages\daemon\dist\main.js') 2>&1
+    Check ($LASTEXITCODE -eq 0 -and ($koffi | Out-String) -match 'koffi ok') 'installed koffi can call Windows'
     foreach ($d in @('config', 'state', 'secrets', 'cache\images', 'cache\steam', 'cache\immich', 'cache\trailers', 'cache\yt-dlp', 'tools', 'logs', 'updates', 'vpn')) {
         Check (Test-Path -LiteralPath (Join-Path $dataDir $d) -PathType Container) ('data dir {0} created' -f $d)
     }

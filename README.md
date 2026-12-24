@@ -123,7 +123,7 @@ mit `unins000.exe /PURGEDATA`). Reparatur des Datenverzeichnisses (fehlende Ordn
 
 1. `QouchPotato-X.Y.Z-win-x64.zip` laden, Prüfsumme gegen `SHA256SUMS.txt` vergleichen und entpacken (z. B. nach `C:\QouchPotato`). Das ZIP enthält `node.exe` und alle Produktionsabhängigkeiten.
 2. Optional in einer Administrator-PowerShell: `.\deploy\windows\setup-appliance.ps1 -NodePath .\node.exe -WhatIf` (Trockenlauf), danach ohne `-WhatIf`. Details: [`deploy/windows/README.md`](deploy/windows/README.md).
-3. Starten: `.\node.exe packages\daemon\dist\main.js` (für die Win32-Anbindung zusätzlich `koffi` bereitstellen, siehe Troubleshooting).
+3. Starten: `.\node.exe packages\daemon\dist\main.js`.
 4. Launcher: `http://127.0.0.1:8080/` – Smartphone: `http://<htpc-ip>:8080/remote/`.
 
 Das Setup-Skript richtet außerdem Firewall-Regel, Task-Scheduler-Autostart (`QouchPotato-Daemon`), HDR-Einstellungen und die mpv-/Jellyfin-Konfiguration ein.
@@ -170,7 +170,7 @@ wie bisher. Liegt `<Daten>/config/config.yaml` vor, wird sie automatisch als Ove
 `--config` > `QOUCHPOTATO_CONFIG` > `<Daten>/config/config.yaml`).
 
 **Secrets** (API-Token, API-Keys, Passwörter) liegen im Secret-Store unter `<Daten>/secrets/` – unter Windows mit
-DPAPI verschlüsselt (`*.dpapi`, benötigt `koffi`), sonst als `*.secret`-Dateien mit `0600`. Vorrang:
+DPAPI verschlüsselt (`*.dpapi`), sonst als `*.secret`-Dateien mit `0600`. Vorrang:
 Umgebungsvariable > Secret-Store > YAML (mit Warnung im Log). Die bestehende Token-Datei `secrets/api-token` wird
 beim Start automatisch nach `api.master_token` übernommen und bleibt erhalten. **Einstellungen** der Oberflächen
 (`<Daten>/state/settings.json`) laufen über `GET`/`PATCH /api/v1/settings`; `GET /api/v1/diagnostics` liefert
@@ -391,7 +391,7 @@ Präfix `homeassistant`. Dieser Weg bleibt funktionsfähig, bekommt aber keine n
 
 | Problem                                                  | Lösung                                                                                                                                                                                                                                     |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Optional dependency "koffi" could not be loaded`        | Unter Windows `pnpm --filter @qouchpotato/daemon add koffi` ausführen (oder `setup-appliance.ps1 -InstallWin32Koffi`) und neu bauen.                                                                                                       |
+| `"koffi" could not be loaded`                            | Fenster, Tasten und Hotkeys funktionieren dann nicht. Mit dem Installer: QouchPotato neu installieren. Aus dem Quellcode: `pnpm install` ohne `--no-optional` ausführen.                                                                   |
 | `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                                                    |
 | CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                                                    |
 | HDR/Dolby Vision fehlt                                   | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); Jellyfin-/mpv-Konfiguration aus `config/` prüfen.                                                             |

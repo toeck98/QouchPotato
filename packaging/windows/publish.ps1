@@ -247,6 +247,11 @@ if ($LASTEXITCODE -ne 0 -or -not (($help | Out-String) -match 'qouchpotato-daemo
     throw ('Bundled daemon smoke test failed (exit {0}): {1}' -f $LASTEXITCODE, ($help | Out-String))
 }
 Write-Host 'Bundled daemon smoke test passed (node.exe packages\daemon\dist\main.js --help).'
+$koffi = & $nodeExe -e (Get-QpKoffiProbe) (Join-Path $AppDir 'packages\daemon\dist\main.js') 2>&1
+if ($LASTEXITCODE -ne 0 -or -not (($koffi | Out-String) -match 'koffi ok')) {
+    throw ('Bundled koffi does not work (exit {0}): {1}' -f $LASTEXITCODE, ($koffi | Out-String))
+}
+Write-Host 'Bundled koffi can call Windows.'
 $nodeVersion = (& $nodeExe --version).Trim()
 if ($nodeVersion -ne [string]$pin.version) { throw ('Bundled node.exe reports {0}, expected {1}' -f $nodeVersion, $pin.version) }
 

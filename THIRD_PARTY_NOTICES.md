@@ -20,7 +20,7 @@ QouchPotato selbst steht unter der [MIT-Lizenz](LICENSE) (Copyright (c) 2026 toe
 ## Produktionsabhängigkeiten
 
 Stand: Lockfile `pnpm-lock.yaml` (Release 0.2.9 + PR 16), erzeugt mit `pnpm licenses list --prod`
-(156 Pakete inkl. transitiver Abhängigkeiten). Alle Lizenzen sind permissiv; es sind keine Copyleft-Lizenzen enthalten.
+(158 Pakete inkl. transitiver Abhängigkeiten). Alle Lizenzen sind permissiv; es sind keine Copyleft-Lizenzen enthalten.
 
 | Lizenz        | Anzahl |
 | ------------- | ------ |
@@ -79,11 +79,10 @@ set-blocking, setprototypeof, split2, which-module, y18n, yaml, yargs-parser
 
 **0BSD** — tslib
 
-## Optionale Laufzeit-Abhängigkeit (nicht im Lockfile)
+## Nur unter Windows genutzt
 
-- **koffi** (MIT) – FFI für die Win32-Anbindung (Hotkeys, Fenster, Eingabe). Wird unter Windows durch
-  `deploy/windows/setup-appliance.ps1 -InstallWin32Koffi` bzw. `pnpm --filter @qouchpotato/daemon add koffi`
-  nachinstalliert. Ohne koffi sind unter Windows Tastatureingabe, globale Hotkeys und Fenstersteuerung nicht verfügbar.
+- **koffi** und **@koromix/koffi-win32-x64** (MIT, © Niels Martignène) – FFI für die Win32-Anbindung: Fenster, Eingabe,
+  globale Hotkeys und DPAPI. Beide liegen dem Installer und dem ZIP bei.
 
 ## Aktualisieren
 
@@ -98,9 +97,9 @@ Die vollständigen Lizenztexte liegen in den jeweiligen Paketen (`node_modules/<
 
 ## English
 
-QouchPotato is MIT-licensed (see [LICENSE](LICENSE)). All 156 production dependencies (incl. transitive ones) use
+QouchPotato is MIT-licensed (see [LICENSE](LICENSE)). All 158 production dependencies (incl. transitive ones) use
 permissive licenses (MIT, ISC, BlueOak-1.0.0, BSD-3-Clause, 0BSD); the per-license list above is generated from
 `pnpm licenses list --prod`. The release bundle ships **no GPL binaries** — in particular no `ffmpeg` and no `mpv`.
 Third-party applications (Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC, Hyperion/HyperHDR)
-are installed separately by the user and remain under their own licenses. `koffi` (MIT) is an optional,
-Windows-only runtime add-on installed by the setup script.
+are installed separately by the user and remain under their own licenses. `koffi` (MIT)
+is included and only used on Windows.
