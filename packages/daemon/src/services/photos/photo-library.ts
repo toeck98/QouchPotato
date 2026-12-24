@@ -66,6 +66,7 @@ export class PhotoLibrary {
   private connection: ImmichConnection | null = null;
   private version: string | null = null;
   private error: ImmichError | null = null;
+  /** The photos match the settings. */
   private loaded = false;
   /** The key was seen to load an image. */
   private imagesChecked = false;
@@ -91,8 +92,10 @@ export class PhotoLibrary {
         moved ||
         immich.memories_enabled !== before.memories_enabled ||
         immich.album_ids.join() !== before.album_ids.join()
-      )
+      ) {
+        this.loaded = false;
         void this.refresh();
+      }
     });
     void this.refresh();
   }

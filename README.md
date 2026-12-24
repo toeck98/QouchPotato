@@ -220,6 +220,21 @@ höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spiele
 - **Falscher Trailer?** In der PWA den Titel unter „Mediathek“ öffnen und einen YouTube-Link einfügen. Unter „System“
   stehen Fortschritt und Speicher; dort lassen sich die Downloads anhalten und der Cache leeren.
 
+### Fotos und Bildschirmschoner
+
+Ohne Eingabe zeigt der Launcher nach 10 Minuten einen Bildschirmschoner: Fotos aus [Immich](https://immich.app/) mit
+Uhrzeit, Ort und Datum, ohne Immich nur die Uhrzeit. Spiele und laufende Wiedergabe unterbricht er nicht; jede Taste
+beendet ihn, ohne sonst etwas auszulösen.
+
+- **Immich verbinden:** „Einstellungen → Fotos“ am TV. Der API-Schlüssel braucht die Rechte `album.read`, `asset.read`,
+  `asset.view` und `memory.read`. Er liegt im Secret-Store und wird nie an Launcher oder Handy ausgegeben.
+- **Auswahl:** Alben wählst du unter „Fotos“ oder in der PWA unter „System“. Dazu kommen auf Wunsch die Erinnerungen
+  des Tages. Videos werden ausgelassen.
+- **Scharf in 4K:** QouchPotato zeigt die Vorschaubilder von Immich. Für einen 4K-Fernseher dort unter
+  „Administration → Einstellungen → Bilder“ die Vorschaugröße auf 2160p stellen.
+- **Anpassen:** Startzeit, Fotowechsel, Hochformat, Einblendungen, Ambilight und das Ausschalten des Fernsehers stehen
+  unter „Einstellungen → Bildschirmschoner“.
+
 ## Bedienung
 
 **LG SIMPLINK (Farbtasten der TV-Fernbedienung)** – Standardbelegung:

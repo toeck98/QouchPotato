@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type DaemonClient, type PreviewReport, reportPreview, type Settings } from "@qouchpotato/ui-core";
 import type { TrailerSession, TrailerStatus } from "./TrailerLayer";
 import type { SystemState } from "./types";
+import type { Ambient } from "./useAmbient";
 import { type Cinema, useCinema } from "./useCinema";
 
 export interface Trailers {
@@ -36,8 +37,10 @@ export function useTrailerSession(options: {
   covered: boolean;
   /** Something is open beside the cards that must not disappear. */
   busy: boolean;
+  ambient: Ambient;
 }): Trailers {
-  const { client, settings, state, covered, busy } = options;
+  const { client, settings, state, busy, ambient } = options;
+  const covered = options.covered || ambient.active;
   const trailers = settings?.trailers;
   const startMuted = trailers?.start_muted ?? true;
   const debounceMs = trailers?.debounce_ms ?? 800;
@@ -62,6 +65,7 @@ export function useTrailerSession(options: {
     client,
     playing: session !== null && status?.phase === "playing" && !busy,
     idleMs: (trailers?.cinema_idle_s ?? 6) * 1000,
+    ambient,
   });
 
   const phase = cinema.active ? "cinema" : (status?.phase ?? "idle");

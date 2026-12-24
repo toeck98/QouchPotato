@@ -126,6 +126,32 @@ body {
   }
 }
 
+/* ---- Screensaver ---- */
+
+.qp-ambient {
+  animation: qp-fade-in 1200ms ease-out both;
+}
+.qp-ambient-frame {
+  animation: qp-fade-in 1500ms ease-in-out both;
+}
+.qp-ambient-zoom {
+  animation: qp-ambient-zoom 14s linear both;
+}
+.qp-ambient-text {
+  text-shadow: 0 0.1rem 0.8rem rgba(0, 0, 0, 0.75);
+  transition: transform 4s ease-in-out;
+}
+@keyframes qp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes qp-ambient-zoom {
+  to {
+    transform: scale(1.08);
+  }
+}
+
 /* ---- Cinema mode: nothing but the trailer ---- */
 
 /* `visibility` follows once the menu has faded out: hidden layers cost the GPU nothing. */
@@ -178,7 +204,9 @@ body {
   .qp-trailer {
     transition: none;
   }
-  .qp-ken-burns {
+  .qp-ken-burns,
+  .qp-ambient-frame,
+  .qp-ambient-zoom {
     animation: none;
   }
   .qp-autohide {
@@ -194,7 +222,9 @@ body {
   .qp-trailer {
     transition: none;
   }
-  .qp-ken-burns {
+  .qp-ken-burns,
+  .qp-ambient-frame,
+  .qp-ambient-zoom {
     animation: none;
   }
   .qp-autohide {

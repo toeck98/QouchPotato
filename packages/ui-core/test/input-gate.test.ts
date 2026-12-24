@@ -90,6 +90,30 @@ describe("InputGate", () => {
     expect(seen.at(-1)).toBe("keydown:Enter");
   });
 
+  it("stays closed for a key that is still held from before", () => {
+    gate.close();
+    key("keydown", "Enter", true);
+    key("keyup", "Enter");
+    expect(seen).toEqual([]);
+    expect(onReveal).not.toHaveBeenCalled();
+    key("keydown", "Enter");
+    expect(onReveal).toHaveBeenCalledOnce();
+  });
+
+  it("ignores the next key for a moment only if another device opened it", () => {
+    gate.close();
+    gate.open();
+    key("keydown", "Enter");
+    expect(seen).toEqual(["keydown:Enter"]);
+    gate.close();
+    gate.open(true);
+    key("keydown", "ArrowUp");
+    now += 301;
+    key("keydown", "ArrowDown");
+    expect(seen).toEqual(["keydown:Enter", "keydown:ArrowDown"]);
+    expect(onReveal).not.toHaveBeenCalled();
+  });
+
   it("ignores a trembling mouse, reacts to a real movement and swallows the whole click", () => {
     gate.close();
     for (let i = 0; i < 20; i++) {

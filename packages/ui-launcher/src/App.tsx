@@ -18,12 +18,14 @@ import {
   vpnCountriesOf,
 } from "@qouchpotato/ui-core";
 import type { LaunchableApp } from "./AppsRow";
+import { AmbientScreen } from "./AmbientScreen";
 import { BluetoothPage } from "./BluetoothPage";
 import { CinemaHint } from "./CinemaHint";
 import { type NavTarget, primaryAction } from "./catalog-ui";
 import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
 import type { PlayHandler } from "./HeroInfo";
+import { PhotosPage } from "./PhotosPage";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
 import { ProfilePickerOverlay } from "./ProfilePickerOverlay";
 import { SteamSwitchConfirm, SteamSwitchProgress } from "./SteamSwitchOverlay";
@@ -38,6 +40,7 @@ import { UpdateBanner } from "./UpdateBanner";
 import { UpdateOverlay } from "./UpdateOverlay";
 import { ERROR_CLEAR_MS, useDaemon } from "./useDaemon";
 import { releaseMedia } from "./trailer-player";
+import { useAmbient } from "./useAmbient";
 import { useGamepadNavigation } from "./useGamepadNavigation";
 import { useTrailerSession } from "./useTrailerSession";
 import { OledProtection } from "./useOledProtection";
@@ -242,12 +245,14 @@ export default function App() {
   live.current = { state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates, modal };
 
   const details = overlay?.name === "details";
+  const ambient = useAmbient(client, state);
   const trailers = useTrailerSession({
     client,
     settings: settings.settings,
     state,
     covered: modal || pairOpen || pickerOpen || (overlay !== null && !details) || page.name === "settings",
     busy: panel !== null || message !== null,
+    ambient,
   });
   useGamepadNavigation(trailers.cinema.gate);
   const { toggleSound, sound: trailerOn } = trailers;
@@ -506,6 +511,8 @@ export default function App() {
             store={settings}
             {...(page.tab ? { initialTab: page.tab } : {})}
           />
+        ) : page.name === "photos" ? (
+          <PhotosPage client={client} onOpenSettings={openSettings} />
         ) : (
           <SectionPage
             key={page.name}
@@ -610,6 +617,9 @@ export default function App() {
         {steamProgress && <SteamSwitchProgress progress={steamProgress} onCancel={cancelSteamSwitch} />}
 
         {trailers.cinema.active && <CinemaHint />}
+        {ambient.active && settings.settings?.ambient && (
+          <AmbientScreen client={client} settings={settings.settings.ambient} />
+        )}
         {/* REST/WebSocket errors and answers of the daemon to „Abspielen“ */}
         {banner && <Banner message={banner} />}
         <UpdateOverlay client={client} />

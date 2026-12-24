@@ -47,6 +47,7 @@ Stand: Lockfile `pnpm-lock.yaml` (Release 0.2.9 + PR 16), erzeugt mit `pnpm lice
 | lucide-react                             | ui-launcher, ui-remote | ISC    |
 | @noriginmedia/norigin-spatial-navigation | ui-launcher            | MIT    |
 | qrcode                                   | ui-launcher            | MIT    |
+| thumbhash                                | ui-launcher            | MIT    |
 
 ### Alle Produktionspakete nach Lizenz
 
@@ -66,7 +67,7 @@ p-locate, p-try, path-exists, pino, pino-abstract-transport, pino-std-serializer
 process-nextick-args, process-warning, qrcode, quick-format-unescaped, react, react-dom, readable-stream, real-require,
 require-directory, require-from-string, ret, reusify, rfdc, safe-buffer, safe-regex2, safe-stable-stringify,
 scheduler, set-cookie-parser, smart-buffer, socks, sonic-boom, source-map-support, statuses, string_decoder,
-string-width, strip-ansi, thread-stream, toad-cache, toidentifier, typedarray, undici-types, util-deprecate,
+string-width, strip-ansi, thread-stream, thumbhash, toad-cache, toidentifier, typedarray, undici-types, util-deprecate,
 worker-factory, worker-timers, worker-timers-broker, worker-timers-worker, wrap-ansi, ws, yargs, zod
 
 **ISC** — cliui, fastq, get-caller-file, inherits, lru-cache (10.x), lucide-react, require-main-filename, semver,
