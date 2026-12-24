@@ -27,11 +27,13 @@ export interface TestCertificateOptions {
 }
 
 export function testCertificate(options: TestCertificateOptions = {}): { cert: string; key: string } {
+  // OpenSSL finds an issuer by name: two certificates of the same name could not be trusted side by side.
+  const subject = `QouchPotato test ${randomBytes(4).toString("hex")}`;
   const {
     names = ["localhost"],
     notBefore = new Date(Date.now() - 86_400_000),
     notAfter = new Date(Date.now() + 90 * 86_400_000),
-    issuer = "QouchPotato test",
+    issuer = subject,
   } = options;
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const ecdsaSha256 = seq(oid("2a8648ce3d040302"));
@@ -44,7 +46,7 @@ export function testCertificate(options: TestCertificateOptions = {}): { cert: s
     ecdsaSha256,
     name(issuer),
     seq(time(notBefore), time(notAfter)),
-    name("QouchPotato test"),
+    name(subject),
     publicKey.export({ type: "spki", format: "der" }),
     der(0xa3, seq(seq(oid("551d11"), der(0x04, seq(...altNames))))),
   );

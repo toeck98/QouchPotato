@@ -181,7 +181,8 @@ export class TlsListener {
       readFile(config[name], "utf8").catch((e: NodeJS.ErrnoException) => {
         throw new TlsCertificateError(`${name} cannot be read (${e.code ?? "error"})`);
       });
-    const [cert, key] = await Promise.all([read("cert_file"), read("key_file")]);
+    const cert = await read("cert_file");
+    const key = await read("key_file");
     if (this.server && cert === this.active?.cert && key === this.active.key) return;
     const { notAfter, warnings } = checkTlsCertificate(cert, key, { hostnames: config.hostnames, now: this.now() });
     if (this.stopped) return;

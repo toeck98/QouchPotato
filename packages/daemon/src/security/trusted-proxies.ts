@@ -11,7 +11,7 @@ export function isProxyRange(value: string): boolean {
 
 /** `::ffff:192.0.2.1` (IPv4 client of a dual-stack socket) → `192.0.2.1`. */
 const normalize = (address: string): string => {
-  const bare = address.trim().replace(/%.*$/, "");
+  const [bare = ""] = address.trim().split("%", 1);
   return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(bare) ? bare.slice(7) : bare;
 };
 

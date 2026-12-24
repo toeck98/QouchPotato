@@ -19,7 +19,7 @@ import {
   type TlsOptions,
   TrustedProxies,
 } from "../src/index.js";
-import { testCertificate } from "./helpers/certificate.js";
+import { testCertificate as issue } from "./helpers/certificate.js";
 
 const MASTER = ["tls", "listener", "test"].join("-");
 const DAY = 86_400_000;
@@ -28,12 +28,22 @@ let dir: string;
 let api: DaemonApiServer | null = null;
 let tls: TlsListener | null = null;
 let blocker: Server | null = null;
+/** Every certificate of the current test; the clients below trust these and nothing else. */
+let issued: string[] = [];
+const testCertificate: typeof issue = (options) => {
+  const pair = issue(options);
+  issued.push(pair.cert);
+  return pair;
+};
+/** The clients connect by IP address, the certificates carry other names. */
+const trust = () => ({ ca: issued, checkServerIdentity: () => undefined });
 const log = { info: vi.fn(), warn: vi.fn() };
 const warnings = () => log.warn.mock.calls.map(([m]) => String(m));
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "qp-tls-"));
   vi.clearAllMocks();
+  issued = [];
 });
 afterEach(async () => {
   await api?.stop();
@@ -78,7 +88,7 @@ async function startAll(options: Partial<TlsOptions> = {}, now?: () => number, s
 const get = (port: number, url: string, headers: Record<string, string> = {}) =>
   new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
     https
-      .get({ host: "127.0.0.1", port, path: url, headers, rejectUnauthorized: false, agent: false }, (res) => {
+      .get({ host: "127.0.0.1", port, path: url, headers, agent: false, ...trust() }, (res) => {
         let body = "";
         res.on("data", (chunk) => {
           body += chunk;
@@ -90,7 +100,7 @@ const get = (port: number, url: string, headers: Record<string, string> = {}) =>
 
 const servedCertificate = (port: number) =>
   new Promise<string>((resolve, reject) => {
-    const socket: TLSSocket = connect({ host: "127.0.0.1", port, rejectUnauthorized: false }, () => {
+    const socket: TLSSocket = connect({ host: "127.0.0.1", port, ...trust() }, () => {
       resolve(socket.getPeerX509Certificate()?.toString() ?? "");
       socket.destroy();
     });
@@ -142,7 +152,7 @@ describe("TlsListener", () => {
     expect((await get(port, "/health", { Host: "evil.example" })).status).toBe(400);
 
     const ws = new WebSocket(`wss://127.0.0.1:${port}/ws`, {
-      rejectUnauthorized: false,
+      ...trust(),
       headers: { Authorization: `Bearer ${MASTER}` },
     });
     const first = await new Promise((resolve, reject) => {
