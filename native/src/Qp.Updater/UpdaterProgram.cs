@@ -32,7 +32,8 @@ public static class UpdaterProgram
           qp-updater install --install-dir <app-dir> --target <X.Y.Z> --pid <daemon-pid> [--exit-timeout <seconds>]
 
         Releases are resolved from https://github.com/toeck98/QouchPotato only (fixed, HTTPS, allowlisted hosts),
-        verified against SHA256SUMS.txt and Authenticode, and applied only after the daemon exited gracefully.
+        and applied only after the daemon exited gracefully. "install" requires a valid ECDSA P-256 signature
+        (SHA256SUMS.sig) over SHA256SUMS.txt; "apply" additionally requires Authenticode on the package binaries.
         Do not run "install" by hand from the app directory: QouchPotato starts it from a private copy.
         """;
 
@@ -81,6 +82,7 @@ public static class UpdaterProgram
 
             var installer = new InstallerUpdatePipeline(
                 transport,
+                ReleaseSignatureVerifier.Embedded(),
                 new PlatformAuthenticodeVerifier(),
                 CreateShutdownSignaler(),
                 new ProcessExitWaiter(),

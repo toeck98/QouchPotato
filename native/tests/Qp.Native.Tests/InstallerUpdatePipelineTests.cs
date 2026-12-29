@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Qp.Common.Security;
@@ -15,6 +16,12 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
     private const string SumsUrl = "https://release-assets.githubusercontent.com/sums";
     private const string InstallerUrl = "https://objects.githubusercontent.com/setup.exe";
 
+    private const string SignatureUrl = "https://release-assets.githubusercontent.com/sig";
+    private const string CurrentSumsUrl = "https://release-assets.githubusercontent.com/current-sums";
+    private const string CurrentSignatureUrl = "https://release-assets.githubusercontent.com/current-sig";
+    private const string LastGoodContent = "MZ-last-good";
+
+    private readonly ECDsa _releaseKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly TempDir _root = new();
     private readonly string _appDir;
     private readonly string _dataDir;
@@ -44,16 +51,26 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
             }
         };
         PublishRelease(TestSupport.Sha256Hex(_installer));
+        PublishSignedSums(
+            "v" + Current,
+            CurrentSumsUrl,
+            CurrentSignatureUrl,
+            CurrentSums(TestSupport.Sha256Hex(Encoding.UTF8.GetBytes(LastGoodContent))));
     }
 
-    public void Dispose() => _root.Dispose();
+    public void Dispose()
+    {
+        _releaseKey.Dispose();
+        _root.Dispose();
+    }
 
     private string UpdatesDir => Path.Combine(_dataDir, UpdateFiles.UpdatesDirectoryName);
 
     private string LastGood => UpdateFiles.LastGoodInstallerPath(_dataDir);
 
-    private InstallerUpdatePipeline Pipeline() => new(
+    private InstallerUpdatePipeline Pipeline(string? publicKeyPem = null) => new(
         _transport,
+        new ReleaseSignatureVerifier(publicKeyPem ?? _releaseKey.ExportSubjectPublicKeyInfoPem()),
         _verifier,
         _shutdown,
         _waiter,
@@ -178,7 +195,7 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
         Assert.Equal(2, _runner.Calls.Count);
         Assert.Equal(LastGood, _runner.Calls[1].Path);
         Assert.Equal(ExpectedArgs("/ALLUSERS", UpdateFiles.RollbackLogFileName), _runner.Calls[1].Args);
-        Assert.Contains(LastGood, _verifier.Files);
+        Assert.Contains(_transport.Requests, u => u.AbsoluteUri == CurrentSignatureUrl);
         AssertBlocked(UpdateBlockReasons.RolledBack);
         using var last = ReadJson(UpdateFiles.LastResultFileName);
         Assert.Equal(UpdateResultKinds.RolledBack, last.RootElement.GetProperty("result").GetString());
@@ -216,16 +233,102 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
     }
 
     [Fact]
-    public async Task Unsigned_last_good_installer_is_never_run()
+    public async Task Modified_last_good_installer_is_never_run()
     {
-        WriteLastGood();
+        WriteLastGood("MZ-something-else");
         _runner.Results.Enqueue(new InstallerRunResult(true, true, 1));
-        _verifier.InvalidFiles.Add(LastGood);
 
         var outcome = await Pipeline().ApplyAsync(Options());
 
-        Assert.Equal(UpdateFailure.RollbackFailed, outcome.Failure);
-        Assert.Single(_runner.Calls);
+        AssertRollbackRefused(outcome, "does not match the signed checksum");
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("wrong key")]
+    [InlineData("modified checksums")]
+    public async Task Rollback_needs_a_valid_signature_of_the_installed_release(string problem)
+    {
+        WriteLastGood();
+        _runner.Results.Enqueue(new InstallerRunResult(true, true, 1));
+        var sums = CurrentSums(TestSupport.Sha256Hex(Encoding.UTF8.GetBytes(LastGoodContent)));
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        switch (problem)
+        {
+            case "missing":
+                _transport.Remove(CurrentSignatureUrl);
+                break;
+            case "wrong key":
+                _transport.Content(CurrentSignatureUrl, Sign(otherKey, sums));
+                break;
+            default:
+                _transport.Content(CurrentSumsUrl, [.. sums, (byte)'\n']);
+                break;
+        }
+
+        var outcome = await Pipeline().ApplyAsync(Options());
+
+        AssertRollbackRefused(outcome, "cannot be verified");
+    }
+
+    [Fact]
+    public async Task Missing_signature_aborts_before_the_installer_is_downloaded()
+    {
+        _transport.Remove(SignatureUrl);
+
+        var outcome = await Pipeline().ApplyAsync(Options());
+
+        AssertFailedBeforeShutdown(outcome, UpdateFailure.DownloadFailed);
+        Assert.Contains(UpdateEndpoints.SignatureFileName, outcome.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_transport.Requests, u => u.AbsoluteUri == InstallerUrl);
+        Assert.Equal(0, _daemon.Starts);
+    }
+
+    [Fact]
+    public async Task Modified_checksum_file_is_rejected()
+    {
+        // Still parses and lists the right installer hash, but is not what was signed.
+        var name = UpdateEndpoints.InstallerFileName(Target);
+        _transport.Content(SumsUrl, Encoding.UTF8.GetBytes($"{TestSupport.Sha256Hex(_installer)}  {name}\n"));
+
+        var outcome = await Pipeline().ApplyAsync(Options());
+
+        AssertFailedBeforeShutdown(outcome, UpdateFailure.SignatureInvalid);
+        Assert.DoesNotContain(_transport.Requests, u => u.AbsoluteUri == InstallerUrl);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10)]
+    public async Task Modified_signature_is_rejected(int flippedByte)
+    {
+        var signature = Sign(_releaseKey, TargetSums(TestSupport.Sha256Hex(_installer)));
+        signature[flippedByte] ^= 0x01;
+        _transport.Content(SignatureUrl, signature);
+
+        var outcome = await Pipeline().ApplyAsync(Options());
+
+        AssertFailedBeforeShutdown(outcome, UpdateFailure.SignatureInvalid);
+    }
+
+    [Fact]
+    public async Task Signature_of_another_key_is_rejected()
+    {
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        _transport.Content(SignatureUrl, Sign(otherKey, TargetSums(TestSupport.Sha256Hex(_installer))));
+
+        var outcome = await Pipeline().ApplyAsync(Options());
+
+        AssertFailedBeforeShutdown(outcome, UpdateFailure.SignatureInvalid);
+    }
+
+    [Fact]
+    public async Task Build_without_a_release_key_refuses_every_update()
+    {
+        var outcome = await Pipeline("PLACEHOLDER").ApplyAsync(Options());
+
+        AssertFailedBeforeShutdown(outcome, UpdateFailure.SignatureInvalid);
+        Assert.Contains("no release signing key", outcome.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -241,9 +344,9 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
         AssertNothingInstalled();
         using var last = ReadJson(UpdateFiles.LastResultFileName);
         Assert.Equal("BlockedVersion", last.RootElement.GetProperty("failure").GetString());
-        // The daemon shut itself down after the hand-off: it is started again once it is gone.
-        Assert.Single(_waiter.Calls);
-        Assert.Equal(1, _daemon.Starts);
+        // The daemon waits for waiting_for_exit: it is still running and must not be started a second time.
+        Assert.Empty(_waiter.Calls);
+        Assert.Equal(0, _daemon.Starts);
     }
 
     [Theory]
@@ -273,7 +376,7 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
     [Fact]
     public async Task Missing_checksum_entry_aborts()
     {
-        _transport.Content(SumsUrl, Encoding.UTF8.GetBytes($"{TestSupport.RandomSha256Hex()}  something-else.exe\n"));
+        PublishSignedSums(Tag, SumsUrl, SignatureUrl, Encoding.UTF8.GetBytes($"{TestSupport.RandomSha256Hex()}  something-else.exe\n"));
 
         var outcome = await Pipeline().ApplyAsync(Options());
 
@@ -284,13 +387,14 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
     [InlineData(AuthenticodeStatus.NotSigned)]
     [InlineData(AuthenticodeStatus.Untrusted)]
     [InlineData(AuthenticodeStatus.NotSupported)]
-    public async Task Bad_signature_aborts_before_shutdown_and_installer(AuthenticodeStatus status)
+    public async Task Authenticode_alone_does_not_block_a_release_with_a_valid_signature(AuthenticodeStatus status)
     {
         _verifier.Status = status;
 
         var outcome = await Pipeline().ApplyAsync(Options());
 
-        AssertFailedBeforeShutdown(outcome, UpdateFailure.SignatureInvalid);
+        Assert.Equal(UpdateState.Completed, outcome.State);
+        Assert.Single(_verifier.Files);
     }
 
     [Fact]
@@ -493,19 +597,43 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
             "{\"schema_version\":1,\"mode\":\"" + mode + "\",\"data_dir\":\"" + _dataDir.Replace("\\", "\\\\", StringComparison.Ordinal)
             + "\",\"installer_version\":\"" + version + "\"}");
 
-    private void WriteLastGood()
+    private void WriteLastGood(string content = LastGoodContent)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(LastGood)!);
-        File.WriteAllText(LastGood, "MZ-last-good");
+        File.WriteAllText(LastGood, content);
+    }
+
+    private void AssertRollbackRefused(UpdateOutcome outcome, string expectedMessage)
+    {
+        Assert.Equal(UpdateState.Failed, outcome.State);
+        Assert.Equal(UpdateFailure.RollbackFailed, outcome.Failure);
+        Assert.Contains(expectedMessage, outcome.Message, StringComparison.Ordinal);
+        Assert.Single(_runner.Calls);
+        AssertBlocked(UpdateBlockReasons.InstallFailed);
+        Assert.Equal(1, _daemon.Starts);
+    }
+
+    private static byte[] Sign(ECDsa key, byte[] data) =>
+        key.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+
+    private static byte[] TargetSums(string installerSha) => Encoding.UTF8.GetBytes(
+        $"{new string('a', 64)}  other-file.zip\n{installerSha}  {UpdateEndpoints.InstallerFileName(Target)}\n");
+
+    private static byte[] CurrentSums(string installerSha) =>
+        Encoding.UTF8.GetBytes($"{installerSha}  {UpdateEndpoints.InstallerFileName(Current)}\n");
+
+    private void PublishSignedSums(string tag, string sumsUrl, string signatureUrl, byte[] sums)
+    {
+        _transport.Redirect(UpdateEndpoints.ReleaseAsset(tag, UpdateEndpoints.ChecksumFileName), sumsUrl);
+        _transport.Content(sumsUrl, sums);
+        _transport.Redirect(UpdateEndpoints.ReleaseAsset(tag, UpdateEndpoints.SignatureFileName), signatureUrl);
+        _transport.Content(signatureUrl, Sign(_releaseKey, sums));
     }
 
     private void PublishRelease(string installerSha)
     {
         var name = UpdateEndpoints.InstallerFileName(Target);
-        _transport.Redirect(UpdateEndpoints.ReleaseAsset(Tag, UpdateEndpoints.ChecksumFileName), SumsUrl);
-        _transport.Content(
-            SumsUrl,
-            Encoding.UTF8.GetBytes($"{TestSupport.RandomSha256Hex()}  other-file.zip\n{installerSha}  {name}\n"));
+        PublishSignedSums(Tag, SumsUrl, SignatureUrl, TargetSums(installerSha));
         _transport.Redirect(UpdateEndpoints.ReleaseAsset(Tag, name), InstallerUrl);
         _transport.Content(InstallerUrl, _installer);
     }
@@ -521,6 +649,8 @@ public sealed class InstallerUpdatePipelineTests : IDisposable
 
         public void Content(string url, byte[] body) =>
             _routes[new Uri(url).AbsoluteUri] = () => new TransportResponse(200, null, new MemoryStream(body));
+
+        public void Remove(string url) => _routes.Remove(new Uri(url).AbsoluteUri);
 
         public Task<TransportResponse> SendAsync(Uri uri, CancellationToken cancellationToken)
         {

@@ -145,6 +145,7 @@ Meldewege: [SECURITY.md](../SECURITY.md).
 
 1. Jeder Pull Request läuft durch CI unter Linux und Windows, samt Installer-Test und Browsertests.
 2. `release-please` sammelt die Änderungen in einem Release-PR. Wird er gemergt, entsteht ein Entwurf.
-3. `release.yml` baut und testet den Installer unter Windows, erzeugt Prüfsummen, SBOM und Herkunftsnachweis und
-   veröffentlicht erst dann. Ein unfertiges Release ist deshalb nie sichtbar.
+3. `release.yml` baut und testet den Installer unter Windows, erzeugt Prüfsummen, SBOM und Herkunftsnachweis, lässt
+   die Prüfsummen nach manueller Freigabe signieren (ECDSA P-256, Environment `release-signing`) und veröffentlicht
+   erst dann. Ein unfertiges Release ist deshalb nie sichtbar. Der Updater installiert nur signiert geprüfte Dateien.
 4. HTPC und HACS finden die neue Version selbst. Zur Installation: [Updates](user/updates.md).
