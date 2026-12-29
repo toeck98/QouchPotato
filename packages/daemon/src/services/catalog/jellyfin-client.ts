@@ -66,6 +66,7 @@ export interface JellyfinMediaStream {
   AudioSpatialFormat?: string;
   Index?: number;
   IsExternal?: boolean;
+  IsDefault?: boolean;
   IsTextSubtitleStream?: boolean;
 }
 
@@ -86,7 +87,8 @@ export interface JellyfinItem {
   Genres?: string[];
   People?: { Name?: string; Type?: string }[];
   MediaStreams?: JellyfinMediaStream[];
-  MediaSources?: { Id?: string }[];
+  /** The default indices follow the language preferences of the user who asked. */
+  MediaSources?: { Id?: string; DefaultAudioStreamIndex?: number; DefaultSubtitleStreamIndex?: number }[];
   ImageTags?: Record<string, string>;
   BackdropImageTags?: string[];
   ImageBlurHashes?: Record<string, Record<string, string>>;
@@ -489,6 +491,7 @@ export class JellyfinClient {
     startPositionTicks: number,
     token: string,
     deviceId: string,
+    tracks: { audioIndex?: number; subtitleIndex?: number } = {},
   ): Promise<void> {
     await this.request(`/Sessions/${enc(sessionId)}/Playing`, {
       deviceId,
@@ -498,6 +501,8 @@ export class JellyfinClient {
         playCommand: "PlayNow",
         itemIds: itemId,
         startPositionTicks: startPositionTicks > 0 ? Math.round(startPositionTicks) : undefined,
+        audioStreamIndex: tracks.audioIndex,
+        subtitleStreamIndex: tracks.subtitleIndex,
       },
     });
   }
