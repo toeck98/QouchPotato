@@ -5,28 +5,21 @@ import {
   type CatalogAccountBadge,
   type CatalogItem,
   type CatalogItemDetail,
-  type CatalogMediaStream,
   type DaemonClient,
   useCatalogDetail,
 } from "@qouchpotato/ui-core";
 import { BackdropStage } from "./BackdropStage";
-import { backdropOf, secondaryTitle } from "./catalog-ui";
+import { backdropOf, secondaryTitle, streamText } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { ItemActions, ItemMeta, ItemProgress, ItemTitle, type PlayHandler, type TrailerSound } from "./HeroInfo";
 import { AvatarStack } from "./MediaCard";
+import { TrackPicker, type TrackPicks } from "./TrackPicker";
 import { TrailerLayer, type TrailerSession } from "./TrailerLayer";
 
 const STREAM_LABELS: Readonly<Record<string, string>> = { video: "Video", audio: "Ton", subtitle: "Untertitel" };
 const MAX_CAST = 12;
 
 const streamType = (type: string): string => type.toLowerCase();
-
-function streamText(stream: CatalogMediaStream): string {
-  if (stream.title) return stream.title;
-  const parts = [stream.language?.toUpperCase(), stream.codec?.toUpperCase()];
-  if (stream.channels) parts.push(stream.channels > 2 ? `${stream.channels - 1}.1` : `${stream.channels}.0`);
-  return parts.filter(Boolean).join(" ") || "Unbekannt";
-}
 
 /** Metadata table: people, genres and streams, only what the provider knows. */
 function Facts({ item }: { item: CatalogItemDetail }) {
@@ -132,8 +125,18 @@ export function DetailsPage({
   const accounts = item.accounts ?? [];
   // Without a choice the daemon lists the account that would play first.
   const selected = accounts.find((a) => a.id === chosen) ?? accounts[0];
+  // Stream picks belong to one file: a series that moved on to the next episode starts over.
+  const mediaId = item.media_item_id ?? item.id;
+  const [picked, setPicked] = useState<{ mediaId: string; picks: TrackPicks }>({ mediaId, picks: {} });
+  const picks: TrackPicks = picked.mediaId === mediaId ? picked.picks : {};
   const play: PlayHandler = (target, options = {}) =>
-    onPlay(target, chosen !== undefined ? { ...options, profile: chosen } : options);
+    onPlay(target, {
+      ...options,
+      ...(chosen !== undefined ? { profile: chosen } : {}),
+      ...(picks.audio !== undefined ? { audioTrackIndex: picks.audio } : {}),
+      ...(picks.subtitle !== undefined ? { subtitleTrackIndex: picks.subtitle } : {}),
+      ...(item.media_item_id !== undefined && Object.keys(picks).length > 0 ? { mediaItemId: item.media_item_id } : {}),
+    });
   const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
     focusKey: "DETAILS_PAGE",
     isFocusBoundary: true,
@@ -177,6 +180,12 @@ export function DetailsPage({
               </p>
             )}
             <ItemProgress item={item} className="w-[28rem]" />
+            <TrackPicker
+              key={mediaId}
+              streams={item.media_streams ?? []}
+              picks={picks}
+              onPick={(next) => setPicked({ mediaId, picks: next })}
+            />
             <div className="flex items-center gap-[1.2rem] py-[0.6rem]">
               <ItemActions item={item} keyPrefix="DETAILS" onPlay={play} trailerSound={trailerSound} />
               {selected && <PlayAs accounts={accounts} selected={selected} onSelect={setChosen} />}

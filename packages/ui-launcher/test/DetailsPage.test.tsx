@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { getCurrentFocusKey } from "@noriginmedia/norigin-spatial-navigation";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { getCurrentFocusKey, setFocus } from "@noriginmedia/norigin-spatial-navigation";
 import { type CatalogItem, type CatalogItemDetail, DaemonClient } from "@qouchpotato/ui-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DetailsPage } from "../src/DetailsPage";
@@ -95,6 +95,61 @@ describe("DetailsPage", () => {
     expect(button("Abspielen als Ben")).toBeInTheDocument();
     fireEvent.click(button("Abspielen"));
     expect(onPlay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: item.id }), { profile: "b2" });
+  });
+
+  const streams = [
+    { type: "Audio", index: 1, title: "Deutsch", is_default: true },
+    { type: "Audio", index: 2, title: "Englisch" },
+    { type: "Subtitle", index: 3, title: "Deutsch SDH" },
+  ];
+
+  const enter = async (focusKey: string) => {
+    await act(async () => {
+      await setFocus(focusKey);
+    });
+    fireEvent.keyDown(window, { key: "Enter", keyCode: 13 });
+    fireEvent.keyUp(window, { key: "Enter", keyCode: 13 });
+    await flushAsync();
+  };
+
+  it("picks audio and subtitles with the D-pad before playing", async () => {
+    const item = makeItem("1");
+    const { onPlay } = await renderDetails(item, { ...item, media_streams: streams });
+    expect(getCurrentFocusKey()).toBe("DETAILS_PLAY");
+    expect(button("Ton: Deutsch")).toBeInTheDocument();
+    expect(button("Untertitel: Aus")).toBeInTheDocument();
+
+    await enter("DETAILS_TRACK_audio");
+    await enter("DETAILS_TRACK_audio_2");
+    expect(getCurrentFocusKey()).toBe("DETAILS_TRACK_audio");
+    expect(button("Ton: Englisch")).toBeInTheDocument();
+    await enter("DETAILS_TRACK_subtitle");
+    await enter("DETAILS_TRACK_subtitle_3");
+    expect(button("Untertitel: Deutsch SDH")).toBeInTheDocument();
+    await enter("DETAILS_TRACK_subtitle");
+    await enter("DETAILS_TRACK_subtitle_-1");
+
+    await enter("DETAILS_PLAY");
+    expect(onPlay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: item.id }), {
+      audioTrackIndex: 2,
+      subtitleTrackIndex: -1,
+    });
+  });
+
+  it("sends nothing untouched, and names the episode a series pick was made for", async () => {
+    const item = makeItem("1", { kind: "series" });
+    const { onPlay } = await renderDetails(item, { ...item, media_item_id: "jf:e1", media_streams: streams });
+    await enter("DETAILS_PLAY");
+    await enter("DETAILS_TRACK_audio");
+    await enter("DETAILS_TRACK_audio_2");
+    await enter("DETAILS_PLAY");
+    expect(onPlay.mock.calls.map((c) => c[1])).toEqual([{}, { audioTrackIndex: 2, mediaItemId: "jf:e1" }]);
+  });
+
+  it("offers no track choice without one", async () => {
+    const item = makeItem("1");
+    await renderDetails(item, { ...item, media_streams: [{ type: "Audio", index: 1, title: "Deutsch" }] });
+    expect(screen.queryByRole("button", { name: /^(Ton|Untertitel):/ })).toBeNull();
   });
 
   it("keeps the preview for unknown items and closes with „Zurück“", async () => {

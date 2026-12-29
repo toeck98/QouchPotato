@@ -9,4 +9,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Public key of the release signature (ReleaseSignatureVerifier); replaced once by the repository owner. -->
+    <EmbeddedResource Include="Security\release-signing-key.pub.pem" LogicalName="Qp.Common.Security.release-signing-key.pub.pem" />
+  </ItemGroup>
+
 </Project>

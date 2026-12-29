@@ -11,10 +11,16 @@ import type { JellyfinConfig, JellyfinRowId } from "../../config/schema.js";
 import type { MediaUrlSigner } from "../../security/media-signer.js";
 import type { ImageProvider, ImageProviderTarget } from "../image-proxy.js";
 import { resolveAccount } from "./account-resolver.js";
-import { CatalogError, type CatalogProvider, type CatalogProviderContext } from "./catalog-service.js";
+import {
+  CatalogError,
+  type CatalogPlayOptions,
+  type CatalogProvider,
+  type CatalogProviderContext,
+} from "./catalog-service.js";
 import type { JellyfinAccountManager, JellyfinCredentials } from "./jellyfin-account-manager.js";
 import type { JellyfinClient, JellyfinItem } from "./jellyfin-client.js";
 import { JELLYFIN_IMAGE_PROVIDER, USER_IMAGE_REF } from "./jellyfin-images.js";
+import { defaultTracks, isSelectable } from "./jellyfin-tracks.js";
 
 /**
  * Jellyfin rows for all connected accounts (E9). "Continue watching", "next up" and favourites are personal: one
@@ -67,6 +73,10 @@ export interface JellyfinPlayRequest {
   deviceId: string;
   resume: boolean;
   positionTicks: number;
+  /** Stream indices the viewer picked (`subtitleIndex` -1: none), valid for `mediaItemId` if that is set. */
+  audioIndex?: number;
+  subtitleIndex?: number;
+  mediaItemId?: string;
 }
 
 export type JellyfinPlayHandler = (request: JellyfinPlayRequest) => Promise<CatalogPlayResult>;
@@ -202,6 +212,9 @@ export class JellyfinProvider implements CatalogProvider {
     // The account that would play comes first: clients preselect it.
     const owners = [chosen.owner, ...visible.filter((v) => v !== chosen).map((v) => v.owner)];
     const item = chosen.item;
+    // A series has no streams of its own: show those of the episode that would play.
+    const media = item.Type === "Series" ? await this.seriesEpisode(item.Id, chosen.owner) : item;
+    const defaults = media ? defaultTracks(media) : {};
     const people = (type: string): string[] =>
       (item.People ?? []).flatMap((p) => (p.Type === type && p.Name ? [truncate(p.Name, 512)] : [])).slice(0, 50);
     return {
@@ -209,8 +222,13 @@ export class JellyfinProvider implements CatalogProvider {
       genres: (item.Genres ?? []).slice(0, 100).map((g) => truncate(g, 512)),
       directors: people("Director"),
       cast: people("Actor"),
-      media_streams: (item.MediaStreams ?? []).slice(0, 200).map((s) => ({
+      ...(media && media !== item ? { media_item_id: `${ID_PREFIX}${media.Id}` } : {}),
+      media_streams: (media?.MediaStreams ?? []).slice(0, 200).map((s) => ({
         type: truncate(s.Type ?? "Unknown", 64),
+        ...(isSelectable(s) ? { index: s.Index } : {}),
+        ...(isSelectable(s) && (s.Index === defaults.audioIndex || s.Index === defaults.subtitleIndex)
+          ? { is_default: true }
+          : {}),
         ...(s.Codec ? { codec: truncate(s.Codec, 64) } : {}),
         ...(s.Language ? { language: truncate(s.Language, 64) } : {}),
         ...(s.DisplayTitle ? { title: truncate(s.DisplayTitle, 512) } : {}),
@@ -219,7 +237,7 @@ export class JellyfinProvider implements CatalogProvider {
     };
   }
 
-  async play(itemId: string, opts: { resume?: boolean; profileId?: string }): Promise<CatalogPlayResult> {
+  async play(itemId: string, opts: CatalogPlayOptions): Promise<CatalogPlayResult> {
     const id = this.parseId(itemId);
     if (!id) throw new CatalogError("not_found", "Unknown catalog item");
     const { profileId } = opts;
@@ -242,6 +260,10 @@ export class JellyfinProvider implements CatalogProvider {
       deviceId: chosen.owner.deviceId,
       resume,
       positionTicks: resume ? (chosen.item.UserData?.PlaybackPositionTicks ?? 0) : 0,
+      ...(opts.audioIndex !== undefined ? { audioIndex: opts.audioIndex } : {}),
+      ...(opts.subtitleIndex !== undefined ? { subtitleIndex: opts.subtitleIndex } : {}),
+      // An id of another provider matches nothing, so the choice is dropped.
+      ...(opts.mediaItemId !== undefined ? { mediaItemId: this.parseId(opts.mediaItemId) ?? "" } : {}),
     };
     return this.options.playHandler?.(request) ?? { ok: true, started: false, message: PLAY_PENDING_MESSAGE };
   }
@@ -304,6 +326,19 @@ export class JellyfinProvider implements CatalogProvider {
       fallbackUrl: fallback.toString(),
       headers: { Authorization: client.authorization(credential.deviceId, credential.token) },
     };
+  }
+
+  /** `null` if the server has no episode or cannot be asked: the page then shows no streams. */
+  private async seriesEpisode(seriesId: string, owner: JellyfinCredentials): Promise<JellyfinItem | null> {
+    const { client } = this.options;
+    const { account, token, deviceId } = owner;
+    try {
+      const next = await client.getSeriesEpisode(account.user_id, token, deviceId, seriesId);
+      return next ? await client.getItemDetail(next.Id, account.user_id, token, deviceId) : null;
+    } catch (e) {
+      this.options.log?.warn(`[jellyfin] no episode for the series: ${errMsg(e)}`);
+      return null;
+    }
   }
 
   private parseId(itemId: string): string | null {

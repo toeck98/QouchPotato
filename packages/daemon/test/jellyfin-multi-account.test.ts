@@ -566,6 +566,29 @@ describe("catalog", () => {
     expect((await call("POST", "/api/v1/catalog/play", { id: "jf:nope" })).statusCode).toBe(404);
   });
 
+  it("lists the streams of the episode a series would play", async () => {
+    const episode = ITEMS["e1"]?.body as Record<string, unknown>;
+    episode["MediaStreams"] = [
+      { Type: "Audio", Index: 1, Language: "eng" },
+      { Type: "Audio", Index: 2, Language: "ger", IsDefault: true },
+    ];
+    episode["MediaSources"] = [{ Id: "src", DefaultAudioStreamIndex: 2 }];
+    try {
+      await startDaemon();
+      const ids = await loginAll();
+      const series = (await call("GET", `/api/v1/catalog/item/jf:s1?profile=${ids.alice}`)).json();
+      expect(series).toMatchObject({
+        id: "jf:s1",
+        media_item_id: "jf:e1",
+        media_streams: [{ index: 1 }, { index: 2, is_default: true }],
+      });
+      expect(series.media_streams[0]).not.toHaveProperty("is_default");
+    } finally {
+      delete episode["MediaStreams"];
+      delete episode["MediaSources"];
+    }
+  });
+
   it("hands the resolved account to the play handler", async () => {
     await startDaemon();
     await loginAll();

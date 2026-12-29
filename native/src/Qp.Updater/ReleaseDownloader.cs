@@ -64,12 +64,16 @@ internal sealed class ReleaseDownloader(IUpdateTransport transport)
         }
     }
 
-    public async Task<string> DownloadTextAsync(Uri uri, int maxBytes, CancellationToken cancellationToken)
+    public async Task<string> DownloadTextAsync(Uri uri, int maxBytes, CancellationToken cancellationToken) =>
+        Encoding.UTF8.GetString(await DownloadBytesAsync(uri, maxBytes, cancellationToken).ConfigureAwait(false));
+
+    /// <summary>The exact bytes (a signature is checked before anything is decoded).</summary>
+    public async Task<byte[]> DownloadBytesAsync(Uri uri, int maxBytes, CancellationToken cancellationToken)
     {
         await using var response = await FetchAsync(uri, cancellationToken).ConfigureAwait(false);
         using var buffer = new MemoryStream();
         await CopyBoundedAsync(response.Content, buffer, maxBytes, cancellationToken).ConfigureAwait(false);
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+        return buffer.ToArray();
     }
 
     public async Task DownloadToFileAsync(Uri uri, string destination, long maxBytes, CancellationToken cancellationToken)
