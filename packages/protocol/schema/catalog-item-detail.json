@@ -233,6 +233,11 @@
       ],
       "type": "string"
     },
+    "media_item_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
     "media_streams": {
       "items": {
         "properties": {
@@ -244,6 +249,14 @@
           "codec": {
             "maxLength": 64,
             "type": "string"
+          },
+          "index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "is_default": {
+            "type": "boolean"
           },
           "language": {
             "maxLength": 64,

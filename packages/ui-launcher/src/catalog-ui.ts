@@ -1,4 +1,11 @@
-import type { CatalogImage, CatalogItem, CatalogRowLayout, CatalogSection, DashboardRow } from "@qouchpotato/ui-core";
+import type {
+  CatalogImage,
+  CatalogItem,
+  CatalogMediaStream,
+  CatalogRowLayout,
+  CatalogSection,
+  DashboardRow,
+} from "@qouchpotato/ui-core";
 
 export {
   badgeLabel,
@@ -40,3 +47,11 @@ export const CARD_SIZE: Readonly<Record<CatalogRowLayout, { w: number; h: number
 
 export const rowKeyOf = (row: Pick<DashboardRow, "provider" | "id">): string => `ROW_${row.provider}_${row.id}`;
 export const cardKeyOf = (rowKey: string, itemId: string): string => `CARD_${rowKey}_${itemId}`;
+
+/** A stream as the viewer reads it: the server's title, else language, codec and channels. */
+export function streamText(stream: CatalogMediaStream): string {
+  if (stream.title) return stream.title;
+  const parts = [stream.language?.toUpperCase(), stream.codec?.toUpperCase()];
+  if (stream.channels) parts.push(stream.channels > 2 ? `${stream.channels - 1}.1` : `${stream.channels}.0`);
+  return parts.filter(Boolean).join(" ") || "Unbekannt";
+}
