@@ -401,6 +401,9 @@ describe("PlayerHost", () => {
     await player.play({ url: "http://jf/a" });
     const instance = mpv.last;
     expect(instance.commands).toContainEqual(["keybind", "ENTER", "script-message qp-tracks open"]);
+    for (const key of ["ESC", "BS", "GO_BACK", "STOP"]) {
+      expect(instance.commands).toContainEqual(["keybind", key, "quit"]);
+    }
 
     press(instance, "open");
     await waitFor(() => messages(instance).length === 1);

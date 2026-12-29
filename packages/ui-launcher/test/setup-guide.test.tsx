@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { DaemonClient, type MpvStatus, type Settings, useSettings } from "@qouchpotato/ui-core";
+import { DaemonClient, type MpvStatus, SETUP_STEPS, type Settings, useSettings } from "@qouchpotato/ui-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 import { MPV_POLL_MS, SetupGuide } from "../src/SetupGuide";
@@ -71,6 +71,16 @@ describe("SetupGuide", () => {
     expect(routes.settings.setup).toMatchObject({ finished: true, completed: [] });
     expect(routes.settings.setup.skipped).toHaveLength(7);
     await press("Zum Launcher");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("can be finished with the remote: the focus lands on the last button and Enter closes", async () => {
+    install({ completed: SETUP_STEPS.slice(0, -1) });
+    await renderGuide();
+    await press("Überspringen");
+    expect(screen.getByRole("button", { name: "Zum Launcher" })).toHaveClass("is-focused");
+    fireEvent.keyDown(window, { key: "Enter", code: "Enter", keyCode: 13 });
+    await settle();
     expect(onClose).toHaveBeenCalled();
   });
 
