@@ -317,6 +317,8 @@ const mpvExtraArg = z
 export const mpvConfigSchema = z
   .object({
     executable: nonEmpty.default("mpv"),
+    /** Windows: load mpv from its GitHub releases if `executable` is the default and no mpv is installed. */
+    auto_install: z.boolean().default(true),
     /** `auto` = the GPU that drives the TV (Windows), else an adapter name (prefix). */
     d3d11_adapter: mpvDeviceName.default("auto"),
     hwdec: mpvToken.default("d3d11va"),

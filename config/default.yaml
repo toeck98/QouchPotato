@@ -229,11 +229,13 @@ jellyfin:
 
 # ---------------------------------------------------------------------------
 # Eingebauter mpv-Player für Jellyfin (jellyfin.player: auto | qp_mpv). mpv ist
-# nicht im Paket enthalten; `executable` zeigt auf eine separate Installation.
+# nicht im Paket enthalten: Eine vorhandene Installation wird gefunden, sonst lädt
+# QouchPotato es unter Windows aus den GitHub-Releases des Projekts und prüft es.
 # ---------------------------------------------------------------------------
 player:
   mpv:
-    executable: "mpv" # voller Pfad oder Name im PATH
+    executable: "mpv" # voller Pfad oder Name; "mpv" = selbst suchen bzw. laden
+    auto_install: true # fehlendes mpv herunterladen (nur Windows, ca. 65 MB)
     d3d11_adapter: "auto" # auto = GPU am TV (Dual-GPU) | <Adaptername>
     hwdec: "d3d11va"
     vo: "gpu-next"

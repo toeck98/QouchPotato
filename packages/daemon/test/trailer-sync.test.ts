@@ -757,3 +757,25 @@ describe("trailer settings", () => {
     expect(await load({ ...saved, min_free_gb: 100 })).toMatchObject({ ...defaults, ...saved });
   });
 });
+
+describe("TrailerSync diagnosis", () => {
+  it("logs a download that fails because of this computer and forgets it after a success", async () => {
+    const warn = vi.fn();
+    const t = await setup({
+      views: { home: view("home", [movie("a"), movie("b")]) },
+      result: (candidate) => (candidate.ref === "a" ? "FAILED" : 1),
+      sync: { log: { info: () => {}, warn } },
+    });
+    await waitFor(() => t.loads.includes("b"));
+    await t.settled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("download failed (FAILED)"));
+    expect(t.state.getState().trailers?.last_error).toBeUndefined();
+  });
+
+  it("says why the tools are missing", async () => {
+    const t = await setup({ sync: { tools: async () => false, toolError: () => "HTTP 404 from github.com" } });
+    await waitFor(() => t.state.getState().trailers?.tools === "failed");
+    expect(t.state.getState().trailers?.tool_error).toBe("HTTP 404 from github.com");
+    expect(trailerSyncStateSchema.safeParse(t.state.getState().trailers).success).toBe(true);
+  });
+});

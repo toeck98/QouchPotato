@@ -191,6 +191,13 @@ export class TrailerMedia {
 
 const STEREO = "aformat=sample_fmts=flt:channel_layouts=stereo";
 
+/** What a tool said last about its failure, short and without addresses: for the log. */
+export function errorLine(stderr: string): string {
+  const lines = stderr.split("\n").map((line) => line.trim());
+  const line = lines.filter((l) => l.startsWith("ERROR:")).at(-1) ?? lines.filter((l) => l !== "").at(-1) ?? "";
+  return line.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<url>").slice(0, 200);
+}
+
 /** {@link ToolRunner.run} with {@link TrailerError}s. */
 export async function runTool(
   tools: ToolRunner,

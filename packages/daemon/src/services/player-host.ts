@@ -14,6 +14,7 @@ import type {
 import type { ActivityTracker } from "./activity-tracker.js";
 import { ChildProcessRunner, type ManagedProcess, type ProcessRunner } from "./app-manager.js";
 import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "./media-bridge.js";
+import type { MpvProvider } from "./mpv-provider.js";
 import { pickTvAudioEndpoint, TV_NAME } from "./tv-audio-output.js";
 
 /**
@@ -285,6 +286,8 @@ export interface PlayerHostOptions {
   winHelper?: Partial<Pick<WinHelperClient, "getDisplayTopology" | "getAudioEndpoints">> | null;
   activity?: Pick<ActivityTracker, "setInhibitor">;
   processSpawner?: ProcessRunner;
+  /** Finds (and loads) mpv; without it `config.executable` is started as it is. */
+  mpv?: Pick<MpvProvider, "locate" | "missingMessage"> | null;
   socketConnector?: SocketConnector;
   /** `false`: the connector is in-memory, no socket files are touched. */
   ipcFiles?: boolean;
@@ -313,6 +316,8 @@ interface Session {
   exited: Promise<void>;
   hasExited: boolean;
   exitError: string | null;
+  /** The executable does not exist. */
+  missing: boolean;
   client: MpvIpcClient | null;
   /** `loadfile` was accepted: the session is visible and its listener will hear about the end. */
   started: boolean;
@@ -332,6 +337,7 @@ interface Session {
 const OBSERVED = ["pause", "time-pos", "duration", "track-list", "aid", "sid", "eof-reached", "media-title"] as const;
 const SOCKET_FILE = /^mpv-[0-9a-f]+\.sock$/;
 const MAX_RECONNECTS = 3;
+const MPV_MISSING = "mpv ist nicht installiert oder der Pfad unter player.mpv.executable stimmt nicht.";
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -407,6 +413,18 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     };
   }
 
+  /**
+   * The mpv to start. Throws with a message for the viewer if there is none, so that nothing else changes (the
+   * screen, a running playback) before that is known.
+   */
+  assertAvailable(): string {
+    const { mpv, config } = this.options;
+    if (!mpv) return config.executable;
+    const found = mpv.locate();
+    if (!found) throw new PlayerError("player_unavailable", mpv.missingMessage());
+    return found.file;
+  }
+
   /** Starts a new playback (a running one ends as `replaced`). Rejects if mpv cannot be started or loaded. */
   play(request: PlayRequest): Promise<void> {
     return this.enqueue(async () => {
@@ -414,10 +432,11 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       if (request.httpHeaders?.some((h) => /[\r\n]/.test(h))) {
         throw new PlayerError("player_unavailable", "Invalid request header");
       }
+      const executable = this.assertAvailable();
       if (this.session) await this.end(this.session, "replaced");
       const ipcPath = this.createIpcPath();
       const { adapter, audio } = await this.selectDevices();
-      const session = this.spawn(request, ipcPath, adapter);
+      const session = this.spawn(executable, request, ipcPath, adapter);
       this.session = session;
       try {
         await this.attach(session, this.options.connectTimeoutMs ?? 10_000);
@@ -425,6 +444,9 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         if (session.ending || session.hasExited) throw new Error("mpv exited during startup");
       } catch (e) {
         await this.end(session, "error");
+        if (session.missing) {
+          throw new PlayerError("player_unavailable", this.options.mpv?.missingMessage() ?? MPV_MISSING);
+        }
         throw new PlayerError(
           "player_unavailable",
           `mpv could not start the playback: ${session.exitError ?? errMsg(e)}`,
@@ -572,13 +594,14 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     return { adapter, audio };
   }
 
-  private spawn(request: PlayRequest, ipcPath: string, adapter: string | null): Session {
+  private spawn(executable: string, request: PlayRequest, ipcPath: string, adapter: string | null): Session {
     const { config } = this.options;
     const args = buildMpvArgs(config, { ipcPath, platform: this.platform, d3d11Adapter: adapter });
     let proc: ManagedProcess;
     try {
-      proc = this.spawner.spawn(config.executable, args);
+      proc = this.spawner.spawn(executable, args);
     } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new PlayerError("player_unavailable", MPV_MISSING);
       throw new PlayerError("player_unavailable", `mpv could not be started: ${errMsg(e)}`);
     }
     let resolveExit = (): void => {};
@@ -591,6 +614,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       }),
       hasExited: false,
       exitError: null,
+      missing: false,
       client: null,
       started: false,
       earlyEnd: null,
@@ -608,6 +632,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     proc.onExit((exit) => {
       session.hasExited = true;
       session.exitError = exit.error?.message ?? null;
+      session.missing = (exit.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
       resolveExit();
       if (session.started) void this.end(session, exit.error || exit.code ? "error" : "stopped");
     });

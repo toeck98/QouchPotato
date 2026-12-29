@@ -539,6 +539,7 @@ export default function App() {
             key={page.tab ?? "display"}
             client={client}
             store={settings}
+            trailerState={state?.trailers}
             {...(page.tab ? { initialTab: page.tab } : {})}
           />
         ) : page.name === "photos" ? (

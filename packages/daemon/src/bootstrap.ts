@@ -127,6 +127,7 @@ import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./s
 import { createTrailerIntegration, type TrailerIntegration } from "./services/trailers/trailer-integration.js";
 import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { connectIpcSocket, pickTvDisplay, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
+import { MpvProvider } from "./services/mpv-provider.js";
 import { createSimulatedMpv } from "./services/simulated-mpv.js";
 import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
 import {
@@ -879,12 +880,20 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   // ---- built-in player -----------------------------------------------------------------
   // Simulate mode talks to an in-memory mpv; an injected spawner / connector replaces it (tests).
   const simulatedMpv = simulate && !options.playerOptions?.processSpawner ? createSimulatedMpv() : null;
+  const mpv = new MpvProvider({
+    config: config.player.mpv,
+    dir: path.join(installContext.dirs.tools, "mpv"),
+    env,
+    download: native,
+    log,
+  });
   const player = new PlayerHost({
     config: config.player.mpv,
     stateDir: installContext.dirs.state,
     winHelper,
     activity,
     log,
+    ...(native ? { mpv } : {}),
     ...(simulatedMpv ?? { socketConnector: connectIpcSocket }),
     ...options.playerOptions,
   });
@@ -1332,6 +1341,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   let started: Promise<ListenInfo> | null = null;
   let stopping: Promise<void> | null = null;
 
+  let offMpvSettings: (() => void) | null = null;
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       const step = async (name: string, fn: () => unknown): Promise<void> => {
@@ -1353,6 +1363,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("tls", () => tls?.stop());
       await step("pairing", () => pairing.close());
       await step("mqtt", () => mqtt.dispose());
+      await step("mpv-download", () => {
+        offMpvSettings?.();
+        mpv.dispose();
+      });
       // Reports the end of a running playback while the Jellyfin accounts are still there.
       await step("playback", () => jellyfin.player?.dispose());
       await step("trailers", () => trailers?.stop());
@@ -1441,6 +1455,14 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         mqtt.start();
         // After the settings were loaded: accounts, catalog provider and sockets.
         jellyfin.start();
+        // Whoever has a Jellyfin account needs mpv: load it before the first „Abspielen“, without blocking the start.
+        const prepareMpv = (accounts: number): void => {
+          if (native && accounts > 0) void mpv.install();
+        };
+        prepareMpv(settings.get().jellyfin.accounts.length);
+        offMpvSettings = settings.subscribe((now, before) => {
+          if (before.jellyfin.accounts.length === 0) prepareMpv(now.jellyfin.accounts.length);
+        });
         await steam.start();
         photos.start();
         await twitch.start();

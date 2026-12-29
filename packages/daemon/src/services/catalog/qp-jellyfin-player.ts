@@ -158,6 +158,8 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     const mediaSourceId = source && ITEM_ID.test(source) ? source : item.Id;
     const resumeTicks = resumePositionTicks(request, item);
 
+    // Before the screen changes hands: without a player nothing should move.
+    host.assertAvailable();
     const claim = apps
       ? await apps.claimForeground("jellyfin", {
           onLeave: async () => {

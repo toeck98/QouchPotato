@@ -3,7 +3,7 @@ import path from "node:path";
 import type { TrailersConfig } from "../../config/schema.js";
 import type { ToolRunner } from "../../platform/tool-runner.js";
 import { isYoutubeId } from "../metadata/trailer-candidates.js";
-import { type MediaJob, runTool } from "./trailer-media.js";
+import { errorLine, type MediaJob, runTool } from "./trailer-media.js";
 import { type TrailerCodec, TrailerError, type TrailerErrorCode } from "./trailer-types.js";
 
 /** Loads a YouTube video with yt-dlp: without account, without cookies, without a configuration file. */
@@ -67,7 +67,7 @@ export async function fetchYoutube(videoId: string, job: MediaJob, options: Yout
   const { code, stdout, stderr } = await runTool(options.tools, "yt-dlp", args, TIMEOUT_MS, job);
   if (code !== 0) {
     const reason = classifyYoutubeError(stderr);
-    throw new TrailerError(reason, `yt-dlp ended with code ${code}`);
+    throw new TrailerError(reason, `yt-dlp ended with code ${code}: ${errorLine(stderr)}`);
   }
   const files = await fs.readdir(job.dir);
   const file = files.find((name) => /^source\.(?:mkv|mp4|webm)$/.test(name));

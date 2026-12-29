@@ -175,6 +175,12 @@ export interface TrailerSyncState {
   youtube_breaker: { state: "closed" | "open" | "half_open"; until: string | null; reason: string | null };
   disk_used_mb: number;
   disk_budget_mb: number;
+  /** Media tools the daemon loads itself (Windows); absent elsewhere and until the first attempt. */
+  tools?: "installing" | "ready" | "failed";
+  /** Why the tools could not be loaded. */
+  tool_error?: string | null;
+  /** Error code of the last download that failed for a reason other than the video itself. */
+  last_error?: string | null;
 }
 
 export const PREVIEW_PHASES = ["idle", "loading", "playing", "cinema"] as const;
@@ -331,6 +337,9 @@ export const trailerSyncStateSchema = z.object({
   }),
   disk_used_mb: wholeNumber,
   disk_budget_mb: wholeNumber,
+  tools: z.enum(["installing", "ready", "failed"]).optional(),
+  tool_error: nullableString.optional(),
+  last_error: nullableString.optional(),
 });
 
 export const previewStateSchema = z.object({

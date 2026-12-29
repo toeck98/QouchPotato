@@ -665,6 +665,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "last_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "paused_reasons": {
           "items": {
             "enum": [
@@ -699,6 +705,20 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "tool_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "enum": [
+            "installing",
+            "ready",
+            "failed"
+          ],
+          "type": "string"
         },
         "youtube_breaker": {
           "additionalProperties": false,

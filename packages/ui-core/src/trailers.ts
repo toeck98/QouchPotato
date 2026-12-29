@@ -109,3 +109,24 @@ export function trailerYoutubeNotice(state: TrailerSyncState): string | null {
   }
   return state.paused_reasons.includes("vpn") ? "YouTube-Trailer warten, solange das VPN aktiv ist." : null;
 }
+
+const FAILED_BY: Readonly<Record<string, string>> = {
+  BOT_CHECK: "YouTube verlangt eine Bestätigung",
+  RATE_LIMIT: "zu viele Anfragen",
+  NETWORK: "Netzwerkproblem",
+  TOOL_MISSING: "ein Werkzeug fehlt",
+  TOOL_OUTDATED: "yt-dlp ist veraltet",
+  FAILED: "Fehler beim Verarbeiten (Details im Protokoll)",
+};
+
+/** What keeps trailers from loading, for the settings on the TV; `null` = nothing is known to be wrong. */
+export function trailerProblem(state: TrailerSyncState): string | null {
+  if (state.phase === "disabled") return null;
+  if (state.tools === "installing") return "Die Werkzeuge für Trailer werden geladen (ca. 190 MB).";
+  if (state.tools === "failed") {
+    const reason = state.tool_error ? ` (${state.tool_error})` : "";
+    return `Die Werkzeuge für Trailer konnten nicht geladen werden${reason}.`;
+  }
+  if (!state.last_error) return null;
+  return `Der letzte Download ist fehlgeschlagen: ${FAILED_BY[state.last_error] ?? state.last_error}.`;
+}
