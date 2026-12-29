@@ -28,13 +28,23 @@ export interface CatalogProviderContext {
   section: CatalogSection;
 }
 
+export interface CatalogPlayOptions {
+  resume?: boolean;
+  profileId?: string;
+  confirm?: boolean;
+  /** Stream indices the viewer picked (`subtitleIndex` -1: none) and the item they were picked for. */
+  audioIndex?: number;
+  subtitleIndex?: number;
+  mediaItemId?: string;
+}
+
 export interface CatalogProvider {
   readonly id: CatalogProviderId;
   /** Sections this provider contributes to (absent: it is asked for every section). */
   readonly sections?: readonly CatalogSection[];
   rows(ctx: CatalogProviderContext): Promise<DashboardRow[]>;
   detail(itemId: string, ctx: { profileId?: string }): Promise<CatalogItemDetail | null>;
-  play(itemId: string, opts: { resume?: boolean; profileId?: string; confirm?: boolean }): Promise<CatalogPlayResult>;
+  play(itemId: string, opts: CatalogPlayOptions): Promise<CatalogPlayResult>;
 }
 
 /** Item id prefix → owning provider. */
@@ -210,6 +220,9 @@ export class CatalogService extends EventEmitter<CatalogServiceEvents> {
       ...(req.resume !== undefined ? { resume: req.resume } : {}),
       ...(req.profile !== undefined ? { profileId: req.profile } : {}),
       ...(req.confirm !== undefined ? { confirm: req.confirm } : {}),
+      ...(req.audio_track_index !== undefined ? { audioIndex: req.audio_track_index } : {}),
+      ...(req.subtitle_track_index !== undefined ? { subtitleIndex: req.subtitle_track_index } : {}),
+      ...(req.media_item_id !== undefined ? { mediaItemId: req.media_item_id } : {}),
     });
   }
 

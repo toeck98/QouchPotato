@@ -105,17 +105,25 @@ export interface PlayCatalogItemOptions {
   profile?: string;
   /** The user agreed to the `confirmation` of the previous answer. */
   confirm?: boolean;
+  /** `CatalogMediaStream.index` of the streams to play (`subtitleTrackIndex` -1: none); absent: the defaults. */
+  audioTrackIndex?: number;
+  subtitleTrackIndex?: number;
+  /** `media_item_id` of the details the indices were taken from. */
+  mediaItemId?: string;
   signal?: AbortSignal;
 }
 
 /** Starts an item. Every failure throws (`DaemonHttpError` with the daemon's message), including unknown items. */
 export function playCatalogItem(options: PlayCatalogItemOptions): Promise<CatalogPlayResult> {
-  const { client, id, resume, profile, confirm, signal } = options;
+  const { client, id, resume, profile, confirm, audioTrackIndex, subtitleTrackIndex, mediaItemId, signal } = options;
   const body = {
     id,
     ...(resume !== undefined ? { resume } : {}),
     ...(profile !== undefined ? { profile } : {}),
     ...(confirm !== undefined ? { confirm } : {}),
+    ...(audioTrackIndex !== undefined ? { audio_track_index: audioTrackIndex } : {}),
+    ...(subtitleTrackIndex !== undefined ? { subtitle_track_index: subtitleTrackIndex } : {}),
+    ...(mediaItemId !== undefined ? { media_item_id: mediaItemId } : {}),
   };
   return client.http.post<CatalogPlayResult>(`${CATALOG_PATH}/play`, body, {
     timeoutMs: PLAY_TIMEOUT_MS,
