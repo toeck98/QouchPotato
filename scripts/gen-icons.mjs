@@ -102,7 +102,9 @@ function parse(svg) {
   const view = Number(/viewBox="0 0 (\d+) \1"/.exec(svg)[1]);
   const shapes = [];
   let group = { tx: 0, ty: 0, scale: 1 };
-  for (const [, tag, body] of svg.replace(/<!--[\s\S]*?-->|<title>.*?<\/title>/g, "").matchAll(/<(\/?\w+)([^>]*)>/g)) {
+  // Comments and the title match first and have no tag, so nothing inside them is taken for an element.
+  for (const [, tag, body] of svg.matchAll(/<!--[\s\S]*?-->|<title>[^<]*<\/title>|<(\/?\w+)([^>]*)>/g)) {
+    if (!tag) continue;
     const a = Object.fromEntries([...body.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
     if (tag === "svg" || tag === "/svg") continue;
     if (tag === "g") {
