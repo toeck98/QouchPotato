@@ -73,6 +73,8 @@ export interface WindowController {
   setWindowPos(handle: WindowHandle, options?: WindowPosOptions): boolean;
   getForegroundWindow(): WindowHandle | null;
   isWindowValid(handle: WindowHandle): boolean;
+  /** PID of the Chromium instance that holds this profile directory, `null` if there is none. */
+  findProfileInstance(profileDir: string): number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -96,10 +98,28 @@ export interface Win32Api {
   GetClassNameW(hwnd: number): string;
   GetCurrentThreadId(): number;
   AttachThreadInput(idAttach: number, idAttachTo: number, attach: boolean): boolean;
+  /** Creates the message queue of this thread, without which `AttachThreadInput` fails. */
+  EnsureMessageQueue(): void;
+  BringWindowToTop(hwnd: number): boolean;
+  SwitchToThisWindow(hwnd: number, altTab: boolean): void;
+  keybd_event(vk: number, flags: number): void;
+  /** A message-only window (`FindWindowExW` below `HWND_MESSAGE`). */
+  FindMessageWindow(className: string, title: string): number;
 }
 
+const VK_MENU = 0x12;
+const KEYEVENTF_KEYUP = 0x2;
+/** Pause between two forceful attempts for the same window; doubles while they keep failing. */
+const FORCE_PAUSE_MS = 1000;
+const FORCE_PAUSE_MAX_MS = 60_000;
+
 export class Win32WindowController implements WindowController {
-  constructor(private readonly api: Win32Api = createKoffiWin32Api()) {}
+  private failed: { handle: WindowHandle; at: number; pause: number } | null = null;
+
+  constructor(
+    private readonly api: Win32Api = createKoffiWin32Api(),
+    private readonly now: () => number = Date.now,
+  ) {}
 
   findWindow(query: FindWindowQuery): WindowHandle | null {
     const h = this.api.FindWindowW(query.className ?? null, query.title ?? null);
@@ -134,25 +154,71 @@ export class Win32WindowController implements WindowController {
     };
   }
 
+  /**
+   * Windows only lets a process change the foreground if it got the last input. The daemon never does: it runs in
+   * the background while the launcher (or another app) has the screen. So a denied request is followed by the usual
+   * ways around that, and only the window really being in front counts as success.
+   */
   setForegroundWindow(handle: WindowHandle): boolean {
     const api = this.api;
     if (!api.IsWindow(handle)) return false;
     if (api.IsIconic(handle)) api.ShowWindow(handle, SW.RESTORE);
-    if (api.GetForegroundWindow() === handle) return true;
-    if (api.SetForegroundWindow(handle)) return true;
-
-    // Windows denies foreground changes for background processes; attaching to
-    // the input queue of the current foreground thread lifts that restriction.
-    const fg = api.GetForegroundWindow();
-    const fgThread = fg ? api.GetWindowThreadProcessId(fg).threadId : 0;
-    const self = api.GetCurrentThreadId();
-    if (!fgThread || fgThread === self) return false;
-    api.AttachThreadInput(self, fgThread, true);
-    try {
-      return api.SetForegroundWindow(handle);
-    } finally {
-      api.AttachThreadInput(self, fgThread, false);
+    const inFront = (): boolean => api.GetForegroundWindow() === handle;
+    if (inFront()) return true;
+    api.SetForegroundWindow(handle);
+    if (inFront()) return true;
+    // A popup of the same app is in front: the app has the screen.
+    const current = api.GetForegroundWindow();
+    if (current && api.GetWindowThreadProcessId(current).pid === api.GetWindowThreadProcessId(handle).pid) {
+      return true;
     }
+    return this.force(handle, inFront);
+  }
+
+  private force(handle: WindowHandle, inFront: () => boolean): boolean {
+    const api = this.api;
+    const last = this.failed?.handle === handle ? this.failed : null;
+    // Every attempt presses a key, which also counts as somebody being there: not in a tight loop.
+    if (last && this.now() - last.at < last.pause) return false;
+
+    // A tap of ALT counts as input of this process and lifts the foreground lock.
+    api.keybd_event(VK_MENU, 0);
+    try {
+      api.BringWindowToTop(handle);
+      api.SetForegroundWindow(handle);
+    } finally {
+      api.keybd_event(VK_MENU, KEYEVENTF_KEYUP);
+    }
+    if (!inFront()) {
+      // Sharing the input queue of the thread in front.
+      api.EnsureMessageQueue();
+      const current = api.GetForegroundWindow();
+      const thread = current ? api.GetWindowThreadProcessId(current).threadId : 0;
+      const self = api.GetCurrentThreadId();
+      if (thread && thread !== self) {
+        api.AttachThreadInput(self, thread, true);
+        try {
+          api.BringWindowToTop(handle);
+          api.SetForegroundWindow(handle);
+        } finally {
+          api.AttachThreadInput(self, thread, false);
+        }
+      }
+    }
+    if (!inFront()) api.SwitchToThisWindow(handle, true);
+
+    const ok = inFront();
+    const pause = last ? Math.min(last.pause * 2, FORCE_PAUSE_MAX_MS) : FORCE_PAUSE_MS;
+    this.failed = ok ? null : { handle, at: this.now(), pause };
+    return ok;
+  }
+
+  findProfileInstance(profileDir: string): number | null {
+    // Chromium's own single-instance check: a message window titled with the profile directory.
+    const hwnd = this.api.FindMessageWindow("Chrome_MessageWindow", profileDir);
+    if (!hwnd) return null;
+    const { pid } = this.api.GetWindowThreadProcessId(hwnd);
+    return pid > 0 ? pid : null;
   }
 
   showWindow(handle: WindowHandle, cmd: number = SW.SHOW): boolean {
@@ -243,6 +309,15 @@ export function createKoffiWin32Api(
     "bool __stdcall AttachThreadInput(uint32 attach, uint32 attachTo, bool fAttach)",
   );
   const GetCurrentThreadId = kernel32.func("uint32 __stdcall GetCurrentThreadId()");
+  const PeekMessageW = user32.func(
+    "bool __stdcall PeekMessageW(_Out_ uint8 *msg, intptr hwnd, uint32 min, uint32 max, uint32 remove)",
+  );
+  const BringWindowToTop = user32.func("bool __stdcall BringWindowToTop(intptr hwnd)");
+  const SwitchToThisWindow = user32.func("void __stdcall SwitchToThisWindow(intptr hwnd, bool altTab)");
+  const keybdEvent = user32.func("void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr_t extra)");
+  const FindWindowExW = user32.func(
+    "intptr __stdcall FindWindowExW(intptr parent, intptr after, str16 cls, str16 title)",
+  );
 
   const readString = (fn: (...a: any[]) => any, hwnd: number): string => {
     const chars = 512;
@@ -277,6 +352,13 @@ export function createKoffiWin32Api(
     GetClassNameW: (h) => readString(GetClassNameW, h),
     GetCurrentThreadId: () => Number(GetCurrentThreadId()),
     AttachThreadInput: (a, b, f) => Boolean(AttachThreadInput(a, b, f)),
+    // `sizeof(MSG)` on x64; nothing is removed from the queue.
+    EnsureMessageQueue: () => void PeekMessageW(Buffer.alloc(48), 0, 0, 0, 0),
+    BringWindowToTop: (h) => Boolean(BringWindowToTop(h)),
+    SwitchToThisWindow: (h, altTab) => void SwitchToThisWindow(h, altTab),
+    keybd_event: (vk, flags) => void keybdEvent(vk, 0, flags, 0),
+    // -3 = HWND_MESSAGE.
+    FindMessageWindow: (cls, title) => Number(FindWindowExW(-3, 0, cls, title)),
   };
 }
 
@@ -305,6 +387,17 @@ export class SimulatedWindowController implements WindowController {
   private readonly windows = new Map<WindowHandle, WindowInfo & { minimized: boolean }>();
   private foreground: WindowHandle | null = null;
   private nextHandle = 0x1000;
+  /** Profile directory → PID, see {@link addProfileInstance}. */
+  private readonly profiles = new Map<string, number>();
+
+  /** Test helper: a browser that already runs with this profile. */
+  addProfileInstance(profileDir: string, pid: number): void {
+    this.profiles.set(profileDir, pid);
+  }
+
+  findProfileInstance(profileDir: string): number | null {
+    return this.profiles.get(profileDir) ?? null;
+  }
 
   /** Test helper: creates a window and returns its handle. Does not change focus. */
   addWindow(init: SimulatedWindowInit): WindowHandle {
@@ -328,6 +421,7 @@ export class SimulatedWindowController implements WindowController {
   }
 
   removeWindowsOfPid(pid: number): void {
+    for (const [dir, owner] of [...this.profiles]) if (owner === pid) this.profiles.delete(dir);
     for (const w of [...this.windows.values()]) if (w.pid === pid) this.removeWindow(w.handle);
   }
 

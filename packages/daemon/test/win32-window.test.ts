@@ -45,14 +45,21 @@ describe("SimulatedWindowController", () => {
   });
 });
 
-function fakeApi(overrides: Partial<Win32Api> = {}): Win32Api {
+/** `granted`: whether Windows lets this attempt of `SetForegroundWindow` through (1 = the first). */
+function fakeApi(overrides: Partial<Win32Api> = {}, granted: (attempt: number) => boolean = () => true): Win32Api {
+  let foreground = 0;
+  let attempts = 0;
   return {
     FindWindowW: vi.fn(() => 0),
-    SetForegroundWindow: vi.fn(() => true),
+    SetForegroundWindow: vi.fn((h: number) => {
+      if (!granted(++attempts)) return false;
+      foreground = h;
+      return true;
+    }),
     ShowWindow: vi.fn(() => true),
     SetWindowPos: vi.fn(() => true),
-    GetForegroundWindow: vi.fn(() => 0),
-    GetWindowThreadProcessId: vi.fn(() => ({ threadId: 7, pid: 42 })),
+    GetForegroundWindow: vi.fn(() => foreground),
+    GetWindowThreadProcessId: vi.fn((h: number) => ({ threadId: 7, pid: h === 55 ? 55 : 42 })),
     EnumWindows: vi.fn((cb: (h: number) => boolean) => {
       for (const h of [10, 20]) if (!cb(h)) break;
     }),
@@ -63,6 +70,11 @@ function fakeApi(overrides: Partial<Win32Api> = {}): Win32Api {
     GetClassNameW: vi.fn(() => "Cls"),
     GetCurrentThreadId: vi.fn(() => 1),
     AttachThreadInput: vi.fn(() => true),
+    EnsureMessageQueue: vi.fn(),
+    BringWindowToTop: vi.fn(() => true),
+    SwitchToThisWindow: vi.fn(),
+    keybd_event: vi.fn(),
+    FindMessageWindow: vi.fn(() => 0),
     ...overrides,
   };
 }
@@ -86,16 +98,62 @@ describe("Win32WindowController (fake binding)", () => {
     expect(api.ShowWindow).toHaveBeenCalledWith(10, SW.RESTORE);
   });
 
-  it("falls back to AttachThreadInput when SetForegroundWindow is denied", () => {
-    const sfw = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    const api = fakeApi({
-      SetForegroundWindow: sfw,
-      GetForegroundWindow: vi.fn(() => 55),
-    });
-    const c = new Win32WindowController(api);
-    expect(c.setForegroundWindow(10)).toBe(true);
+  it("leaves the keyboard alone when Windows grants the foreground", () => {
+    const api = fakeApi();
+    expect(new Win32WindowController(api).setForegroundWindow(10)).toBe(true);
+    expect(api.keybd_event).not.toHaveBeenCalled();
+  });
+
+  it("lifts the foreground lock with a tap of ALT when the first request is denied", () => {
+    const api = fakeApi({}, (attempt) => attempt > 1);
+    expect(new Win32WindowController(api).setForegroundWindow(10)).toBe(true);
+    expect(vi.mocked(api.keybd_event).mock.calls).toEqual([
+      [0x12, 0],
+      [0x12, 2],
+    ]);
+    expect(api.AttachThreadInput).not.toHaveBeenCalled();
+  });
+
+  it("falls back to AttachThreadInput and then SwitchToThisWindow", () => {
+    const api = fakeApi({ GetForegroundWindow: vi.fn(() => 55) }, () => false);
+    expect(new Win32WindowController(api).setForegroundWindow(10)).toBe(false);
+    expect(api.EnsureMessageQueue).toHaveBeenCalled();
     expect(api.AttachThreadInput).toHaveBeenNthCalledWith(1, 1, 7, true);
     expect(api.AttachThreadInput).toHaveBeenNthCalledWith(2, 1, 7, false);
+    expect(api.SwitchToThisWindow).toHaveBeenCalledWith(10, true);
+  });
+
+  it("does not report success while another window stays in front, and does not hammer the keyboard", () => {
+    let now = 0;
+    const api = fakeApi({ GetForegroundWindow: vi.fn(() => 55) });
+    const c = new Win32WindowController(api, () => now);
+    const taps = () => vi.mocked(api.keybd_event).mock.calls.length / 2;
+    expect(c.setForegroundWindow(10)).toBe(false);
+    now = 500;
+    expect(c.setForegroundWindow(10)).toBe(false);
+    expect(taps()).toBe(1);
+    now = 1000;
+    c.setForegroundWindow(10);
+    now = 2500;
+    c.setForegroundWindow(10);
+    expect(taps()).toBe(2);
+    // Another window starts over.
+    c.setForegroundWindow(20);
+    expect(taps()).toBe(3);
+  });
+
+  it("accepts a popup of the same app in front", () => {
+    const api = fakeApi({ GetForegroundWindow: vi.fn(() => 20) }, () => false);
+    expect(new Win32WindowController(api).setForegroundWindow(10)).toBe(true);
+    expect(api.keybd_event).not.toHaveBeenCalled();
+  });
+
+  it("finds the browser that holds a profile", () => {
+    const api = fakeApi({ FindMessageWindow: vi.fn((_c: string, title: string) => (title === "p1" ? 30 : 0)) });
+    const c = new Win32WindowController(api);
+    expect(c.findProfileInstance("p1")).toBe(42);
+    expect(c.findProfileInstance("p2")).toBeNull();
+    expect(api.FindMessageWindow).toHaveBeenCalledWith("Chrome_MessageWindow", "p1");
   });
 
   it("rejects invalid handles and builds SetWindowPos flags", () => {
