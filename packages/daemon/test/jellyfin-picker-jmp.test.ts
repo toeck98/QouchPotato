@@ -236,6 +236,13 @@ describe("JmpRemotePlayer", () => {
     }
   });
 
+  it("hands an explicit stream choice to JMP", async () => {
+    const r = make({ sessions: () => [session("u-alice")] });
+    await r.router.remote.play({ ...REQUEST, audioIndex: 2, subtitleIndex: -1 });
+    const query = Object.fromEntries(r.posts()[0]?.url.searchParams ?? []);
+    expect(query).toMatchObject({ audioStreamIndex: "2", subtitleStreamIndex: "-1" });
+  });
+
   it("matches the device name against `Client` case-insensitively", async () => {
     const r = make({ sessions: () => [session("u-alice", { DeviceName: "pc", Client: JMP.toUpperCase() })] });
     await expect(r.router.remote.play(REQUEST)).resolves.toMatchObject({ ok: true });
