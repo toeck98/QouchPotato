@@ -25,15 +25,18 @@ public sealed class InstallerUpdateOptions
 }
 
 /// <summary>
-/// <c>qp-updater install</c>: installs one specific release with its signed Inno Setup installer.
+/// <c>qp-updater install</c>: installs one specific release with its Inno Setup installer.
 /// <code>
 /// install.json (mode, data dir, current version) → [NotNewer | BlockedVersion] → DownloadingChecksums →
 /// DownloadingInstaller → VerifyingChecksum → VerifyingSignature → SignalingShutdown → WaitingForExit →
 /// Installing → VerifyingInstall → Completed | InstalledUnverified
 ///                       └─ exit ≠ 0 → RollingBack (last-good installer) → RolledBack | Failed
 /// </code>
+/// Trust: <c>SHA256SUMS.txt</c> must carry a valid ECDSA signature (<see cref="ReleaseSignatureVerifier"/>) and the
+/// installer must match its entry; this applies to the rollback installer as well. Authenticode is only reported.
 /// The install mode and the data directory come only from <c>{app}\install.json</c>. Every failure before
-/// <c>SignalingShutdown</c> leaves the installation untouched; a daemon that does not exit in time is never
+/// <c>SignalingShutdown</c> leaves the installation untouched and the daemon running (it shuts down only once it
+/// sees <c>waiting_for_exit</c> in <c>status.json</c>); a daemon that does not exit in time is never
 /// terminated. Every transition is mirrored into <c>&lt;dataDir&gt;\updates\status.json</c>, the outcome into
 /// <c>last-result.json</c>; a version whose installer failed after the daemon stopped is added to
 /// <c>blocklist.json</c> so automatic installs can never loop on it. Once the daemon has exited it is always
@@ -41,7 +44,8 @@ public sealed class InstallerUpdateOptions
 /// </summary>
 public sealed class InstallerUpdatePipeline
 {
-    private readonly IAuthenticodeVerifier _verifier;
+    private readonly ReleaseSignatureVerifier _signatures;
+    private readonly IAuthenticodeVerifier _authenticode;
     private readonly IShutdownSignaler _shutdown;
     private readonly IProcessWaiter _waiter;
     private readonly IInstallerRunner _installer;
@@ -53,7 +57,8 @@ public sealed class InstallerUpdatePipeline
 
     public InstallerUpdatePipeline(
         IUpdateTransport transport,
-        IAuthenticodeVerifier verifier,
+        ReleaseSignatureVerifier signatures,
+        IAuthenticodeVerifier authenticode,
         IShutdownSignaler shutdown,
         IProcessWaiter waiter,
         IInstallerRunner installer,
@@ -63,13 +68,15 @@ public sealed class InstallerUpdatePipeline
         TextWriter? log = null)
     {
         ArgumentNullException.ThrowIfNull(transport);
-        ArgumentNullException.ThrowIfNull(verifier);
+        ArgumentNullException.ThrowIfNull(signatures);
+        ArgumentNullException.ThrowIfNull(authenticode);
         ArgumentNullException.ThrowIfNull(shutdown);
         ArgumentNullException.ThrowIfNull(waiter);
         ArgumentNullException.ThrowIfNull(installer);
         ArgumentNullException.ThrowIfNull(daemon);
         _downloader = new ReleaseDownloader(transport);
-        _verifier = verifier;
+        _signatures = signatures;
+        _authenticode = authenticode;
         _shutdown = shutdown;
         _waiter = waiter;
         _installer = installer;
@@ -144,6 +151,13 @@ public sealed class InstallerUpdatePipeline
         {
             outcome = session.Fail(UpdateFailure.Cancelled, "Update cancelled.");
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException)
+        {
+            // A broken connection or a full disk must still end in a "failed" status the daemon can report.
+            outcome = session.Fail(
+                session.DaemonExited ? UpdateFailure.InstallerFailed : UpdateFailure.DownloadFailed,
+                $"Update failed: {ex.Message}");
+        }
         finally
         {
             if (session.InstallerPath is { } downloaded)
@@ -154,7 +168,7 @@ public sealed class InstallerUpdatePipeline
         }
 
         WriteLastResult(session, outcome);
-        await RestartDaemonAsync(session, options, outcome).ConfigureAwait(false);
+        RestartDaemon(session);
         return outcome;
     }
 
@@ -194,21 +208,10 @@ public sealed class InstallerUpdatePipeline
         var tag = UpdateEndpoints.TagFor(target);
         session.Tag = tag;
 
-        // 1. Checksums
+        // 1. Signed checksums
         session.Transition(UpdateState.DownloadingChecksums);
-        var sumsText = await _downloader.DownloadTextAsync(
-                UpdateEndpoints.ReleaseAsset(tag, UpdateEndpoints.ChecksumFileName),
-                Sha256SumsParser.MaxContentBytes,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (!Sha256SumsParser.TryParse(sumsText, out var entries, out var sumsError))
-        {
-            throw new UpdateAbortedException(UpdateFailure.ChecksumFileInvalid, $"Invalid {UpdateEndpoints.ChecksumFileName}: {sumsError}");
-        }
-
         var installerName = UpdateEndpoints.InstallerFileName(target);
-        var expected = Sha256SumsParser.Find(entries, installerName)
-            ?? throw new UpdateAbortedException(UpdateFailure.ChecksumMissing, $"No checksum for {installerName}.");
+        var expected = await DownloadSignedChecksumAsync(tag, installerName, cancellationToken).ConfigureAwait(false);
 
         // 2. Installer download (protected updates directory)
         var downloadDir = Path.Combine(updatesDir, UpdateFiles.DownloadDirectoryName);
@@ -236,13 +239,11 @@ public sealed class InstallerUpdatePipeline
         }
 
         session.Transition(UpdateState.VerifyingSignature);
-        var signature = _verifier.Verify(installerPath);
-        if (!signature.IsValid)
-        {
-            throw new UpdateAbortedException(
-                UpdateFailure.SignatureInvalid,
-                $"Authenticode check failed for {installerName}: {signature.Status} {signature.Detail}".TrimEnd());
-        }
+        LogAuthenticode(installerPath);
+
+        // Fetched now, while nothing has been changed and the network is known to work.
+        var lastGood = UpdateFiles.LastGoodInstallerPath(install.DataDirectory);
+        var rollbackProof = await PrepareRollbackAsync(lastGood, install.InstallerVersion!, cancellationToken).ConfigureAwait(false);
 
         // 4. Graceful shutdown of the daemon – never forced.
         session.Transition(UpdateState.SignalingShutdown);
@@ -252,7 +253,6 @@ public sealed class InstallerUpdatePipeline
         }
 
         session.Transition(UpdateState.WaitingForExit);
-        session.WaitedForExit = true;
         if (!await _waiter.WaitForExitAsync(options.TargetPid, options.ExitTimeout, cancellationToken).ConfigureAwait(false))
         {
             throw new UpdateAbortedException(
@@ -296,7 +296,87 @@ public sealed class InstallerUpdatePipeline
                     $"The installer for {tag} finished, but the installed version could not be confirmed.");
         }
 
-        return await RollbackAsync(session, install, installDir, target, run.ExitCode, options.InstallerTimeout).ConfigureAwait(false);
+        return await RollbackAsync(session, install, installDir, target, rollbackProof, run.ExitCode, options.InstallerTimeout)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The entry of <paramref name="fileName"/> in the release's <c>SHA256SUMS.txt</c>, returned only if that file
+    /// carries a valid release signature.
+    /// </summary>
+    private async Task<Sha256SumsEntry> DownloadSignedChecksumAsync(string tag, string fileName, CancellationToken cancellationToken)
+    {
+        var sums = await _downloader.DownloadBytesAsync(
+                UpdateEndpoints.ReleaseAsset(tag, UpdateEndpoints.ChecksumFileName),
+                Sha256SumsParser.MaxContentBytes,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        byte[] signature;
+        try
+        {
+            signature = await _downloader.DownloadBytesAsync(
+                    UpdateEndpoints.ReleaseAsset(tag, UpdateEndpoints.SignatureFileName),
+                    ReleaseSignatureVerifier.MaxSignatureBytes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (UpdateAbortedException ex) when (ex.Failure == UpdateFailure.DownloadFailed)
+        {
+            throw new UpdateAbortedException(
+                UpdateFailure.DownloadFailed,
+                $"{UpdateEndpoints.SignatureFileName} of {tag} could not be downloaded (unsigned release?): {ex.Message}");
+        }
+
+        if (!_signatures.Verify(sums, signature, out var signatureError))
+        {
+            throw new UpdateAbortedException(
+                UpdateFailure.SignatureInvalid,
+                $"Signature check of {UpdateEndpoints.ChecksumFileName} ({tag}) failed: {signatureError}");
+        }
+
+        if (!Sha256SumsParser.TryParse(Encoding.UTF8.GetString(sums), out var entries, out var sumsError))
+        {
+            throw new UpdateAbortedException(UpdateFailure.ChecksumFileInvalid, $"Invalid {UpdateEndpoints.ChecksumFileName}: {sumsError}");
+        }
+
+        return Sha256SumsParser.Find(entries, fileName)
+            ?? throw new UpdateAbortedException(UpdateFailure.ChecksumMissing, $"No checksum for {fileName}.");
+    }
+
+    /// <summary>
+    /// The signed checksum of the installed version, which the last-good installer has to match. Not getting it does
+    /// not stop the update; it only means that there will be no rollback.
+    /// </summary>
+    private async Task<RollbackProof> PrepareRollbackAsync(string lastGood, string installedVersion, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(lastGood))
+        {
+            return new RollbackProof(null, "No last-good installer available for a rollback.");
+        }
+
+        try
+        {
+            var entry = await DownloadSignedChecksumAsync(
+                    UpdateEndpoints.TagFor(installedVersion),
+                    UpdateEndpoints.InstallerFileName(installedVersion),
+                    cancellationToken)
+                .ConfigureAwait(false);
+            return new RollbackProof(entry.Sha256Hex, null);
+        }
+        catch (Exception ex) when (ex is UpdateAbortedException or IOException or HttpRequestException)
+        {
+            var problem = $"The last-good installer of v{installedVersion} cannot be verified: {ex.Message}";
+            _log.WriteLine($"[qp-updater] no rollback possible for this run. {problem}");
+            return new RollbackProof(null, problem);
+        }
+    }
+
+    /// <summary>Informational: the release signature is the trust anchor, releases may be without Authenticode.</summary>
+    private void LogAuthenticode(string path)
+    {
+        var result = _authenticode.Verify(path);
+        _log.WriteLine($"[qp-updater] Authenticode of {Path.GetFileName(path)}: {result.Status} {result.Detail}".TrimEnd());
     }
 
     private async Task<UpdateOutcome> RollbackAsync(
@@ -304,6 +384,7 @@ public sealed class InstallerUpdatePipeline
         InstallMetadata install,
         string installDir,
         string target,
+        RollbackProof proof,
         int exitCode,
         TimeSpan timeout)
     {
@@ -316,18 +397,25 @@ public sealed class InstallerUpdatePipeline
             return session.Fail(UpdateFailure.InstallerFailed, $"{failed} No last-good installer available for a rollback.");
         }
 
+        if (proof.Sha256Hex is not { } expectedHash)
+        {
+            Block(session, target, UpdateBlockReasons.InstallFailed);
+            return session.Fail(UpdateFailure.RollbackFailed, $"{failed} {proof.Problem}");
+        }
+
         InstallerRunResult rollback;
         try
         {
             using var rollbackLock = new FileStream(lastGood, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var signature = _verifier.Verify(lastGood);
-            if (!signature.IsValid)
+            if (!await Sha256Verifier.VerifyFileSha256Async(lastGood, expectedHash, CancellationToken.None).ConfigureAwait(false))
             {
                 Block(session, target, UpdateBlockReasons.InstallFailed);
                 return session.Fail(
                     UpdateFailure.RollbackFailed,
-                    $"{failed} The last-good installer failed the Authenticode check: {signature.Status}.");
+                    $"{failed} The last-good installer does not match the signed checksum of v{install.InstallerVersion}.");
             }
+
+            LogAuthenticode(lastGood);
 
             rollback = await _installer.RunAsync(
                     lastGood,
@@ -464,32 +552,12 @@ public sealed class InstallerUpdatePipeline
     }
 
     /// <summary>
-    /// The daemon shuts itself down right after handing the update off, so it is started again whenever it is
-    /// gone – after the install, and after a failure before the shutdown step (once it has exited). A daemon that
-    /// is still running is left alone (no second instance).
+    /// The daemon only exits after <c>waiting_for_exit</c>. After a failure before that step it is still running and
+    /// is left alone; once it has exited it is always started again.
     /// </summary>
-    private async Task RestartDaemonAsync(Session session, InstallerUpdateOptions options, UpdateOutcome outcome)
+    private void RestartDaemon(Session session)
     {
-        var exited = session.DaemonExited;
-        if (!exited && !session.WaitedForExit && outcome.Failure != UpdateFailure.Cancelled && options.TargetPid > 0
-            && options.ExitTimeout > TimeSpan.Zero && options.ExitTimeout <= TimeSpan.FromMinutes(30))
-        {
-            try
-            {
-                exited = await _waiter.WaitForExitAsync(options.TargetPid, options.ExitTimeout, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-                _log.WriteLine($"[qp-updater] waiting for the daemon failed: {ex.Message}");
-            }
-        }
-
-        if (!exited)
-        {
-            return;
-        }
-
-        if (!_daemon.Start())
+        if (session.DaemonExited && !_daemon.Start())
         {
             _log.WriteLine("[qp-updater] the daemon task could not be started; start QouchPotato manually.");
         }
@@ -521,6 +589,8 @@ public sealed class InstallerUpdatePipeline
         return sb.ToString();
     }
 
+    private sealed record RollbackProof(string? Sha256Hex, string? Problem);
+
     /// <summary>State of one install run.</summary>
     private sealed class Session(InstallerUpdatePipeline owner, string target)
     {
@@ -537,8 +607,6 @@ public sealed class InstallerUpdatePipeline
         public IUpdateStateFiles? Files { get; set; }
 
         public string? InstallerPath { get; set; }
-
-        public bool WaitedForExit { get; set; }
 
         public bool DaemonExited { get; set; }
 

@@ -360,6 +360,8 @@ const MENU_BINDINGS = [
 ]
   .map(([key, action]) => `${key} script-message ${MENU_MESSAGE} ${action}\n`)
   .join("");
+/** "Back" and "stop" on the remote leave the player; mpv's own defaults would keep the viewer in it. */
+const QUIT_KEYS = ["ESC", "BS", "GO_BACK", "STOP"] as const;
 const MPV_MISSING = "mpv ist nicht installiert oder der Pfad unter player.mpv.executable stimmt nicht.";
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -732,6 +734,12 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     await client.command(["keybind", "ENTER", `script-message ${MENU_MESSAGE} open`]).catch((e: unknown) => {
       this.options.log?.warn(`[player] no track menu: ${errMsg(e)}`);
     });
+    // The open track menu overrides these with its forced section.
+    for (const key of QUIT_KEYS) {
+      await client.command(["keybind", key, "quit"]).catch((e: unknown) => {
+        this.options.log?.warn(`[player] could not bind ${key}: ${errMsg(e)}`);
+      });
+    }
     const { audio: aid, subtitle: sid } = request.tracks ?? {};
     for (const [property, id] of [
       [TRACK_PROPERTY.audio, aid],
