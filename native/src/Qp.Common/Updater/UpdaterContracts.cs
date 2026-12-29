@@ -10,6 +10,9 @@ public static class UpdateEndpoints
 
     public const string ChecksumFileName = "SHA256SUMS.txt";
 
+    /// <summary>Detached ECDSA P-256 signature of <see cref="ChecksumFileName"/> (<c>release.yml</c>).</summary>
+    public const string SignatureFileName = "SHA256SUMS.sig";
+
     /// <summary>Named event the updater sets to ask the daemon/helper to shut down gracefully.</summary>
     public const string ShutdownEventName = @"Global\QouchPotato.Shutdown";
 

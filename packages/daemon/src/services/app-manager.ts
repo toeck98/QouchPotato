@@ -160,8 +160,8 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
 });
 
 /**
- * Closed as soon as something else is on the screen: a live stream has nothing to come back to, and a video left
- * behind in a browser kiosk would keep playing.
+ * Closed as soon as something else is on the screen: a live stream has nothing to come back to, and YouTube would
+ * keep playing behind it. Their browser profiles (sign-in) stay on disk.
  */
 const CLOSED_ON_LEAVE: ReadonlySet<AppId> = new Set(["twitch", "youtube"]);
 

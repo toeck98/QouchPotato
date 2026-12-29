@@ -38,9 +38,10 @@ Die zweite Regel ist nur nötig, damit Home Assistant den PC von selbst findet.
 **VPN über WireGuard:** [WireGuard für Windows](https://www.wireguard.com/install/) installieren und die Profile als Administrator
 in den Ordner `vpn` im Datenverzeichnis legen, z. B. `nordlynx-germany.conf`. Andere WireGuard-Tunnel auf dem PC bleiben unberührt.
 
-**Download prüfen:** Die Prüfsumme steht in `SHA256SUMS.txt`, die Herkunft bestätigt
-`gh attestation verify QouchPotato-Setup-X.Y.Z-x64.exe --repo toeck98/QouchPotato`. Der Installer ist derzeit nicht signiert;
-Windows SmartScreen warnt deshalb beim Start.
+**Download prüfen:** Die Prüfsumme steht in `SHA256SUMS.txt` (signiert in `SHA256SUMS.sig`, siehe
+[Updates](updates.md)), die Herkunft bestätigt
+`gh attestation verify QouchPotato-Setup-X.Y.Z-x64.exe --repo toeck98/QouchPotato`. Der Installer hat derzeit keine
+Authenticode-Signatur; Windows SmartScreen warnt deshalb beim Start.
 
 **Unbeaufsichtigt:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, dazu `/CURRENTUSER` oder `/ALLUSERS` und auf Wunsch
 `/DATADIR=<Pfad>`.
@@ -133,8 +134,9 @@ included.
 Choose "All users" for a PC that only drives the TV. The daemon itself never runs with admin rights; the launcher lists what
 works on your PC under "System → Funktionen".
 
-- **Verify the download:** `SHA256SUMS.txt` and `gh attestation verify <file> --repo toeck98/QouchPotato`. The installer is
-  currently unsigned, so Windows SmartScreen shows a warning.
+- **Verify the download:** `SHA256SUMS.txt` (signed in `SHA256SUMS.sig`, see [Updates](updates.md)) and
+  `gh attestation verify <file> --repo toeck98/QouchPotato`. The installer currently has no Authenticode signature, so
+  Windows SmartScreen shows a warning.
 - **VPN via WireGuard:** install WireGuard for Windows and, as an administrator, put the profiles into the `vpn` folder of the
   data directory, e.g. `nordlynx-germany.conf`.
 - **Unattended:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` plus `/CURRENTUSER` or `/ALLUSERS`, optionally `/DATADIR=<path>`.

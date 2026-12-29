@@ -292,6 +292,18 @@ describe("AppManager", () => {
     await closing.dispose();
   });
 
+  it("closes YouTube when it is left and reuses its profile the next time", async () => {
+    await mgr.launch("youtube");
+    await mgr.launch("launcher");
+    expect(mgr.isRunning("youtube")).toBe(false);
+    await mgr.launch("youtube");
+    const profiles = runner.spawned
+      .flatMap((s) => s.args)
+      .filter((arg) => arg.startsWith("--user-data-dir=") && arg.endsWith("youtube"));
+    expect(profiles).toHaveLength(2);
+    expect(profiles[1]).toBe(profiles[0]);
+  });
+
   it("reports focused=false if no window appears in time, but still tracks the app", async () => {
     runner.createWindow = false;
     const res = await mgr.launch("youtube");
