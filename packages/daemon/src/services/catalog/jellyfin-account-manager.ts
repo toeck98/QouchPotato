@@ -11,9 +11,11 @@ import {
 import { WebSocket } from "ws";
 import type { JellyfinTokenKey, SecretStore } from "../../core/secret-store.js";
 import type { SettingsStore } from "../../core/settings-store.js";
+import type { MediaUrlSigner } from "../../security/media-signer.js";
 import type { StateStore } from "../../state/state-store.js";
 import type { DeepReadonly } from "../../state/types.js";
 import { type JellyfinAuthResult, type JellyfinClient, JellyfinError, serverOrigin } from "./jellyfin-client.js";
+import { signedUserImageUrl } from "./jellyfin-images.js";
 
 /**
  * The connected Jellyfin accounts: metadata (and scrypt PIN hash) in the settings, access tokens in the
@@ -34,6 +36,8 @@ export const QUICK_CONNECT_TTL_MS = 5 * 60_000;
 const QUICK_CONNECT_MAX_SESSIONS = 5;
 export const SOCKET_BACKOFF_MIN_MS = 1000;
 export const SOCKET_BACKOFF_MAX_MS = 60_000;
+/** How often profile pictures are re-read and their signed URLs renewed (far below the URL lifetime). */
+export const AVATAR_REFRESH_MS = 3600_000;
 export const PIN_PATTERN = /^\d{4,8}$/;
 const PIN_MAX_ATTEMPTS = 5;
 const PIN_LOCK_MS = 60_000;
@@ -144,6 +148,8 @@ export interface JellyfinAccountManagerOptions {
   state: Pick<StateStore, "getState" | "setProfiles">;
   client: JellyfinClient;
   serverUrl: () => string;
+  /** Signs the profile picture URLs; without it accounts have no `avatar_url`. */
+  signer?: MediaUrlSigner;
   catalog?: { invalidate(payload?: CatalogInvalidatedPayload): void };
   /** `null` disables the WebSockets (simulate mode). */
   webSocket?: JellyfinSocketConstructor | null;
@@ -172,6 +178,9 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
   /** Origin of accounts stored before `server_origin` existed, while the settings write is pending. */
   private readonly legacyOrigins = new Map<string, string>();
   private readonly refused = new Set<string>();
+  /** Account id → `PrimaryImageTag` of its Jellyfin user (in memory, re-read on start). */
+  private readonly avatarTags = new Map<string, string>();
+  private avatarTimer: unknown = null;
   private unsubscribe: (() => void) | null = null;
   private lastSettings = "";
   private running = false;
@@ -196,12 +205,16 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
     this.unsubscribe = this.options.settings.subscribe(() => this.onSettingsChanged());
     this.publish();
     this.reconcileSockets();
+    void this.refreshAvatars();
+    this.scheduleAvatarRefresh();
   }
 
   stop(): void {
     this.running = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.timers.clearTimeout(this.avatarTimer);
+    this.avatarTimer = null;
     for (const session of this.sessions.values()) this.timers.clearTimeout(session.timer);
     this.sessions.clear();
     for (const id of [...this.connections.keys()]) this.disconnect(id);
@@ -215,6 +228,13 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
 
   summaries(): JellyfinAccountSummary[] {
     return this.accounts().map((a) => this.summary(a));
+  }
+
+  /** Signed URL of the account's profile picture, `undefined` without one. */
+  avatarUrl(account: JellyfinAccount): string | undefined {
+    const { signer } = this.options;
+    const tag = this.avatarTags.get(account.id);
+    return signer && tag ? signedUserImageUrl(signer, account.user_id, tag) : undefined;
   }
 
   activeAccountId(): string | null {
@@ -359,6 +379,7 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
   async deleteAccount(id: string): Promise<void> {
     this.requireAccount(id);
     this.disconnect(id);
+    this.avatarTags.delete(id);
     await this.options.secrets.delete(jellyfinTokenKey(id));
     const current = this.options.settings.get().jellyfin;
     this.pinAttempts.delete(id);
@@ -380,7 +401,9 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
   // ---- internals -------------------------------------------------------------
 
   private summary(a: JellyfinAccount): JellyfinAccountSummary {
+    const avatar = this.avatarUrl(a);
     return {
+      ...(avatar ? { avatar_url: avatar } : {}),
       id: a.id,
       user_id: a.user_id,
       name: a.name,
@@ -509,6 +532,8 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
       if (!existing) await this.options.secrets.delete(jellyfinTokenKey(id));
       throw e;
     }
+    this.setAvatarTag(id, auth.imageTag ?? null);
+    this.scheduleAvatarRefresh();
     // Fresh content and a socket even if no metadata changed.
     this.reconcileSockets();
     this.publish();
@@ -572,6 +597,7 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
     this.lastSettings = fingerprint;
     this.publish();
     this.reconcileSockets();
+    this.scheduleAvatarRefresh();
     this.changed(undefined, "accounts");
   }
 
@@ -589,6 +615,60 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
       provider: "jellyfin",
       ...(accountId !== undefined ? { profile: accountId } : {}),
     });
+  }
+
+  // ---- profile pictures ------------------------------------------------------
+
+  /** Returns true if the tag changed. */
+  private setAvatarTag(accountId: string, tag: string | null): boolean {
+    if ((this.avatarTags.get(accountId) ?? null) === tag) return false;
+    if (tag) this.avatarTags.set(accountId, tag);
+    else this.avatarTags.delete(accountId);
+    return true;
+  }
+
+  /**
+   * Re-reads the picture tags (of one account or all) and publishes, which also re-signs the URLs. A failed
+   * request keeps the known tag.
+   */
+  private async refreshAvatars(only?: string): Promise<void> {
+    if (!this.options.signer) return;
+    const accounts = this.accounts().filter((a) => only === undefined || a.id === only);
+    const changed = await Promise.all(
+      accounts.map(async (account) => {
+        const token = await this.token(account.id);
+        if (!token) return false;
+        const { client } = this.options;
+        try {
+          const tag = await client.getUserImageTag(account.user_id, token, client.deviceId(account.id));
+          // Deleted while the request was running.
+          return this.accounts().some((a) => a.id === account.id) && this.setAvatarTag(account.id, tag);
+        } catch (e) {
+          this.options.log?.warn(`[jellyfin] reading the picture of account ${account.id} failed: ${errMsg(e)}`);
+          return false;
+        }
+      }),
+    );
+    if (!this.running) return;
+    this.publish();
+    // The cards carry the pictures too.
+    if (changed.includes(true)) this.options.catalog?.invalidate({ provider: "jellyfin" });
+  }
+
+  /** One timer while there are accounts. */
+  private scheduleAvatarRefresh(): void {
+    if (!this.running || !this.options.signer) return;
+    if (this.accounts().length === 0) {
+      this.timers.clearTimeout(this.avatarTimer);
+      this.avatarTimer = null;
+      return;
+    }
+    if (this.avatarTimer !== null) return;
+    this.avatarTimer = this.timers.setTimeout(() => {
+      this.avatarTimer = null;
+      void this.refreshAvatars();
+      this.scheduleAvatarRefresh();
+    }, AVATAR_REFRESH_MS);
   }
 
   // ---- WebSockets ------------------------------------------------------------
@@ -634,6 +714,8 @@ export class JellyfinAccountManager extends EventEmitter<JellyfinAccountManagerE
     connection.socket = socket;
     socket.on("open", () => {
       connection.backoff = SOCKET_BACKOFF_MIN_MS;
+      // The server is (back) up: a picture that could not be read at start is caught up on.
+      void this.refreshAvatars(connection.accountId);
       if (this.options.onSessions) socket.send(JSON.stringify({ MessageType: "SessionsStart", Data: "0,2000" }));
     });
     socket.on("message", (data) => this.onSocketMessage(connection, String(data)));

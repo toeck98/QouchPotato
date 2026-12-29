@@ -9,11 +9,12 @@ import type {
 } from "@qouchpotato/protocol";
 import type { JellyfinConfig, JellyfinRowId } from "../../config/schema.js";
 import type { MediaUrlSigner } from "../../security/media-signer.js";
-import type { ImageProvider } from "../image-proxy.js";
+import type { ImageProvider, ImageProviderTarget } from "../image-proxy.js";
 import { resolveAccount } from "./account-resolver.js";
 import { CatalogError, type CatalogProvider, type CatalogProviderContext } from "./catalog-service.js";
 import type { JellyfinAccountManager, JellyfinCredentials } from "./jellyfin-account-manager.js";
 import type { JellyfinClient, JellyfinItem } from "./jellyfin-client.js";
+import { JELLYFIN_IMAGE_PROVIDER, USER_IMAGE_REF } from "./jellyfin-images.js";
 
 /**
  * Jellyfin rows for all connected accounts (E9). "Continue watching", "next up" and favourites are personal: one
@@ -21,11 +22,12 @@ import type { JellyfinClient, JellyfinItem } from "./jellyfin-client.js";
  * every account that can see it. A profile filter (or dashboard mode `active`) reduces everything to one account.
  */
 
-export const JELLYFIN_IMAGE_PROVIDER = "jf";
+export { JELLYFIN_IMAGE_PROVIDER };
 const ID_PREFIX = "jf:";
 const ITEM_ID = /^[A-Za-z0-9-]{1,64}$/;
 const IMAGE_REF = /^([A-Za-z0-9-]{1,64})~(Primary|Backdrop|Logo|Thumb)~([A-Za-z0-9]{1,64})$/;
 const IMAGE_URL_BUCKET_S = 3600;
+const USER_IMAGE_WIDTH = 300;
 const RECOMMENDATION_TTL_MS = 30 * 60_000;
 export const PLAY_PENDING_MESSAGE = "Player integration arrives in next update";
 
@@ -132,12 +134,6 @@ export function mediaBadges(item: JellyfinItem): string[] {
   }
   return ["4K", "DV", "HDR10", "ATMOS", "TRUEHD"].filter((b) => badges.has(b));
 }
-
-const badgeOf = ({ account }: JellyfinCredentials): CatalogAccountBadge => ({
-  id: account.id,
-  name: account.name,
-  color: account.color,
-});
 
 export class JellyfinProvider implements CatalogProvider {
   readonly id = "jellyfin";
@@ -263,6 +259,8 @@ export class JellyfinProvider implements CatalogProvider {
         }
       },
       resolve: async (ref) => {
+        const user = USER_IMAGE_REF.exec(ref);
+        if (user) return this.userImageTarget(user[1] as string, user[2] as string);
         const match = IMAGE_REF.exec(ref);
         const [credential] = await accounts.credentials();
         if (!match || !credential) return null;
@@ -284,6 +282,29 @@ export class JellyfinProvider implements CatalogProvider {
   }
 
   // ---- internals -------------------------------------------------------------
+
+  /** `/UserImage` (Jellyfin 10.9+), else the older `/Users/{id}/Images/Primary`; only for connected users. */
+  private async userImageTarget(userId: string, tag: string): Promise<ImageProviderTarget | null> {
+    const { client, accounts, config } = this.options;
+    const credential = (await accounts.credentials()).find((c) => c.account.user_id === userId);
+    if (!credential) return null;
+    const url = new URL(`${client.baseUrl()}/UserImage`);
+    url.searchParams.set("userId", userId);
+    const fallback = new URL(`${client.baseUrl()}/Users/${userId}/Images/Primary`);
+    for (const target of [url, fallback]) {
+      target.searchParams.set("tag", tag);
+      target.searchParams.set("maxWidth", String(USER_IMAGE_WIDTH));
+      target.searchParams.set("quality", String(config.images.quality));
+      target.searchParams.set("format", config.images.format);
+    }
+    // The server URL may have changed since the credential was read.
+    if (url.origin !== accounts.accountOrigin(credential.account.id)) return null;
+    return {
+      url: url.toString(),
+      fallbackUrl: fallback.toString(),
+      headers: { Authorization: client.authorization(credential.deviceId, credential.token) },
+    };
+  }
 
   private parseId(itemId: string): string | null {
     const id = itemId.startsWith(ID_PREFIX) ? itemId.slice(ID_PREFIX.length) : "";
@@ -463,6 +484,16 @@ export class JellyfinProvider implements CatalogProvider {
     };
   }
 
+  private badgeOf({ account }: JellyfinCredentials): CatalogAccountBadge {
+    const avatar = this.options.accounts.avatarUrl(account);
+    return {
+      id: account.id,
+      name: account.name,
+      color: account.color,
+      ...(avatar ? { avatar_url: avatar } : {}),
+    };
+  }
+
   /** Episodes borrow backdrop, logo and poster from their series. */
   private images(item: JellyfinItem): CatalogItem["images"] {
     const id = item.Id;
@@ -514,7 +545,7 @@ export class JellyfinProvider implements CatalogProvider {
       ...(item.Overview ? { overview: truncate(item.Overview, 20_000) } : {}),
       images: this.images(item),
       actions: progress > 0 ? ["resume", "restart", "details"] : ["play", "details"],
-      accounts: owners.map(badgeOf),
+      accounts: owners.map((owner) => this.badgeOf(owner)),
       // E36: no trailers only if every account of the card turned them off.
       meta: {
         trailers_enabled: String(owners.some((o) => o.account.trailers_enabled)),

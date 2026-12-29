@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { Check, Delete, Lock, X } from "lucide-react";
 import { DaemonHttpError, type JellyfinAccountSummary, jellyfinErrorText } from "@qouchpotato/ui-core";
+import { AccountAvatar } from "./AccountAvatar";
 import { Focusable } from "./Focusable";
 import type { DaemonApi } from "./useDaemon";
 
@@ -154,13 +155,13 @@ export function ProfilePickerOverlay({ accounts, activeId, client, onClose }: Pr
                   current={a.id === activeId}
                   className="flex w-[16rem] flex-col items-center gap-[1rem] rounded-[1.6rem] bg-white/5 p-[1.6rem]"
                 >
-                  <span
-                    className="flex h-[9rem] w-[9rem] items-center justify-center rounded-full text-[4rem] font-black"
-                    style={{ backgroundColor: a.color }}
-                    aria-hidden="true"
+                  <AccountAvatar
+                    url={a.avatar_url}
+                    color={a.color}
+                    className="h-[9rem] w-[9rem] text-[4rem] font-black"
                   >
                     {a.name.slice(0, 1).toUpperCase()}
-                  </span>
+                  </AccountAvatar>
                   <span className="flex max-w-full items-center gap-[0.6rem] text-[1.8rem] font-bold">
                     <span className="truncate">{a.name}</span>
                     {a.has_pin && <Lock className="h-[1.6rem] w-[1.6rem] shrink-0" aria-hidden="true" />}
