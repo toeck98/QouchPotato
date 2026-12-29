@@ -101,7 +101,7 @@ function clone<T>(value: T): T {
 }
 
 /** Fields that only appear once something sets them, so the initial state stays as older clients know it. */
-const OPTIONAL_FIELDS: ReadonlySet<string> = new Set(["media.item_id", "media.artwork_url", "media.account_id"]);
+const OPTIONAL_FIELDS: ReadonlySet<string> = new Set(["media.item_id", "media.artwork_url", "media.account_id", "media.tracks"]);
 
 /**
  * Applies `patch` to `current`. Returns the next value and the diff of leaves
@@ -199,7 +199,7 @@ export class StateStore {
   /** Replaces the whole media block (media bridge: new snapshot or reset to idle). */
   setMedia(media: MediaState): StateDiff | null {
     // Optional fields of the previous item must not stick to the new one.
-    const stale = ["item_id", "artwork_url", "account_id"].filter((k) => Object.hasOwn(this.state.media, k));
+    const stale = ["item_id", "artwork_url", "account_id", "tracks"].filter((k) => Object.hasOwn(this.state.media, k));
     return this.update({ media: { ...Object.fromEntries(stale.map((k) => [k, null])), ...media } });
   }
 

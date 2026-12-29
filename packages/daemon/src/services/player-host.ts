@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
+import { hasTrackChoice, type PlayerTrack, type TrackSelection } from "@qouchpotato/protocol";
 import type { MpvConfig } from "../config/index.js";
 import type {
   WinHelperAudioEndpoint,
@@ -15,6 +16,7 @@ import type { ActivityTracker } from "./activity-tracker.js";
 import { ChildProcessRunner, type ManagedProcess, type ProcessRunner } from "./app-manager.js";
 import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "./media-bridge.js";
 import type { MpvProvider } from "./mpv-provider.js";
+import { TrackMenu } from "./track-menu.js";
 import { pickTvAudioEndpoint, TV_NAME } from "./tv-audio-output.js";
 
 /**
@@ -45,6 +47,8 @@ export interface MpvEvent {
   name?: string;
   data?: unknown;
   reason?: string;
+  /** Words of a `client-message` (`script-message`). */
+  args?: unknown[];
 }
 
 export interface MpvIpcClientOptions {
@@ -257,26 +261,12 @@ export interface PlayRequest {
   itemId?: string | null;
   artworkUrl?: string | null;
   accountId?: string | null;
+  /** Subtitle files next to the stream; added once mpv has loaded it (same headers as the stream). */
+  externalSubtitles?: readonly { url: string; title: string | null; lang: string | null }[];
   listener?: PlayerListener;
 }
 
-export interface PlayerTrack {
-  id: number;
-  kind: "audio" | "sub";
-  title: string | null;
-  lang: string | null;
-  codec: string | null;
-  channels: number | null;
-  selected: boolean;
-  default: boolean;
-  forced: boolean;
-  external: boolean;
-}
-
-export interface TrackSelection {
-  kind: "audio" | "sub";
-  id: number | "no";
-}
+export type { PlayerTrack, TrackSelection };
 
 export interface PlayerHostOptions {
   config: MpvConfig;
@@ -331,15 +321,44 @@ interface Session {
   durationSec: number;
   mediaTitle: string | null;
   tracks: PlayerTrack[];
+  menu: TrackMenu;
+  menuTimer: unknown;
   reconnects: number;
 }
 
-const OBSERVED = ["pause", "time-pos", "duration", "track-list", "aid", "sid", "eof-reached", "media-title"] as const;
+const OBSERVED = [
+  "pause",
+  "time-pos",
+  "duration",
+  "track-list",
+  "aid",
+  "sid",
+  "eof-reached",
+  "media-title",
+  "vid",
+] as const;
 const SOCKET_FILE = /^mpv-[0-9a-f]+\.sock$/;
 const MAX_RECONNECTS = 3;
+const MENU_MESSAGE = "qp-tracks";
+const MENU_SECTION = "qp-tracks";
+const MENU_TIMEOUT_MS = 20_000;
+/** Keys while the track menu is open; disabling the section gives them back to mpv. */
+const MENU_BINDINGS = [
+  ["UP", "up"],
+  ["DOWN", "down"],
+  ["ENTER", "select"],
+  ["ESC", "close"],
+  ["BS", "close"],
+  ["GO_BACK", "close"],
+  ["LEFT", "close"],
+  ["RIGHT", "select"],
+]
+  .map(([key, action]) => `${key} script-message ${MENU_MESSAGE} ${action}\n`)
+  .join("");
 const MPV_MISSING = "mpv ist nicht installiert oder der Pfad unter player.mpv.executable stimmt nicht.";
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const TRACK_PROPERTY = { video: "vid", audio: "aid", sub: "sid" } as const;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const seconds = (v: number): number => Math.max(0, Math.floor(v));
@@ -347,12 +366,13 @@ const seconds = (v: number): number => Math.max(0, Math.floor(v));
 function parseTracks(list: unknown): PlayerTrack[] {
   if (!Array.isArray(list)) return [];
   return list.flatMap((t): PlayerTrack[] => {
-    if (typeof t?.id !== "number" || (t.type !== "audio" && t.type !== "sub")) return [];
+    // Cover art is a "video" track to mpv, but nothing anyone would switch to.
+    if (typeof t?.id !== "number" || !(t.type in TRACK_PROPERTY) || t.albumart === true) return [];
     const channels = t["demux-channel-count"];
     return [
       {
         id: t.id,
-        kind: t.type,
+        kind: t.type as PlayerTrack["kind"],
         title: text(t.title),
         lang: text(t.lang),
         codec: text(t.codec),
@@ -485,7 +505,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     if (id !== "no" && !s.tracks.some((t) => t.kind === kind && t.id === id)) {
       throw new PlayerError("invalid_track", `There is no ${kind} track ${id}`);
     }
-    await s.client.command(["set_property", kind === "audio" ? "aid" : "sid", id]);
+    if (kind === "video" && id === "no") throw new PlayerError("invalid_track", "The picture cannot be switched off");
+    await s.client.command(["set_property", TRACK_PROPERTY[kind], id]);
   }
 
   // ---- MediaTelemetryAdapter -------------------------------------------------
@@ -504,6 +525,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       item_id: request.itemId ?? null,
       artwork_url: request.artworkUrl ?? null,
       account_id: request.accountId ?? null,
+      tracks: s.tracks.map((t) => ({ ...t })),
     };
   }
 
@@ -627,6 +649,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       durationSec: request.durationSec ?? 0,
       mediaTitle: null,
       tracks: [],
+      menu: new TrackMenu(),
+      menuTimer: null,
       reconnects: 0,
     };
     proc.onExit((exit) => {
@@ -696,7 +720,85 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     }
     if (request.startSec) await client.command(["set_property", "start", String(seconds(request.startSec))]);
     if (request.title) await client.command(["set_property", "force-media-title", request.title]);
+    // OK on the remote opens the track menu on top of the video; the launcher is behind mpv meanwhile.
+    await client.command(["keybind", "ENTER", `script-message ${MENU_MESSAGE} open`]);
     await client.command(["loadfile", request.url, "replace"]);
+  }
+
+  private async addSubtitles(session: Session): Promise<void> {
+    for (const { url, title, lang } of session.request.externalSubtitles ?? []) {
+      try {
+        await session.client?.command(["sub-add", url, "auto", title ?? "", lang ?? ""]);
+      } catch (e) {
+        this.options.log?.warn(`[player] could not add a subtitle file: ${errMsg(e)}`);
+      }
+    }
+  }
+
+  // ---- track menu ------------------------------------------------------------
+
+  /** Nobody would guess that OK does something while a film runs. */
+  private async hintTracks(session: Session): Promise<void> {
+    if (session.ending || !hasTrackChoice(session.tracks)) return;
+    await session.client?.command(["show-text", "OK: Ton & Untertitel", 4000]).catch(() => undefined);
+  }
+
+  private async onMenuMessage(session: Session, action: unknown): Promise<void> {
+    const client = session.client;
+    if (!client) return;
+    const { menu } = session;
+    try {
+      if (action === "open") {
+        if (!menu.open(session.tracks)) {
+          await client.command(["show-text", "Keine weiteren Ton- oder Untertitelspuren", 3000]);
+          return;
+        }
+        await client.command(["define-section", MENU_SECTION, MENU_BINDINGS, "force"]);
+        await client.command(["enable-section", MENU_SECTION]);
+      } else if (!menu.isOpen) {
+        return;
+      } else if (action === "up" || action === "down") {
+        menu.move(action === "up" ? -1 : 1);
+      } else if (action === "select") {
+        const selection = menu.selection();
+        if (selection) {
+          await client.command(["set_property", TRACK_PROPERTY[selection.kind], selection.id]);
+          this.markSelected(session, selection.kind, selection.id);
+        }
+      } else if (action === "close") {
+        await this.closeMenu(session);
+        return;
+      }
+      await this.renderMenu(session);
+    } catch (e) {
+      this.options.log?.warn(`[player] track menu: ${errMsg(e)}`);
+      await this.closeMenu(session).catch(() => undefined);
+    }
+  }
+
+  private async renderMenu(session: Session): Promise<void> {
+    this.clearTimer(session.menuTimer);
+    session.menuTimer = this.setTimer(() => void this.closeMenu(session).catch(() => undefined), MENU_TIMEOUT_MS);
+    await session.client?.command(["show-text", session.menu.render(), MENU_TIMEOUT_MS]);
+  }
+
+  private async closeMenu(session: Session): Promise<void> {
+    this.clearTimer(session.menuTimer);
+    session.menuTimer = null;
+    if (!session.menu.isOpen) return;
+    session.menu.close();
+    if (session.ending || !session.client) return;
+    await session.client.command(["disable-section", MENU_SECTION]);
+    await session.client.command(["show-text", "", 1]);
+  }
+
+  private markSelected(session: Session, kind: PlayerTrack["kind"], id: unknown): void {
+    // Before a file is loaded mpv reports `auto` (or nothing): that says nothing about a track.
+    if (typeof id !== "number" && id !== false && id !== "no") return;
+    if (!session.tracks.some((t) => t.kind === kind && t.selected !== (t.id === id))) return;
+    session.tracks = session.tracks.map((t) => (t.kind === kind ? { ...t, selected: t.id === id } : t));
+    session.menu.update(session.tracks);
+    if (session.started) this.emit("changed");
   }
 
   private onEvent(session: Session, event: MpvEvent): void {
@@ -707,6 +809,12 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         break;
       case "seek":
         session.seeking = true;
+        break;
+      case "file-loaded":
+        void this.addSubtitles(session).then(() => this.hintTracks(session));
+        break;
+      case "client-message":
+        if (event.args?.[0] === MENU_MESSAGE) void this.onMenuMessage(session, event.args[1]);
         break;
       case "playback-restart":
         if (!session.seeking) break;
@@ -744,7 +852,17 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         break;
       case "track-list":
         session.tracks = parseTracks(data);
+        session.menu.update(session.tracks);
         if (session.started) this.emit("changed");
+        break;
+      case "vid":
+        this.markSelected(session, "video", data);
+        break;
+      case "aid":
+        this.markSelected(session, "audio", data);
+        break;
+      case "sid":
+        this.markSelected(session, "sub", data);
         break;
       case "pause":
         if (typeof data === "boolean") this.setPaused(session, data);
@@ -803,6 +921,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
 
   private async teardown(session: Session, reason: PlayerEndReason): Promise<void> {
     this.clearTimer(session.pauseTimer);
+    this.clearTimer(session.menuTimer);
     // The last observed position, also at `eof`: a stream that broke off ends the same way, and reporting the
     // full duration would mark the item as watched.
     const info: PlayerEndInfo = { reason, positionSec: session.positionSec, durationSec: session.durationSec };

@@ -64,6 +64,9 @@ export interface JellyfinMediaStream {
   Width?: number;
   VideoRangeType?: string;
   AudioSpatialFormat?: string;
+  Index?: number;
+  IsExternal?: boolean;
+  IsTextSubtitleStream?: boolean;
 }
 
 export interface JellyfinItem {

@@ -1,6 +1,11 @@
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { MEDIA_SOURCES, type MediaSource, type MediaTransportActionName } from "@qouchpotato/protocol";
+import {
+  MEDIA_SOURCES,
+  type MediaSource,
+  type MediaTransportActionName,
+  type PlayerTrack,
+} from "@qouchpotato/protocol";
 import type { QouchPotatoConfig } from "../config/index.js";
 import type { StateStore } from "../state/state-store.js";
 import type { MediaPlaybackState, MediaState } from "../state/types.js";
@@ -55,6 +60,7 @@ export interface MediaTelemetrySnapshot {
   item_id?: string | null;
   artwork_url?: string | null;
   account_id?: string | null;
+  tracks?: readonly PlayerTrack[];
 }
 
 export interface MediaTelemetryAdapter {
@@ -542,7 +548,8 @@ function sameMeta(a: MediaTelemetrySnapshot, b: MediaTelemetrySnapshot): boolean
     (a.source ?? null) === (b.source ?? null) &&
     (a.item_id ?? null) === (b.item_id ?? null) &&
     (a.artwork_url ?? null) === (b.artwork_url ?? null) &&
-    (a.account_id ?? null) === (b.account_id ?? null)
+    (a.account_id ?? null) === (b.account_id ?? null) &&
+    JSON.stringify(a.tracks) === JSON.stringify(b.tracks)
   );
 }
 
@@ -717,6 +724,7 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
       ...(next.item_id ? { item_id: next.item_id } : {}),
       ...(next.artwork_url ? { artwork_url: next.artwork_url } : {}),
       ...(next.account_id ? { account_id: next.account_id } : {}),
+      ...(next.tracks?.length ? { tracks: next.tracks } : {}),
     };
     const now = Date.now();
     this.last = normalized;
@@ -735,6 +743,7 @@ export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
       ...(normalized.item_id ? { item_id: normalized.item_id } : {}),
       ...(normalized.artwork_url ? { artwork_url: normalized.artwork_url } : {}),
       ...(normalized.account_id ? { account_id: normalized.account_id } : {}),
+      ...(normalized.tracks ? { tracks: normalized.tracks } : {}),
     });
     this.emit("updated", { ...normalized });
   }

@@ -95,6 +95,19 @@ export function resumePositionTicks(request: JellyfinPlayRequest, item: Jellyfin
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const ticks = (sec: number): number => Math.round(Math.max(0, sec) * TICKS_PER_SECOND);
 
+/** Subtitle formats mpv reads as a file of their own. */
+const SUBTITLE_FORMATS: Record<string, string> = { srt: "srt", subrip: "srt", ass: "ass", ssa: "ssa", vtt: "vtt" };
+
+/** Subtitle files next to the video: the static stream only carries the embedded tracks. */
+function externalSubtitles(base: string, item: JellyfinItem, mediaSourceId: string) {
+  return (item.MediaStreams ?? []).flatMap((s) => {
+    const format = SUBTITLE_FORMATS[s.Codec?.toLowerCase() ?? ""];
+    if (s.Type !== "Subtitle" || !s.IsExternal || !format || !Number.isInteger(s.Index)) return [];
+    const path = `${encodeURIComponent(item.Id)}/${encodeURIComponent(mediaSourceId)}/Subtitles/${s.Index}`;
+    return [{ url: `${base}/Videos/${path}/Stream.${format}`, title: s.Title ?? null, lang: s.Language ?? null }];
+  });
+}
+
 export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
   private current: Playback | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -192,6 +205,7 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
         itemId: `jf:${item.Id}`,
         artworkUrl: this.artworkUrl(item),
         accountId: account.id,
+        externalSubtitles: externalSubtitles(base, item, mediaSourceId),
         listener: {
           onStatus: (status) => {
             if (playback.reporting && !playback.ended) this.report(playback, "progress", status);

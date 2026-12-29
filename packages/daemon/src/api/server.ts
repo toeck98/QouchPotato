@@ -100,6 +100,7 @@ import {
   type PhotoPlaylistResponse,
   photoPlaylistQuerySchema,
   photoSelectionRequestSchema,
+  PLAYER_TRACK_KINDS,
 } from "@qouchpotato/protocol";
 import Fastify, {
   type FastifyInstance,
@@ -671,10 +672,11 @@ const emptyParamsSchema = z.object({}).strict().optional();
 /** `POST /api/v1/player/tracks`. */
 const playerTrackBodySchema = z
   .object({
-    kind: z.enum(["audio", "sub"]),
+    kind: z.enum(PLAYER_TRACK_KINDS),
     id: z.union([z.number().int().min(1).max(10_000), z.literal("no")]),
   })
-  .strict();
+  .strict()
+  .refine((b) => b.kind !== "video" || b.id !== "no", "The video track cannot be switched off");
 
 // ---------------------------------------------------------------------------
 // Errors

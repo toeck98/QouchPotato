@@ -45,8 +45,12 @@ Ohne Token erreichbar sind nur:
 | POST    | `/api/v1/input/key`       | Taste senden                                      |   ✓   |  ✓  |
 | POST    | `/api/v1/input/text`      | Text tippen                                       |   ✓   |  ✓  |
 | POST    | `/api/v1/media/transport` | Wiedergabe steuern                                |   ✓   |  ✓  |
-| GET     | `/api/v1/player/tracks`   | Ton- und Untertitelspuren des eingebauten Players |   ✓   |  ✓  |
-| POST    | `/api/v1/player/tracks`   | Spur wählen                                       |   ✓   |  ✓  |
+| GET     | `/api/v1/player/tracks`   | Video-, Ton- und Untertitelspuren (Player)        |   ✓   |  ✓  |
+| POST    | `/api/v1/player/tracks`   | Spur wählen: `{kind, id}`, `id: "no"` = aus       |   ✓   |  ✓  |
+
+Solange der eingebaute Player läuft, stehen die Spuren auch in `state.media.tracks`. `kind` ist `video`,
+`audio` oder `sub`; das Bild lässt sich nicht abschalten. Am Fernseher öffnet die OK-Taste während der
+Wiedergabe das Spurmenü über dem Video (Pfeile wählen, Zurück schließt).
 
 ## Mediathek und Konten
 
