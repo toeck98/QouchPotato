@@ -242,7 +242,7 @@ function resolveKeyToken(name: string, code: number | null): string | null {
   return null;
 }
 
-const KEY_RE = /key (pressed|released|auto-released):\s*(.*?)\s*$/i;
+const KEY_RE = /key (pressed|released|auto-released):([^\r\n]*)/i;
 // "select (0)", "F1 (blue) (71)", "volume up (41) current(0)"
 const KEY_BODY_RE = /^(.*?)\s*\(([0-9a-f]{1,2})\)(?:[\s,]*current\s*\(\d+\))?$/i;
 const POWER_CHANGED_RE = /power status changed from '([^']*)' to '([^']*)'/i;
@@ -267,7 +267,7 @@ export function parseCecLine(line: string, tvAddress: number = CEC_TV_ADDRESS): 
   const key = KEY_RE.exec(line);
   if (key) {
     const pressed = key[1]!.toLowerCase() === "pressed";
-    const body = key[2]!;
+    const body = key[2]!.trim();
     const m = KEY_BODY_RE.exec(body);
     const name = m ? m[1]! : body;
     const code = m ? Number.parseInt(m[2]!, 16) : null;
