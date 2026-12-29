@@ -24,3 +24,22 @@ export interface MpvStatus {
   /** Why the last download failed. */
   error: string | null;
 }
+
+/**
+ * Apps the guide can install through winget (`GET /api/v1/setup/apps`, `POST /api/v1/setup/apps/:id/install`).
+ * The API only ever takes one of these IDs; package names and commands live in the daemon.
+ */
+export const INSTALLABLE_APPS = ["steam", "hyperion", "pear"] as const;
+export type InstallableApp = (typeof INSTALLABLE_APPS)[number];
+
+export interface AppInstallStatus {
+  id: InstallableApp;
+  label: string;
+  state: "idle" | "installing" | "installed" | "failed";
+  /** `winget` can be run on this PC. */
+  winget: boolean;
+  /** The maker's download page, to be scanned if winget is no help. */
+  url: string;
+  /** Why the last installation failed. */
+  error: string | null;
+}

@@ -101,10 +101,12 @@ import {
   photoPlaylistQuerySchema,
   photoSelectionRequestSchema,
   PLAYER_TRACK_KINDS,
+  INSTALLABLE_APPS,
 } from "@qouchpotato/protocol";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
+  type FastifyRequest,
   type onRequestHookHandler,
   type preHandlerHookHandler,
   type preValidationHookHandler,
@@ -133,6 +135,7 @@ import {
   routePermission,
 } from "../security/pairing.js";
 import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../services/app-manager.js";
+import { type AppInstaller, AppInstallError } from "../services/app-installer.js";
 import type { MpvProvider } from "../services/mpv-provider.js";
 import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
@@ -380,6 +383,8 @@ export interface DaemonApiDeps {
   player?: ApiPlayer;
   /** `GET /api/v1/player/mpv`, `POST /api/v1/player/mpv/install` (absent: 503 `mpv_unavailable`). */
   mpv?: Pick<MpvProvider, "status" | "install">;
+  /** `GET /api/v1/setup/apps`, `POST /api/v1/setup/apps/:id/install` (absent: 503 `installer_unavailable`). */
+  appInstaller?: AppInstaller;
   /** Default: `WindowsSystemPowerController`. */
   power?: SystemPowerController;
   /** `GET/PATCH /api/v1/settings` (absent: 503 `settings_unavailable`). */
@@ -671,6 +676,9 @@ const COMMAND_PERMISSIONS: Readonly<Record<CommandMessage["type"], ApiPermission
 
 /** v2 `REQUEST` params of `vpn.disconnect`, `state.get`, `capabilities.get` (nothing or an empty object). */
 const emptyParamsSchema = z.object({}).strict().optional();
+
+/** `POST /api/v1/setup/apps/:id/install`: only an ID of the daemon's whitelist. */
+const installAppParamsSchema = z.object({ id: z.enum(INSTALLABLE_APPS) }).strict();
 
 /** `POST /api/v1/player/tracks`. */
 const playerTrackBodySchema = z
@@ -1454,6 +1462,25 @@ export class DaemonApiServer {
     return params ? this.deps.apps.launch(app, params as AppLaunchParams) : this.deps.apps.launch(app);
   }
 
+  private requireAppInstaller(): AppInstaller {
+    if (!this.deps.appInstaller) throw new ApiError(503, "installer_unavailable", "Apps are not installed from here");
+    return this.deps.appInstaller;
+  }
+
+  /**
+   * Installing software is left to the TV: the master token (routes unlisted in the policy), no declared `remote` /
+   * `ha` source and a request from this PC itself – the UAC prompt appears here and nobody else could answer it.
+   */
+  private requireLauncher(req: FastifyRequest): void {
+    const source = updateSourceFor(req.auth?.role ?? "device", firstHeader(req.headers[UPDATE_SOURCE_HEADER]));
+    const plain = (address: string | undefined): string => (address ?? "").replace(/^::ffff:/, "");
+    const ip = plain(this.proxies.clientIp(req.raw));
+    const local = ip === "::1" || ip.startsWith("127.") || (ip !== "" && ip === plain(req.socket.localAddress));
+    if (source !== "launcher" || !local) {
+      throw new ApiError(403, "forbidden", "Apps can only be installed from the launcher on the TV");
+    }
+  }
+
   private requireMpv(): Pick<MpvProvider, "status" | "install"> {
     if (!this.deps.mpv) throw new ApiError(503, "mpv_unavailable", "mpv is not managed here");
     return this.deps.mpv;
@@ -1834,6 +1861,21 @@ export class DaemonApiServer {
       }
       void mpv.install();
       return { ok: true, ...mpv.status() };
+    });
+
+    app.get("/api/v1/setup/apps", async () => ({ ok: true, apps: await this.requireAppInstaller().status() }));
+
+    // Answers at once as well; the only input is one of the whitelisted IDs.
+    app.post("/api/v1/setup/apps/:id/install", limited("input"), async (req) => {
+      this.requireLauncher(req);
+      const { id } = parse(installAppParamsSchema, req.params);
+      requireEmptyBody(req.body);
+      try {
+        return { ok: true, app: await this.requireAppInstaller().install(id) };
+      } catch (e) {
+        if (e instanceof AppInstallError) throw new ApiError(409, e.code, e.message);
+        throw e;
+      }
     });
 
     app.post("/api/v1/input/key", limited("input"), async (req) => {

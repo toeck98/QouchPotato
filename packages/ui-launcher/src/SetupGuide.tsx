@@ -10,6 +10,7 @@ import {
   type SystemState,
   type UseSettings,
 } from "@qouchpotato/ui-core";
+import { AppInstallRow } from "./AppInstallRow";
 import { Focusable } from "./Focusable";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
@@ -129,31 +130,42 @@ function StepContent({
       return <JellyfinSettings client={client} store={store} />;
     case "steam":
       return (
-        <SettingRow
-          title="Nichts einzutragen"
-          description="Steam von store.steampowered.com installieren und einmal anmelden. Die Spiele erscheinen dann unter „Spiele“."
-        >
-          {null}
-        </SettingRow>
+        <>
+          <AppInstallRow key="steam" client={client} app="steam" />
+          <SettingRow
+            title="Nichts einzutragen"
+            description="Nach der Installation Steam einmal öffnen und anmelden. Die Spiele erscheinen dann unter „Spiele“."
+          >
+            {null}
+          </SettingRow>
+        </>
       );
     case "music":
-      return <MusicSettings store={store} />;
+      return (
+        <>
+          <AppInstallRow key="pear" client={client} app="pear" />
+          <MusicSettings store={store} />
+        </>
+      );
     case "photos":
       return <PhotoSettings client={client} store={store} />;
     case "twitch":
       return <TwitchSettings client={client} />;
     case "ambilight":
       return (
-        <SettingRow
-          title="Hyperion"
-          description={
-            state?.ambilight?.reachable
-              ? "Verbunden. Du steuerst das Licht in den Schnelleinstellungen."
-              : "Nicht erreichbar. Ohne Hyperion bleibt das Licht aus; die Adresse steht in der Konfiguration unter hyperion."
-          }
-        >
-          {null}
-        </SettingRow>
+        <>
+          <AppInstallRow key="hyperion" client={client} app="hyperion" />
+          <SettingRow
+            title="Verbindung zu Hyperion"
+            description={
+              state?.ambilight?.reachable
+                ? "Verbunden. Du steuerst das Licht in den Schnelleinstellungen."
+                : "Nicht erreichbar. Ohne Hyperion bleibt das Licht aus; die Adresse steht in der Konfiguration unter hyperion. Läuft Hyperion auf einem anderen Gerät, muss hier nichts installiert werden."
+            }
+          >
+            {null}
+          </SettingRow>
+        </>
       );
   }
 }
