@@ -38,6 +38,7 @@ import {
   type UpdateSettingsView,
 } from "../src/services/update-service.js";
 import { StateStore } from "../src/state/state-store.js";
+import { writeUpdaterStatus } from "./support/updater-status.js";
 
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
@@ -67,6 +68,7 @@ function release(over: Record<string, unknown> = {}) {
     assets: [
       { name: installerAssetName(version), size: 120 * MiB, digest: null },
       { name: "SHA256SUMS.txt", size: 400 },
+      { name: "SHA256SUMS.sig", size: 71 },
     ],
     ...over,
   };
@@ -164,6 +166,8 @@ interface Fixture {
   statuses: UpdateStatusDto[];
   clock: { now: number };
   disk: { free: number | null };
+  /** What the fake updater reports right after it was started (`null`: it stays silent). */
+  updater: { state: string | null };
 }
 
 /**
@@ -182,7 +186,15 @@ function makeService(
   if (fakeClock) clock.now += 2 * HOUR; // nobody touched anything for 2 h
   const github = new FakeGitHub();
   const settings = new MemorySettings(settingsOver);
-  const broker = { requestUpdateApply: vi.fn(async () => ({ accepted: true, runId: "x", updaterPid: 9 })) };
+  const updater: { state: string | null } = { state: "waiting_for_exit" };
+  const broker = {
+    requestUpdateApply: vi.fn(async () => {
+      if (updater.state) {
+        writeUpdaterStatus(path.join(dir, "updates"), { state: updater.state, version: LATEST, at: now() });
+      }
+      return { accepted: true, runId: "x", updaterPid: 9 };
+    }),
+  };
   const shutdown = vi.fn(async () => {});
   const statuses: UpdateStatusDto[] = [];
   const disk = { free: (500 * GiB) as number | null };
@@ -205,10 +217,10 @@ function makeService(
     pid: 4242,
     requestShutdown: shutdown,
     onStatus: (s) => statuses.push(s),
-    timing: { shutdownDelayMs: 0 },
+    timing: { shutdownDelayMs: 0, handoffPollMs: 1 },
     ...over,
   });
-  return { service, github, settings, activity, broker, shutdown, statuses, clock, disk };
+  return { service, github, settings, activity, broker, shutdown, statuses, clock, disk, updater };
 }
 
 const flushTimers = () => new Promise((r) => setTimeout(r, 5));
@@ -286,6 +298,7 @@ describe("GitHub release evaluation", () => {
         publishedAt: "2026-12-01T10:00:00Z",
         installer: { name: "QouchPotato-Setup-0.9.0-x64.exe", size: 1234, digest },
         hasChecksums: true,
+        hasSignature: false,
       },
     });
   });
@@ -543,9 +556,9 @@ describe("UpdateService: schedule", () => {
     await vi.advanceTimersByTimeAsync(5 * MIN); // T0 + 12 min: idle 12 min ≥ 10 min
     expect(f.broker.requestUpdateApply).toHaveBeenCalledWith({ version: LATEST, pid: 4242 });
     s = f.service.status();
-    expect(s).toMatchObject({ state: "installing", install_pending: false, can_install: false });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(f.shutdown).toHaveBeenCalledTimes(1);
+    expect(s).toMatchObject({ install_pending: false, can_install: false });
+    await vi.waitFor(() => expect(f.shutdown).toHaveBeenCalledTimes(1));
+    expect(f.service.status().state).toBe("installing");
     f.service.stop();
   });
 
@@ -743,9 +756,9 @@ describe("UpdateService: manual install semantics", () => {
     await expect(f.service.install("launcher")).resolves.toEqual({ status: "started" });
     expect(f.github.calls).toHaveLength(1); // checked first, since nothing was known yet
     expect(f.broker.requestUpdateApply).toHaveBeenCalledWith({ version: LATEST, pid: 4242 });
-    expect(f.service.status()).toMatchObject({ state: "installing", can_install: false });
-    await flushTimers();
-    expect(f.shutdown).toHaveBeenCalledTimes(1);
+    expect(f.service.status()).toMatchObject({ state: "downloading", can_install: false });
+    await vi.waitFor(() => expect(f.shutdown).toHaveBeenCalledTimes(1));
+    expect(f.service.status().state).toBe("installing");
     // nothing can be cancelled or started twice once the updater runs
     expect(() => f.service.cancel()).toThrow(expect.objectContaining({ code: "in_progress" }));
     await expect(f.service.install("launcher")).rejects.toMatchObject({ code: "in_progress" });
@@ -774,8 +787,7 @@ describe("UpdateService: manual install semantics", () => {
     f.activity.tracker.recordActivity("ui", f.clock.now - 1000);
     await f.service.reevaluate();
     expect(f.broker.requestUpdateApply).toHaveBeenCalledWith({ version: LATEST, pid: 4242 });
-    await flushTimers();
-    expect(f.shutdown).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(f.shutdown).toHaveBeenCalledTimes(1));
     f.service.stop();
   });
 
@@ -865,6 +877,158 @@ describe("UpdateService: manual install semantics", () => {
     const { executable } = (launchBreakaway.mock.calls[0] as unknown as [{ executable: string }])[0];
     expect(executable.startsWith(path.join(dir, "app"))).toBe(false); // never runs from {app}
     expect(f.broker.requestUpdateApply).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Handoff: the daemon only stops once the updater has verified the release
+// ---------------------------------------------------------------------------
+
+describe("UpdateService: updater handoff", () => {
+  const report = (f: Fixture, state: string, over: { version?: string; at?: number; message?: string } = {}) =>
+    writeUpdaterStatus(path.join(dir, "updates"), { state, version: LATEST, at: f.clock.now, ...over });
+  const state = (f: Fixture) => f.service.status().state;
+
+  it("keeps running while the updater downloads and verifies, and stops on waiting_for_exit", async () => {
+    const f = makeService();
+    f.updater.state = "downloading";
+    await f.service.install("launcher");
+    await vi.waitFor(() => expect(f.service.status().reason).toBe(UPDATE_REASONS.downloading));
+    report(f, "verifying");
+    await vi.waitFor(() => expect(state(f)).toBe("verifying"));
+    await flushTimers();
+    expect(f.shutdown).not.toHaveBeenCalled();
+    expect(() => f.service.cancel()).toThrow(expect.objectContaining({ code: "in_progress" }));
+
+    report(f, "waiting_for_exit");
+    await vi.waitFor(() => expect(f.shutdown).toHaveBeenCalledTimes(1));
+    expect(f.service.status()).toMatchObject({ state: "installing", reason: UPDATE_REASONS.handedOff });
+  });
+
+  it("a failed verification is reported with its reason and leaves the daemon running", async () => {
+    const f = makeService();
+    f.updater.state = "downloading";
+    await f.service.install("launcher");
+    const message = "Signature check of SHA256SUMS.txt (v0.9.0) failed: the signature does not match.";
+    writeFileSync(
+      path.join(dir, "updates", "last-result.json"),
+      JSON.stringify({
+        schema_version: 1,
+        result: "failed",
+        from_version: CURRENT,
+        to_version: LATEST,
+        finished_at: new Date(f.clock.now).toISOString(),
+        failure: "SignatureInvalid",
+        message,
+      }),
+    );
+    report(f, "failed", { message });
+
+    await vi.waitFor(() => expect(state(f)).toBe("failed"));
+    expect(f.service.status()).toMatchObject({
+      reason: `Signaturprüfung fehlgeschlagen: ${message}`,
+      can_install: true,
+      last_result: { result: "failed", failure: "SignatureInvalid" },
+    });
+    await flushTimers();
+    expect(f.shutdown).not.toHaveBeenCalled();
+    f.service.stop();
+  });
+
+  it("ignores the status of an earlier run or another version and reports a silent updater", async () => {
+    const f = makeService();
+    f.updater.state = null;
+    report(f, "waiting_for_exit", { at: f.clock.now - HOUR });
+    await f.service.install("launcher");
+    await flushTimers();
+    report(f, "waiting_for_exit", { version: "0.8.0" });
+    await flushTimers();
+    expect(state(f)).toBe("downloading");
+
+    f.clock.now += 2 * MIN;
+    await vi.waitFor(() => expect(state(f)).toBe("failed"));
+    expect(f.service.status().reason).toBe(UPDATE_REASONS.noUpdaterResponse);
+    expect(f.shutdown).not.toHaveBeenCalled();
+    f.service.stop();
+  });
+
+  it("gives up on an updater that never finishes", async () => {
+    const f = makeService();
+    f.updater.state = "downloading";
+    await f.service.install("launcher");
+    await vi.waitFor(() => expect(f.service.status().reason).toBe(UPDATE_REASONS.downloading));
+    f.clock.now += 61 * MIN;
+    await vi.waitFor(() => expect(state(f)).toBe("failed"));
+    expect(f.service.status().reason).toBe(UPDATE_REASONS.handoffTimeout);
+    expect(f.shutdown).not.toHaveBeenCalled();
+    f.service.stop();
+  });
+
+  it("does not stop for a remote install if playback started during the download", async () => {
+    const f = makeService();
+    f.updater.state = "downloading";
+    await f.service.install("remote");
+    f.activity.hard.foreground_media = true;
+    report(f, "waiting_for_exit");
+
+    await vi.waitFor(() => expect(state(f)).toBe("deferred"));
+    expect(f.service.status()).toMatchObject({ reason: "Wiedergabe läuft", deferred_source: "remote" });
+    expect(f.shutdown).not.toHaveBeenCalled();
+
+    f.activity.hard.foreground_media = false;
+    await f.service.reevaluate(); // the broker would refuse another run this soon
+    expect(f.broker.requestUpdateApply).toHaveBeenCalledTimes(1);
+
+    f.clock.now += 11 * MIN;
+    f.updater.state = "waiting_for_exit";
+    await f.service.reevaluate();
+    expect(f.broker.requestUpdateApply).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(f.shutdown).toHaveBeenCalledTimes(1));
+    f.service.stop();
+  });
+
+  it("a release check that was still running does not overwrite the updater's progress", async () => {
+    const f = makeService();
+    f.updater.state = "downloading";
+    await f.service.check();
+    const inflight = f.service.check();
+    const install = f.service.install("launcher");
+    await Promise.all([inflight, install]);
+    await vi.waitFor(() => expect(f.service.status().reason).toBe(UPDATE_REASONS.downloading));
+    expect(state(f)).toBe("downloading");
+    f.service.stop();
+  });
+
+  it("stop() ends following the updater", async () => {
+    const f = makeService();
+    f.updater.state = "downloading";
+    await f.service.install("launcher");
+    f.service.stop();
+    report(f, "waiting_for_exit");
+    await flushTimers();
+    expect(f.shutdown).not.toHaveBeenCalled();
+  });
+
+  it("a release without SHA256SUMS.sig is never handed to the updater", async () => {
+    const f = makeService({}, { auto_install: true });
+    f.github.reply = {
+      status: 200,
+      body: release({
+        assets: [
+          { name: installerAssetName(LATEST), size: MiB },
+          { name: "SHA256SUMS.txt", size: 400 },
+        ],
+      }),
+    };
+    expect(await f.service.check()).toMatchObject({
+      state: "available",
+      reason: UPDATE_REASONS.unsigned,
+      can_install: false,
+      install_pending: false,
+    });
+    await expect(f.service.install("launcher")).rejects.toMatchObject({ code: "unsupported" });
+    expect(f.broker.requestUpdateApply).not.toHaveBeenCalled();
+    f.service.stop();
   });
 });
 
@@ -1302,7 +1466,14 @@ describe("createDaemon: self-update wiring (user mode, fake helper + GitHub)", (
     mkdirSync(path.join(installDir, "bin"), { recursive: true });
     writeFileSync(path.join(installDir, "bin", "qp-updater.exe"), "MZ");
     const github = new FakeGitHub();
-    const launchBreakaway = vi.fn(async () => ({ pid: 501, mode: "breakaway" as const }));
+    const launchBreakaway = vi.fn(async () => {
+      writeUpdaterStatus(path.join(dir, "data", "updates"), {
+        state: "waiting_for_exit",
+        version: LATEST,
+        at: Date.now(),
+      });
+      return { pid: 501, mode: "breakaway" as const };
+    });
     const onUpdateShutdown = vi.fn();
     const base = loadConfig();
     daemon = createDaemon({
@@ -1329,7 +1500,7 @@ describe("createDaemon: self-update wiring (user mode, fake helper + GitHub)", (
         fetch: github.fetch,
         getFreeDiskBytes: async () => 500 * GiB,
         newId: () => "run-x",
-        timing: { shutdownDelayMs: 0 },
+        timing: { shutdownDelayMs: 0, handoffPollMs: 1 },
       },
       onUpdateShutdown,
     });

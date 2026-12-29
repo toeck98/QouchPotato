@@ -4,11 +4,11 @@
 
 ## Deutsch
 
-> ⚠️ **Derzeit nur von Hand:** Die Releases sind noch nicht signiert, und QouchPotato installiert ausschließlich signierte
-> Versionen. Neue Versionen werden gemeldet, die automatische Installation bricht aber mit „Authenticode check failed“ ab, ohne
-> etwas zu ändern. Lade so lange den neuen Installer von den
-> [Releases](https://github.com/toeck98/QouchPotato/releases) und starte ihn; Daten und Einstellungen bleiben erhalten. Stand:
-> [#103](https://github.com/toeck98/QouchPotato/issues/103).
+> ⚠️ **Einmal von Hand:** Installiere die erste Version mit signierter Selbstaktualisierung selbst: Installer von den
+> [Releases](https://github.com/toeck98/QouchPotato/releases) laden und starten, Daten und Einstellungen bleiben erhalten.
+> Ältere Versionen verlangen eine Authenticode-Signatur und können sich nicht selbst aktualisieren
+> ([#103](https://github.com/toeck98/QouchPotato/issues/103)). Danach installiert QouchPotato nur Releases, die
+> `SHA256SUMS.sig` mitbringen.
 
 ### Wie QouchPotato nach Updates sucht
 
@@ -54,15 +54,22 @@ Eine laufende Wiedergabe wird **nie** unterbrochen. Mit `updates.deferred_versio
   Leerlaufzeit abzuwarten. Ein zurückgestelltes oder wartendes Update lässt sich **abbrechen**, solange der
   Installer noch nicht gestartet wurde.
 
-Während der Installation trennt QouchPotato alle Verbindungen („BYE: update“), beendet sich sauber und wird vom
-Updater wieder gestartet. Die Installation selbst übernimmt das Programm `qp-updater`:
-Download nur über HTTPS von GitHub, Prüfung gegen `SHA256SUMS.txt` und die Authenticode-Signatur, dann die stille
-Installation (System-Installationen bleiben System-Installationen, das Datenverzeichnis bleibt erhalten).
+Die Installation übernimmt das Programm `qp-updater`: Download nur über HTTPS von GitHub, Prüfung der
+**ECDSA-P-256-Signatur** von `SHA256SUMS.txt` (`SHA256SUMS.sig`, öffentlicher Schlüssel fest eingebaut) und der
+Prüfsumme des Installers. Eine Authenticode-Signatur ist zusätzlich möglich, aber nicht nötig.
+
+QouchPotato läuft währenddessen weiter. Schlägt Download oder Prüfung fehl, zeigen die Einstellungen den Grund und
+nichts wird verändert. Erst wenn alles geprüft ist, trennt QouchPotato die Verbindungen („BYE: update“), beendet sich
+und wird nach der stillen Installation wieder gestartet (System-Installationen bleiben System-Installationen, das
+Datenverzeichnis bleibt erhalten). Hat inzwischen eine Wiedergabe, App oder ein Spiel begonnen, werden
+zurückgestellte und automatische Updates verschoben. Nach einem abgebrochenen Versuch nimmt der System-Dienst
+10 Minuten lang keinen neuen an.
 
 ### Rollback & Sperrliste
 
 Schlägt die Installation fehl, spielt `qp-updater` die zuletzt funktionierende Version wieder ein
-(`<Datenverzeichnis>\updates\last-good\`). Die fehlerhafte Version landet in
+(`<Datenverzeichnis>\updates\last-good\`), aber nur, wenn diese Datei zur signierten Prüfsumme der bisher
+installierten Version passt. Sonst wird nichts ausgeführt; installiere dann von Hand. Die fehlerhafte Version landet in
 `<Datenverzeichnis>\updates\blocklist.json` und wird **nie wieder automatisch** installiert – so entsteht keine
 Update-Schleife. Das Ergebnis des letzten Updates steht in `updates\last-result.json` und wird nach dem Neustart
 in den Einstellungen bzw. in Home Assistant angezeigt.
@@ -89,14 +96,55 @@ Die Integration kommt über HACS und aktualisiert sich dort getrennt vom HTPC. D
 - … Dateien in `updates\` (Sperrliste, Ergebnisse) von Hand bearbeiten – lieber `repair` verwenden oder eine Version
   bewusst überspringen.
 
+### Release-Signatur einrichten (einmalig, nur Repository-Owner)
+
+Solange der öffentliche Schlüssel nicht eingetragen ist, installiert der Updater **nichts**. Die Reihenfolge ist
+wichtig: alles vor dem Release erledigen, das du von Hand installierst.
+
+1. **GitHub-Environment anlegen:** Repository → Settings → Environments → **New environment** `release-signing`.
+   - **Required reviewers:** dich selbst (**Prevent self-review** ausgeschaltet lassen, wenn du allein freigibst).
+   - **Deployment branches and tags:** „Selected branches and tags“ → `main`.
+2. **Schlüsselpaar erzeugen** (im Repository-Ordner, auf einem eigenen Branch, Node 22 oder neuer):
+
+   ```sh
+   node scripts/gen-release-signing-key.mjs
+   ```
+
+   Das schreibt den öffentlichen Schlüssel nach `native/src/Qp.Common/Security/release-signing-key.pub.pem` und den
+   privaten nach `~/qouchpotato-release-signing.key.pem` (außerhalb des Repositorys).
+3. **Secret hinterlegen:** im Environment `release-signing` → **Add environment secret** `RELEASE_SIGNING_KEY`, Inhalt
+   ist die ganze private Datei einschließlich der `BEGIN`/`END`-Zeilen. Als **Environment**-Secret, nicht als
+   Repository-Secret, sonst gilt die Freigabe nicht. Oder:
+
+   ```sh
+   gh secret set RELEASE_SIGNING_KEY --env release-signing < ~/qouchpotato-release-signing.key.pem
+   ```
+
+4. **Privaten Schlüssel sichern** (Passwortmanager), dann die Datei löschen. Er gehört nie ins Repository.
+5. **Öffentlichen Schlüssel** per Pull Request nach `main` bringen.
+6. Beim nächsten Release wartet der Job **Sign checksums** auf deine Freigabe (Actions → Lauf → **Review deployments**).
+   Erst danach wird veröffentlicht. Ohne Freigabe bleibt das Release ein Entwurf. Gib **innerhalb von 7 Tagen** frei,
+   danach sind die Build-Artefakte gelöscht. Solange ein Lauf wartet, warten auch weitere Release-Läufe auf `main`.
+7. Diese Version **einmal von Hand installieren**. Ab der nächsten klappt das Update von selbst.
+
+Prüfen lässt sich eine Signatur auch ohne QouchPotato:
+
+```sh
+openssl dgst -sha256 -verify native/src/Qp.Common/Security/release-signing-key.pub.pem -signature SHA256SUMS.sig SHA256SUMS.txt
+```
+
+**Schlüssel verloren oder kompromittiert:** neues Paar mit `--force` erzeugen, Secret ersetzen, veröffentlichen und
+jeden PC einmal von Hand aktualisieren.
+
 ---
 
 ## English
 
-> ⚠️ **Manual for now:** releases are not signed yet, and QouchPotato only installs signed versions. New versions are
-> reported, but the installation stops with "Authenticode check failed" and changes nothing. Until then download and run the
-> new installer from the [releases](https://github.com/toeck98/QouchPotato/releases); data and settings are kept. Status:
-> [#103](https://github.com/toeck98/QouchPotato/issues/103).
+> ⚠️ **Manual once:** install the first version with the signed self-updater yourself: download and run the installer
+> from the [releases](https://github.com/toeck98/QouchPotato/releases); data and settings are kept. Older versions
+> require an Authenticode signature and cannot update themselves
+> ([#103](https://github.com/toeck98/QouchPotato/issues/103)). Afterwards QouchPotato only installs releases that ship
+> `SHA256SUMS.sig`.
 
 ### How QouchPotato checks for updates
 
@@ -127,13 +175,17 @@ Otherwise the update is **"waiting for idle"** and re-evaluated every 5 minutes.
   **deferred** and starts automatically as soon as that activity ends, without waiting for the full idle time.
   A deferred or waiting update can be **cancelled** until the installer has been started.
 
-During the update QouchPotato closes all connections ("BYE: update"), stops cleanly and is restarted by the updater.
-`qp-updater` downloads only over HTTPS from GitHub, verifies `SHA256SUMS.txt` and the Authenticode
-signature and runs the silent installer (system installs stay system installs, the data directory is kept).
+`qp-updater` downloads only over HTTPS from GitHub, verifies the **ECDSA P-256 signature** of `SHA256SUMS.txt`
+(`SHA256SUMS.sig`, public key built in) and the installer's checksum. Authenticode is optional. QouchPotato keeps
+running meanwhile; if the download or a check fails, the settings show why and nothing changes. Only when everything is
+verified it closes all connections ("BYE: update"), stops, and is restarted after the silent install (system installs
+stay system installs, the data directory is kept). If playback, an app or a game started in the meantime, deferred and
+automatic updates are postponed. After an abandoned attempt the system service accepts no new one for 10 minutes.
 
 ### Rollback & blocklist
 
-If the installation fails, `qp-updater` reinstalls the last working version (`<dataDir>\updates\last-good\`). The
+If the installation fails, `qp-updater` reinstalls the last working version (`<dataDir>\updates\last-good\`), but only
+if that file matches the signed checksum of the previously installed version; otherwise install by hand. The
 failed version is added to `<dataDir>\updates\blocklist.json` and is **never installed automatically again** – no
 update loops. The outcome is stored in `updates\last-result.json` and shown after the restart. If something looks
 broken, run `.\node.exe packages\daemon\dist\main.js repair` in the program folder (add `--json` for support).
@@ -145,3 +197,10 @@ broken, run `.\node.exe packages\daemon\dist\main.js repair` in the program fold
 - … start `qp-updater.exe` **manually** from the program folder (`{app}\bin`). The updater always runs from its own copy
   under `updates\run\<id>\` and is only started by the daemon or the QouchPotatoBroker.
 - … edit files in `updates\` (blocklist, results) by hand – use `repair` or skip a version instead.
+
+### Release signing (repository owner, once)
+
+Create the environment `release-signing` (required reviewer, branch `main`), run
+`node scripts/gen-release-signing-key.mjs`, store the private key file as the environment secret
+`RELEASE_SIGNING_KEY`, and merge the public key. The detailed steps are in the
+[German section](#release-signatur-einrichten-einmalig-nur-repository-owner).
