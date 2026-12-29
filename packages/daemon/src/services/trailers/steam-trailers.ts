@@ -66,5 +66,8 @@ export async function fetchSteamTrailer(url: string, job: MediaJob, tools: ToolR
   args.push("-map", "0:V:0", "-map", "0:a:0?", "-c", "copy", "-fs", String(MAX_TRAILER_BYTES), file);
   const { code, stderr } = await runTool(tools, "ffmpeg", args, TIMEOUT_MS, job);
   if (code === 0) return file;
-  throw new TrailerError(/404|403|410/.test(stderr) ? "GONE" : "NETWORK", `ffmpeg ended with code ${code}: ${errorLine(stderr)}`);
+  throw new TrailerError(
+    /404|403|410/.test(stderr) ? "GONE" : "NETWORK",
+    `ffmpeg ended with code ${code}: ${errorLine(stderr)}`,
+  );
 }

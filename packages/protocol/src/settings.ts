@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CATALOG_SECTIONS } from "./constants.js";
 import { MUSIC_MAX_FAVORITES, musicEntrySchema } from "./music.js";
 import { PHOTO_MAX_ALBUMS, PHOTO_ORDERS } from "./photos.js";
+import { setupSettingsSchema } from "./setup.js";
 import { twitchClientIdSchema, twitchLoginSchema } from "./twitch.js";
 import type { DeepPartial } from "./type-utils.js";
 
@@ -227,6 +228,7 @@ export const settingsSchema = z
     twitch: twitchSettingsSchema.prefault({}),
     trailers: trailerSettingsSchema.prefault({}),
     pairing: pairingSettingsSchema.prefault({}),
+    setup: setupSettingsSchema.prefault({}),
   })
   .strict();
 

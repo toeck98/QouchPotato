@@ -72,9 +72,7 @@ export class TrackMenu {
     if (!this.visible) return;
     const current = this.selection();
     this.entries = entriesOf(tracks);
-    const same = this.entries.findIndex(
-      (e) => e.selection.kind === current?.kind && e.selection.id === current.id,
-    );
+    const same = this.entries.findIndex((e) => e.selection.kind === current?.kind && e.selection.id === current.id);
     this.cursor = same >= 0 ? same : Math.min(this.cursor, Math.max(0, this.entries.length - 1));
   }
 

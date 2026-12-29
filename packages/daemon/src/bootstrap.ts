@@ -1165,6 +1165,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       bluetooth,
       media,
       player,
+      mpv,
       power,
       settings,
       diagnostics: () => diagnostics(),

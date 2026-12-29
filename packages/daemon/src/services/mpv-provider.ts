@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import type { MpvStatus } from "@qouchpotato/protocol";
 import type { MpvConfig } from "../config/index.js";
 import { ToolInstaller } from "./trailers/tool-installer.js";
 import { type LockedDownload, MPV_LOCK } from "./trailers/tools-lock.js";
@@ -12,15 +13,7 @@ import { type LockedDownload, MPV_LOCK } from "./trailers/tools-lock.js";
 
 export type MpvSource = "config" | "system" | "managed";
 
-export interface MpvStatus {
-  available: boolean;
-  source: MpvSource | null;
-  installing: boolean;
-  /** {@link MpvProvider.install} can load it. */
-  installable: boolean;
-  /** Why the last download failed. */
-  error: string | null;
-}
+export type { MpvStatus };
 
 export interface MpvProviderOptions {
   config: Pick<MpvConfig, "executable" | "auto_install">;

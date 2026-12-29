@@ -58,6 +58,8 @@ async function boot(dataDir: string): Promise<Appliance> {
   const catalog = new DemoProvider(() => daemon.appManager.launch("jellyfin"));
   daemon.catalog.registerProvider(catalog);
   const { port } = await daemon.start();
+  // The tests are about the launcher, not about its getting-started guide.
+  await daemon.settings.patch({ setup: { finished: true } });
   return {
     daemon,
     url: `http://localhost:${port}`,

@@ -323,6 +323,9 @@ interface Session {
   tracks: PlayerTrack[];
   menu: TrackMenu;
   menuTimer: unknown;
+  /** The file is loaded, and the viewer was told about the track menu. */
+  loaded: boolean;
+  hinted: boolean;
   reconnects: number;
 }
 
@@ -651,6 +654,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       tracks: [],
       menu: new TrackMenu(),
       menuTimer: null,
+      loaded: false,
+      hinted: false,
       reconnects: 0,
     };
     proc.onExit((exit) => {
@@ -721,7 +726,10 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     if (request.startSec) await client.command(["set_property", "start", String(seconds(request.startSec))]);
     if (request.title) await client.command(["set_property", "force-media-title", request.title]);
     // OK on the remote opens the track menu on top of the video; the launcher is behind mpv meanwhile.
-    await client.command(["keybind", "ENTER", `script-message ${MENU_MESSAGE} open`]);
+    // Without the menu the film still plays.
+    await client.command(["keybind", "ENTER", `script-message ${MENU_MESSAGE} open`]).catch((e: unknown) => {
+      this.options.log?.warn(`[player] no track menu: ${errMsg(e)}`);
+    });
     await client.command(["loadfile", request.url, "replace"]);
   }
 
@@ -739,7 +747,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
 
   /** Nobody would guess that OK does something while a film runs. */
   private async hintTracks(session: Session): Promise<void> {
-    if (session.ending || !hasTrackChoice(session.tracks)) return;
+    if (!session.loaded || session.hinted || session.ending || !hasTrackChoice(session.tracks)) return;
+    session.hinted = true;
     await session.client?.command(["show-text", "OK: Ton & Untertitel", 4000]).catch(() => undefined);
   }
 
@@ -811,7 +820,10 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         session.seeking = true;
         break;
       case "file-loaded":
-        void this.addSubtitles(session).then(() => this.hintTracks(session));
+        void this.addSubtitles(session).then(() => {
+          session.loaded = true;
+          return this.hintTracks(session);
+        });
         break;
       case "client-message":
         if (event.args?.[0] === MENU_MESSAGE) void this.onMenuMessage(session, event.args[1]);
@@ -853,6 +865,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       case "track-list":
         session.tracks = parseTracks(data);
         session.menu.update(session.tracks);
+        void this.hintTracks(session);
         if (session.started) this.emit("changed");
         break;
       case "vid":

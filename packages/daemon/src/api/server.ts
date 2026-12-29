@@ -133,6 +133,7 @@ import {
   routePermission,
 } from "../security/pairing.js";
 import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../services/app-manager.js";
+import type { MpvProvider } from "../services/mpv-provider.js";
 import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { parseYoutubeVideo } from "../services/metadata/trailer-candidates.js";
@@ -377,6 +378,8 @@ export interface DaemonApiDeps {
   media?: ApiMedia;
   /** `/api/v1/player/tracks` (absent: empty list, selecting answers 409). */
   player?: ApiPlayer;
+  /** `GET /api/v1/player/mpv`, `POST /api/v1/player/mpv/install` (absent: 503 `mpv_unavailable`). */
+  mpv?: Pick<MpvProvider, "status" | "install">;
   /** Default: `WindowsSystemPowerController`. */
   power?: SystemPowerController;
   /** `GET/PATCH /api/v1/settings` (absent: 503 `settings_unavailable`). */
@@ -1451,6 +1454,11 @@ export class DaemonApiServer {
     return params ? this.deps.apps.launch(app, params as AppLaunchParams) : this.deps.apps.launch(app);
   }
 
+  private requireMpv(): Pick<MpvProvider, "status" | "install"> {
+    if (!this.deps.mpv) throw new ApiError(503, "mpv_unavailable", "mpv is not managed here");
+    return this.deps.mpv;
+  }
+
   private keyAction(key: RemoteKey, target?: KeyTarget): void {
     if (target !== "cec") {
       this.sendKey(key);
@@ -1814,6 +1822,18 @@ export class DaemonApiServer {
       if (!this.deps.player) throw new ApiError(409, "not_active", "Nothing is playing");
       await this.deps.player.selectTrack(selection);
       return { ok: true };
+    });
+
+    app.get("/api/v1/player/mpv", async () => ({ ok: true, ...this.requireMpv().status() }));
+
+    // Answers at once: the download takes minutes, `GET` tells how far it is.
+    app.post("/api/v1/player/mpv/install", limited("input"), async () => {
+      const mpv = this.requireMpv();
+      if (!mpv.status().available && !mpv.status().installable) {
+        throw new ApiError(409, "not_installable", "mpv kann hier nicht automatisch geladen werden");
+      }
+      void mpv.install();
+      return { ok: true, ...mpv.status() };
     });
 
     app.post("/api/v1/input/key", limited("input"), async (req) => {

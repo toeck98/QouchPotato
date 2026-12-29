@@ -194,7 +194,10 @@ function TrailerSettings({
       {trailers.enabled && (
         <>
           {state && <TrailerDownloads client={client} state={state} />}
-          <SettingRow title="Frei lassen" description="Ist auf dem Laufwerk weniger frei, werden keine Trailer geladen.">
+          <SettingRow
+            title="Frei lassen"
+            description="Ist auf dem Laufwerk weniger frei, werden keine Trailer geladen."
+          >
             <Stepper
               name="SET_TRAILER_MIN_FREE"
               label="Frei lassen"
@@ -292,10 +295,12 @@ export interface SettingsPageProps {
   initialTab?: SettingsTab;
   /** Trailer downloads as the daemon reports them. */
   trailerState?: TrailerSyncState | undefined;
+  /** Opens the getting-started guide again. */
+  onOpenSetup?: () => void;
 }
 
 /** „Einstellungen“ section: tabs on the left, the selected group on the right. */
-export function SettingsPage({ client, store, initialTab = "display", trailerState }: SettingsPageProps) {
+export function SettingsPage({ client, store, initialTab = "display", trailerState, onOpenSetup }: SettingsPageProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const { ref, focusKey } = useFocusable<object, HTMLElement>({ focusKey: "SETTINGS_PAGE" });
   return (
@@ -312,6 +317,20 @@ export function SettingsPage({ client, store, initialTab = "display", trailerSta
             {tab === "display" && <DisplaySettings store={store} />}
             {tab === "system" && (
               <>
+                {onOpenSetup && (
+                  <SettingRow
+                    title="Einrichtungs-Assistent"
+                    description="Apps und Konten noch einmal Schritt für Schritt einrichten."
+                  >
+                    <Focusable
+                      focusKey="SET_SETUP_OPEN"
+                      onPress={onOpenSetup}
+                      className="rounded-[1rem] bg-white/10 px-[1.6rem] py-[0.7rem] text-[1.3rem] font-semibold"
+                    >
+                      Öffnen
+                    </Focusable>
+                  </SettingRow>
+                )}
                 <SystemContent client={client} />
                 <DataSources />
               </>

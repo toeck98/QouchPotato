@@ -33,8 +33,8 @@ export function TrackSelect({ client, tracks }: { client: DaemonClient; tracks: 
         if (own.length === 0 || (kind === "video" && own.length < 2)) return null;
         const off = !own.some((t) => t.selected);
         return (
-          <div key={kind} role="group" aria-label={title} className="mb-3 flex flex-col gap-2 last:mb-0">
-            <div className="text-xs font-semibold text-slate-400">{title}</div>
+          <fieldset key={kind} className="mb-3 flex flex-col gap-2 last:mb-0">
+            <legend className="mb-2 text-xs font-semibold text-slate-400">{title}</legend>
             {kind === "sub" && (
               <Btn onPress={select({ kind, id: "no" })} pressed={off} className={off ? SELECTED : ""}>
                 Aus
@@ -50,7 +50,7 @@ export function TrackSelect({ client, tracks }: { client: DaemonClient; tracks: 
                 {trackLabel(t)}
               </Btn>
             ))}
-          </div>
+          </fieldset>
         );
       })}
       {refused && (

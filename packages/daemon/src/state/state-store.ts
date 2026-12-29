@@ -101,7 +101,12 @@ function clone<T>(value: T): T {
 }
 
 /** Fields that only appear once something sets them, so the initial state stays as older clients know it. */
-const OPTIONAL_FIELDS: ReadonlySet<string> = new Set(["media.item_id", "media.artwork_url", "media.account_id", "media.tracks"]);
+const OPTIONAL_FIELDS: ReadonlySet<string> = new Set([
+  "media.item_id",
+  "media.artwork_url",
+  "media.account_id",
+  "media.tracks",
+]);
 
 /**
  * Applies `patch` to `current`. Returns the next value and the diff of leaves

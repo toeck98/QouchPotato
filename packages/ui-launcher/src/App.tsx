@@ -34,6 +34,7 @@ import { SteamSwitchConfirm, SteamSwitchProgress } from "./SteamSwitchOverlay";
 import { QuickSettingsDrawer } from "./QuickSettingsDrawer";
 import { SectionPage } from "./SectionPage";
 import { SettingsPage, type SettingsTab } from "./SettingsPage";
+import { SetupGuide } from "./SetupGuide";
 import { dismissSplash, SPLASH_MAX_MS } from "./splash";
 import { StatusStrip } from "./StatusStrip";
 import { SystemPage } from "./SystemPage";
@@ -257,7 +258,8 @@ export default function App() {
   const live = useRef({ state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates, modal: false });
   const steamSwitch = state?.steam_switch ?? null;
   const steamProgress = steamSwitch && steamSwitch.phase !== "failed" ? steamSwitch : null;
-  const modal = steamAsk !== null || steamProgress !== null;
+  const [setupOpen, setSetupOpen] = useState(false);
+  const modal = steamAsk !== null || steamProgress !== null || setupOpen;
   live.current = { state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates, modal };
 
   const details = overlay?.name === "details";
@@ -431,6 +433,23 @@ export default function App() {
     },
     [navigate],
   );
+  // Getting started: by itself once on a new installation, later from the settings.
+  const setupReturn = useRef("TILE_YOUTUBE");
+  const setupOffered = useRef(false);
+  const setup = settings.settings?.setup;
+  useEffect(() => {
+    if (!setup || setupOffered.current) return;
+    setupOffered.current = true;
+    if (!setup.finished) setSetupOpen(true);
+  }, [setup]);
+  const openSetup = useCallback(() => {
+    setupReturn.current = getCurrentFocusKey();
+    setSetupOpen(true);
+  }, []);
+  const closeSetup = (): void => {
+    setSetupOpen(false);
+    focusLater(setupReturn.current, fallbackKey());
+  };
   const openMusic = useCallback(() => {
     navigate({ name: "music" });
     focusLater("MUSIC_TOGGLE", navKeyOf("music"));
@@ -551,6 +570,7 @@ export default function App() {
             client={client}
             store={settings}
             trailerState={state?.trailers}
+            onOpenSetup={openSetup}
             {...(page.tab ? { initialTab: page.tab } : {})}
           />
         ) : page.name === "photos" ? (
@@ -640,6 +660,7 @@ export default function App() {
             onDisconnect={daemon.vpnDisconnect}
           />
         )}
+        {setupOpen && <SetupGuide client={client} store={settings} state={state} onClose={closeSetup} />}
         {pairOpen && <PairPhoneOverlay daemon={daemon} onClose={closePair} />}
         {pickerOpen && (
           <ProfilePickerOverlay
