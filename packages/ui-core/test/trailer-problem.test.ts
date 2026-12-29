@@ -1,6 +1,6 @@
 import type { TrailerSyncState } from "@qouchpotato/protocol";
 import { describe, expect, it } from "vitest";
-import { trailerProblem } from "../src/trailers.js";
+import { trailerProblem, trailerSyncLabel } from "../src/trailers.js";
 
 const state = (patch: Partial<TrailerSyncState> = {}): TrailerSyncState => ({
   phase: "idle",
@@ -25,5 +25,14 @@ describe("trailerProblem", () => {
     const failed = state({ tools: "failed", tool_error: "HTTP 404", last_error: "NETWORK" });
     expect(trailerProblem(failed)).toContain("HTTP 404");
     expect(trailerProblem(state({ last_error: "NETWORK" }))).toContain("Netzwerkproblem");
+  });
+});
+
+describe("trailerSyncLabel", () => {
+  it("says what queued downloads wait for", () => {
+    const waiting = { reason: "hourly_limit", until: "2026-12-29T12:00:00Z" } as const;
+    expect(trailerSyncLabel(state({ queued: 3, waiting }))).toContain("Stundenlimit für YouTube erreicht, weiter um");
+    expect(trailerSyncLabel(state({ queued: 3 }))).toBe("Wartet auf den nächsten Download");
+    expect(trailerSyncLabel(state({ waiting }))).toBe("Alles geladen");
   });
 });

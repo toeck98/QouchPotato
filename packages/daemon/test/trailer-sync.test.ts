@@ -235,7 +235,7 @@ async function setup(
     index,
     idle: () => env.idle,
     freeBytes: async () => env.free,
-    timings: { startDelayMs: 0, debounceMs: 5, minDistanceMs: 0, resumeMs: 60, graceMs: 5, pollMs: 20, publishMs: 1 },
+    timings: { startDelayMs: 0, debounceMs: 5, minDistanceMs: 0, resumeMs: 60, pollMs: 20, publishMs: 1 },
     now,
     ...options.sync,
   });
@@ -345,6 +345,46 @@ describe("TrailerSync", () => {
     await t.settled();
     // One attempt, then the distance between two YouTube jobs.
     expect(t.loads.sort()).toEqual(["local", "y0"]);
+  });
+
+  it("loads the card somebody looks at ahead of the hourly limit, and says why the rest waits", async () => {
+    let now = Date.now();
+    const info = vi.fn();
+    const t = await setup({
+      views: { home: view("home", [movie("y0"), movie("y1"), movie("y2")]) },
+      candidates: ({ ref }) => ({ candidates: [{ lane: "youtube", ref }], complete: true }),
+      now: () => now,
+      sync: {
+        config: trailersSchema.parse({ youtube: { max_per_hour: 1 } }),
+        log: { info, warn: () => {} },
+      },
+    });
+    await waitFor(() => t.state.getState().trailers?.waiting?.reason === "hourly_limit");
+    expect(t.loads).toEqual(["y0"]);
+    expect(t.state.getState().trailers?.waiting?.until).toBe(
+      new Date(now + 3_600_000).toISOString(),
+    );
+    expect(info.mock.calls.filter(([line]) => String(line).includes("hourly_limit"))).toHaveLength(1);
+
+    now += 6000;
+    expect(await t.sync.preview("jf:y2")).toEqual({ status: "pending" });
+    await waitFor(() => t.loads.length === 2);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(t.loads).toEqual(["y0", "y2"]);
+  });
+
+  it.each([
+    ["another app", { active_app: "youtube" }, 1],
+    ["a film", { media: playing }, 0],
+  ] as const)("lets a running download finish for another app, not for a film: %s", async (_name, patch, files) => {
+    let release = (_size: number): void => {};
+    const t = await setup({ result: () => new Promise<number>((r) => (release = r)) });
+    await waitFor(() => t.loads.length === 1);
+    t.state.update(patch);
+    await new Promise((r) => setTimeout(r, 40));
+    release(1);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(t.store.entries().size).toBe(files);
   });
 
   it("stops for a game, starts over some time after it and forgets nothing", async () => {

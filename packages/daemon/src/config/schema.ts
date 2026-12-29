@@ -436,10 +436,10 @@ export const trailersSchema = z
       .object({
         enabled: z.boolean().default(true),
         rate_limit_mbit: z.number().min(1).max(1000).default(50),
-        min_interval_s: seconds.min(10).default(45),
-        max_interval_s: seconds.default(120),
-        max_per_hour: z.number().int().min(1).max(60).default(20),
-        max_per_day: z.number().int().min(1).max(500).default(150),
+        min_interval_s: seconds.min(10).default(10),
+        max_interval_s: seconds.default(30),
+        max_per_hour: z.number().int().min(1).max(60).default(60),
+        max_per_day: z.number().int().min(1).max(500).default(300),
       })
       .strict()
       .refine((v) => v.max_interval_s >= v.min_interval_s, "max_interval_s must not be below min_interval_s")
