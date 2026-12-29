@@ -361,9 +361,7 @@ describe("TrailerSync", () => {
     });
     await waitFor(() => t.state.getState().trailers?.waiting?.reason === "hourly_limit");
     expect(t.loads).toEqual(["y0"]);
-    expect(t.state.getState().trailers?.waiting?.until).toBe(
-      new Date(now + 3_600_000).toISOString(),
-    );
+    expect(t.state.getState().trailers?.waiting?.until).toBe(new Date(now + 3_600_000).toISOString());
     expect(info.mock.calls.filter(([line]) => String(line).includes("hourly_limit"))).toHaveLength(1);
 
     now += 6000;
@@ -384,7 +382,7 @@ describe("TrailerSync", () => {
     await new Promise((r) => setTimeout(r, 40));
     release(1);
     await new Promise((r) => setTimeout(r, 40));
-    expect(t.store.entries().size).toBe(files);
+    await waitFor(() => t.store.entries().size === files);
   });
 
   it("stops for a game, starts over some time after it and forgets nothing", async () => {

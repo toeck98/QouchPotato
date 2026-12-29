@@ -360,7 +360,10 @@ export const trailerSyncStateSchema = z.object({
     until: nullableString,
     reason: nullableString,
   }),
-  waiting: z.object({ reason: z.enum(TRAILER_WAIT_REASONS), until: z.string() }).nullable().optional(),
+  waiting: z
+    .object({ reason: z.enum(TRAILER_WAIT_REASONS), until: z.string() })
+    .nullable()
+    .optional(),
   disk_used_mb: wholeNumber,
   disk_budget_mb: wholeNumber,
   tools: z.enum(["installing", "ready", "failed"]).optional(),
