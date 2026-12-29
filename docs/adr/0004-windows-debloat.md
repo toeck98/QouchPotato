@@ -16,12 +16,12 @@ lässt.
 
 1. QouchPotato bekommt ein **eigenes, deklaratives Modul für Windows PowerShell 5.1** unter `deploy/windows/debloat/`:
 
-   | Datei            | Aufgabe                                     |
-   | ---------------- | ------------------------------------------- |
-   | `debloat.ps1`    | Einstieg mit `-Action`                      |
-   | `QpDebloat.psm1` | Logik für Status, Plan, Anwenden und Undo   |
-   | `catalog.json`   | Maßnahmen je Profil und Scope               |
-   | `protected.json` | Do-Not-Touch-Liste, im Code erzwungen       |
+   | Datei            | Aufgabe                                   |
+   | ---------------- | ----------------------------------------- |
+   | `debloat.ps1`    | Einstieg mit `-Action`                    |
+   | `QpDebloat.psm1` | Logik für Status, Plan, Anwenden und Undo |
+   | `catalog.json`   | Maßnahmen je Profil und Scope             |
+   | `protected.json` | Do-Not-Touch-Liste, im Code erzwungen     |
 
 2. **Win11Debloat dient ausschließlich als Ideenquelle.** Es gibt keinen Download zur Laufzeit und kein Vendoring.
 3. **Standard ist AUS** (`None`). Ohne ausdrückliche Wahl ändert sich nichts.
@@ -29,10 +29,10 @@ lässt.
 
 ### Profile
 
-| Profil        | Scope                                                  | Inhalt                                                                  |
-| ------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `Safe`        | nur User                                               | Werbung, Tipps, Vorschläge, Websuche im Startmenü und Werbe-ID aus; keine App wird entfernt |
-| `Recommended` | User + Machine                                         | `Safe` und die Maßnahmen unten                                          |
+| Profil        | Scope                                                    | Inhalt                                                                                           |
+| ------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `Safe`        | nur User                                                 | Werbung, Tipps, Vorschläge, Websuche im Startmenü und Werbe-ID aus; keine App wird entfernt      |
+| `Recommended` | User + Machine                                           | `Safe` und die Maßnahmen unten                                                                   |
 | `Aggressive`  | User + Machine, ausdrückliche Wahl mit Zusatzbestätigung | `Recommended`; Smartphone-Link, Quick Assist, Karten und Cross-Device entfernen; `DiagTrack` aus |
 
 `Recommended` ergänzt `Safe` um:
@@ -51,21 +51,21 @@ als ein globales Deprovisioning.
 
 Das Modul erzwingt diese Liste über `protected.json`. Ein Katalogeintrag, der sie berührt, wird nicht ausgeführt.
 
-| Bereich              | Geschützt                                                                          |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| Browser              | Microsoft Edge und WebView2                                                        |
-| Store und Lizenzen   | Microsoft Store, App Installer, Lizenzdienste, `DolbyLaboratories.*`               |
-| Audio                | Audio, WASAPI, HDMI-Audio der GPU                                                  |
-| Bild                 | Codecs (HEVC, AV1, VP9, Dolby), HDR, `VideoSettings`, GPU-Treiber                  |
-| Eingabe und Funk     | Bluetooth-Dienste, XInput, GameInput, `XboxGipSvc`                                 |
+| Bereich              | Geschützt                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------- |
+| Browser              | Microsoft Edge und WebView2                                                         |
+| Store und Lizenzen   | Microsoft Store, App Installer, Lizenzdienste, `DolbyLaboratories.*`                |
+| Audio                | Audio, WASAPI, HDMI-Audio der GPU                                                   |
+| Bild                 | Codecs (HEVC, AV1, VP9, Dolby), HDR, `VideoSettings`, GPU-Treiber                   |
+| Eingabe und Funk     | Bluetooth-Dienste, XInput, GameInput, `XboxGipSvc`                                  |
 | Xbox                 | Paket der Xbox Game Bar (wegen `Win+Alt+B` für HDR), Xbox Identity, Gaming Services |
-| Medienschnittstellen | PowerShell 5.1, WinRT, `NPSMSvc` (SMTC)                                            |
-| Netzwerk             | LAN, WLAN, DNS, mDNS, `MpsSvc`                                                     |
-| VPN und Broker       | WireGuard, NordVPN, `QouchPotatoBroker`                                            |
-| System               | Aufgabenplanung, `explorer.exe`, DPAPI, `CryptSvc`                                 |
-| Sicherheit           | Defender, SmartScreen, UAC, Windows Update                                         |
-| Hardware             | USB und Serial (Pulse-Eight CEC, HDMI-Grabber)                                     |
-| Energie              | Energie- und Standby-Einstellungen (Wake-on-LAN, CEC)                              |
+| Medienschnittstellen | PowerShell 5.1, WinRT, `NPSMSvc` (SMTC)                                             |
+| Netzwerk             | LAN, WLAN, DNS, mDNS, `MpsSvc`                                                      |
+| VPN und Broker       | WireGuard, NordVPN, `QouchPotatoBroker`                                             |
+| System               | Aufgabenplanung, `explorer.exe`, DPAPI, `CryptSvc`                                  |
+| Sicherheit           | Defender, SmartScreen, UAC, Windows Update                                          |
+| Hardware             | USB und Serial (Pulse-Eight CEC, HDMI-Grabber)                                      |
+| Energie              | Energie- und Standby-Einstellungen (Wake-on-LAN, CEC)                               |
 
 ## Sicherheit
 
@@ -94,12 +94,12 @@ Das Modul erzwingt diese Liste über `protected.json`. Ein Katalogeintrag, der s
 
 ### Exit-Codes
 
-| Code   | Bedeutung                |
-| ------ | ------------------------ |
-| `0`    | OK                       |
-| `1`    | Fehler                   |
-| `2`    | Drift (bei `Status`)     |
-| `3010` | Neustart erforderlich    |
+| Code   | Bedeutung             |
+| ------ | --------------------- |
+| `0`    | OK                    |
+| `1`    | Fehler                |
+| `2`    | Drift (bei `Status`)  |
+| `3010` | Neustart erforderlich |
 
 ## Konsequenzen
 
@@ -127,23 +127,23 @@ Noch vor Phase 1/2 bzw. in der Win11-VM zu prüfen:
 
 ## Roadmap
 
-| Phase | Inhalt                                                                                  |
-| ----- | --------------------------------------------------------------------------------------- |
-| 0     | Dieses ADR; offene Prüfungen                                                            |
-| 1     | `catalog.json`, `protected.json`, `Status` und `Plan` (nur lesend), Tests               |
-| 2     | `Apply` und `Undo` mit Journal für `Safe`                                               |
-| 3     | Machine-Scope, Wiederherstellungspunkt, `Recommended`                                   |
-| 4     | `Aggressive`, Einbindung in `setup-appliance.ps1`, Installer und Startmenü              |
-| 5     | Lesender Status mit Build-Drift in den Oberflächen und Home Assistant; Abnahme am HTPC  |
+| Phase | Inhalt                                                                                 |
+| ----- | -------------------------------------------------------------------------------------- |
+| 0     | Dieses ADR; offene Prüfungen                                                           |
+| 1     | `catalog.json`, `protected.json`, `Status` und `Plan` (nur lesend), Tests              |
+| 2     | `Apply` und `Undo` mit Journal für `Safe`                                              |
+| 3     | Machine-Scope, Wiederherstellungspunkt, `Recommended`                                  |
+| 4     | `Aggressive`, Einbindung in `setup-appliance.ps1`, Installer und Startmenü             |
+| 5     | Lesender Status mit Build-Drift in den Oberflächen und Home Assistant; Abnahme am HTPC |
 
 ## Tests und Verifikation
 
-| Ebene       | Prüft                                                                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------- |
+| Ebene       | Prüft                                                                                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
 | Linux-CI    | Schema von Katalog und Schutzliste, keine Überschneidung beider, Profillogik mit simulierten Aufrufen |
-| Windows-CI  | Syntax und Tests unter Windows PowerShell 5.1, `Plan` ändert nichts                                  |
-| Win11-VM    | Je Profil `Apply` → Neustart → `Status` → `Undo`; Drift nach einem Funktionsupdate                   |
-| Echter HTPC | HDR (`Win+Alt+B`), Atmos, CEC, Bluetooth und Controller, SMTC, VPN, Wake-on-LAN, Edge-Kiosk          |
+| Windows-CI  | Syntax und Tests unter Windows PowerShell 5.1, `Plan` ändert nichts                                   |
+| Win11-VM    | Je Profil `Apply` → Neustart → `Status` → `Undo`; Drift nach einem Funktionsupdate                    |
+| Echter HTPC | HDR (`Win+Alt+B`), Atmos, CEC, Bluetooth und Controller, SMTC, VPN, Wake-on-LAN, Edge-Kiosk           |
 
 ## Verworfene Alternativen
 
