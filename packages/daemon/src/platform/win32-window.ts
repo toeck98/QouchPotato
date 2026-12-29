@@ -265,6 +265,10 @@ interface KoffiModule {
   unregister(registered: unknown): void;
 }
 
+// `koffi.proto` registers type names globally per koffi instance; reuse it so calling
+// `createKoffiWin32Api()` more than once in the same process does not throw.
+const enumWindowsProcs = new WeakMap<KoffiModule, unknown>();
+
 /**
  * Creates the real binding via `koffi`. `koffi` is loaded lazily and only on
  * Windows, so builds and tests elsewhere never touch native modules. It is an
@@ -287,7 +291,11 @@ export function createKoffiWin32Api(
   }
   const user32 = koffi.load("user32.dll");
   const kernel32 = koffi.load("kernel32.dll");
-  const EnumProc = koffi.proto("bool __stdcall EnumWindowsProc(intptr hwnd, intptr lparam)");
+  let EnumProc = enumWindowsProcs.get(koffi);
+  if (EnumProc === undefined) {
+    EnumProc = koffi.proto("bool __stdcall EnumWindowsProc(intptr hwnd, intptr lparam)");
+    enumWindowsProcs.set(koffi, EnumProc);
+  }
 
   const FindWindowW = user32.func("intptr __stdcall FindWindowW(str16 cls, str16 title)");
   const SetForegroundWindow = user32.func("bool __stdcall SetForegroundWindow(intptr hwnd)");

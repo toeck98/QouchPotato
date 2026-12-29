@@ -179,6 +179,21 @@ describe("Win32WindowController (fake binding)", () => {
     ).toThrow(/koffi/);
   });
 
+  it("registers EnumWindowsProc only once per koffi instance", () => {
+    const proto = vi.fn(() => ({ __proto: "EnumWindowsProc" }));
+    const lib = { func: vi.fn(() => vi.fn()) };
+    const koffi = {
+      load: vi.fn(() => lib),
+      proto,
+      pointer: vi.fn((t: unknown) => t),
+      register: vi.fn(() => ({})),
+      unregister: vi.fn(),
+    };
+    createKoffiWin32Api("win32", () => koffi);
+    createKoffiWin32Api("win32", () => koffi);
+    expect(proto).toHaveBeenCalledTimes(1);
+  });
+
   it("createWindowController returns the simulated backend off Windows", () => {
     expect(createWindowController("linux")).toBeInstanceOf(SimulatedWindowController);
   });
