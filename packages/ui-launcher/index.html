@@ -5,8 +5,92 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <title>QouchPotato Launcher</title>
+    <!--
+      Launch screen: plain HTML and CSS, so it is there before any script has loaded. `src/splash.ts` fades it out
+      once the daemon answers. Black and dim on purpose (OLED).
+    -->
+    <style>
+      #qp-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2vmin;
+        background: #000;
+        color: #c7cbd6;
+        font: 800 7vmin/1 "Segoe UI", system-ui, sans-serif;
+        letter-spacing: -0.02em;
+        pointer-events: none;
+        transition: opacity 0.4s ease;
+        /* Should no script ever run, it must not stay on the screen. */
+        animation: qp-splash-gone 0s 20s forwards;
+      }
+      #qp-splash.qp-splash-out {
+        opacity: 0;
+      }
+      #qp-splash b {
+        color: #6d73d9;
+      }
+      #qp-splash svg {
+        width: 24vmin;
+        height: 18vmin;
+      }
+      #qp-splash .potato {
+        animation: qp-splash-hop 1.2s ease-in-out infinite;
+      }
+      #qp-splash .eye {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: qp-splash-blink 2.4s infinite;
+      }
+      @keyframes qp-splash-hop {
+        50% {
+          transform: translateY(-6px);
+        }
+      }
+      @keyframes qp-splash-blink {
+        0%,
+        92%,
+        100% {
+          transform: scaleY(1);
+        }
+        96% {
+          transform: scaleY(0.1);
+        }
+      }
+      @keyframes qp-splash-gone {
+        to {
+          visibility: hidden;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #qp-splash .potato,
+        #qp-splash .eye {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="qp-splash" role="status" aria-label="QouchPotato startet">
+      <svg viewBox="0 0 120 90" aria-hidden="true">
+        <g class="potato">
+          <ellipse cx="60" cy="42" rx="24" ry="29" fill="#a8794a" transform="rotate(14 60 42)" />
+          <circle class="eye" cx="53" cy="36" r="3.2" fill="#000" />
+          <circle class="eye" cx="69" cy="38" r="3.2" fill="#000" />
+          <path d="M54 49q7 6 14 1" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round" />
+        </g>
+        <path
+          d="M14 46q10 0 10 10v6h72v-6q0-10 10-10t10 10v22H4V56q0-10 10-10Z"
+          fill="#3f438c"
+        />
+        <path d="M16 78v7m88-7v7" stroke="#3f438c" stroke-width="5" stroke-linecap="round" />
+      </svg>
+      <div>Qouch<b>Potato</b></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

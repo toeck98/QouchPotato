@@ -34,6 +34,7 @@ import { SteamSwitchConfirm, SteamSwitchProgress } from "./SteamSwitchOverlay";
 import { QuickSettingsDrawer } from "./QuickSettingsDrawer";
 import { SectionPage } from "./SectionPage";
 import { SettingsPage, type SettingsTab } from "./SettingsPage";
+import { dismissSplash, SPLASH_MAX_MS } from "./splash";
 import { StatusStrip } from "./StatusStrip";
 import { SystemPage } from "./SystemPage";
 import { navKeyOf, TopNav } from "./TopNav";
@@ -210,6 +211,16 @@ export default function App() {
     },
   });
   const { state, connected, client } = daemon;
+
+  const ready = connected && state !== null;
+  useEffect(() => {
+    if (ready) {
+      dismissSplash();
+      return;
+    }
+    const timeout = window.setTimeout(dismissSplash, SPLASH_MAX_MS);
+    return () => window.clearTimeout(timeout);
+  }, [ready]);
   const updates = useUpdates(client);
   const settings = useSettings(client);
   const ui = useMemo(() => uiSettingsOf(settings.settings), [settings.settings]);
