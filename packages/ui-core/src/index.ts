@@ -2,6 +2,7 @@
 
 // Wire types are re-exported so the UIs import everything daemon-related from one place.
 export type * from "@qouchpotato/protocol";
+export { hasTrackChoice, SETUP_STEPS, trackLabel } from "@qouchpotato/protocol";
 export {
   APP_IDS,
   CATALOG_INVALIDATED_EVENT,

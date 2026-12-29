@@ -54,6 +54,7 @@ import { exchangePairingCode, PairingForm, pairingErrorMessage } from "./Pairing
 import { STEAM_SWITCH_PATH, SteamSwitchBanner } from "./SteamSwitch";
 import { MusicView } from "./MusicView";
 import { SystemView } from "./SystemView";
+import { TrackSelect } from "./TrackSelect";
 import { Btn, INPUT, Section, SELECTED } from "./ui";
 import { haptic, useDaemon } from "./useDaemon";
 import type { AmbilightMode, AppId, RemoteKey } from "./types";
@@ -371,6 +372,7 @@ function RemoteApp({
           </div>
 
           {state?.active_app === "twitch" && <TwitchControls client={d.client} />}
+          {state?.media?.source === "mpv" && <TrackSelect client={d.client} tracks={state.media.tracks ?? []} />}
 
           {/* Remote */}
           <Section title="Fernbedienung" icon={<Gamepad2 className="h-4 w-4" />}>

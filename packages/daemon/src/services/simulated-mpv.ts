@@ -2,6 +2,14 @@ import { Duplex } from "node:stream";
 import type { ManagedProcess, ProcessExit, ProcessRunner } from "./app-manager.js";
 import type { SocketConnector } from "./player-host.js";
 
+/** A film with a choice, so the track selection can be tried without mpv. */
+const SIMULATED_TRACKS = [
+  { id: 1, type: "video", codec: "hevc", selected: true },
+  { id: 1, type: "audio", lang: "ger", codec: "ac3", "demux-channel-count": 6, selected: true },
+  { id: 2, type: "audio", lang: "eng", codec: "eac3", "demux-channel-count": 6 },
+  { id: 1, type: "sub", lang: "ger", codec: "subrip" },
+];
+
 /**
  * In-memory stand-in for mpv (`--simulate`): a fake process plus a JSON-IPC peer that keeps `pause` and the
  * position, so a simulated playback shows up in `state.media` and reacts to transport commands.
@@ -72,6 +80,9 @@ export function createSimulatedMpv(): {
         send({ event: "seek" });
         set("time-pos", Number(first));
         send({ event: "playback-restart" });
+      } else if (name === "loadfile") {
+        set("track-list", SIMULATED_TRACKS);
+        send({ event: "file-loaded" });
       } else if (name === "quit") {
         queueMicrotask(() => processes.get(ipcPath)?.({ code: 0, signal: null }));
       }

@@ -378,6 +378,7 @@ describe("PlayerHost", () => {
     await expect(player.selectTrack({ kind: "audio", id: 1 })).rejects.toMatchObject({ code: "not_active" });
     await player.play({ url: "http://jf/a" });
     expect(player.getTracks().tracks.map((t) => [t.kind, t.id, t.channels, t.selected])).toEqual([
+      ["video", 1, null, false],
       ["audio", 1, 8, true],
       ["audio", 2, null, false],
       ["sub", 1, null, false],
@@ -387,6 +388,83 @@ describe("PlayerHost", () => {
     expect(mpv.last.commands).toContainEqual(["set_property", "sid", "no"]);
     expect(mpv.last.commands).toContainEqual(["set_property", "aid", 2]);
     await expect(player.selectTrack({ kind: "sub", id: 9 })).rejects.toMatchObject({ code: "invalid_track" });
+    await player.dispose();
+  });
+
+  const messages = (instance: MockMpvInstance): string[] =>
+    instance.commands.filter((c) => c[0] === "show-text").map((c) => String(c[1]));
+  const press = (instance: MockMpvInstance, action: string): void =>
+    instance.send({ event: "client-message", args: ["qp-tracks", action] });
+
+  it("opens a track menu on OK and switches with the remote keys", async () => {
+    const player = host();
+    await player.play({ url: "http://jf/a" });
+    const instance = mpv.last;
+    expect(instance.commands).toContainEqual(["keybind", "ENTER", "script-message qp-tracks open"]);
+
+    press(instance, "open");
+    await waitFor(() => messages(instance).length === 1);
+    expect(instance.log).toEqual(expect.arrayContaining(["define-section", "enable-section"]));
+    expect(messages(instance)[0]).toContain("► ● Deutsch · 7.1 · TRUEHD");
+    expect(messages(instance)[0]).toContain("● Aus");
+
+    press(instance, "down");
+    press(instance, "select");
+    await waitFor(() => instance.log.includes("set aid"));
+    expect(instance.commands).toContainEqual(["set_property", "aid", 2]);
+    await waitFor(() => player.getTracks().tracks.find((t) => t.kind === "audio" && t.selected)?.id === 2);
+
+    press(instance, "close");
+    await waitFor(() => instance.log.includes("disable-section"));
+    await new Promise((r) => setTimeout(r, 20));
+    // A late key of the closed menu does nothing.
+    const before = instance.commands.length;
+    press(instance, "select");
+    press(instance, "down");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(instance.commands).toHaveLength(before);
+    await player.dispose();
+  });
+
+  it("closes an unused track menu", async () => {
+    const player = host();
+    await player.play({ url: "http://jf/a" });
+    press(mpv.last, "open");
+    await waitFor(() => timers.has(20_000));
+    timers.fire(20_000);
+    await waitFor(() => mpv.last.log.includes("disable-section"));
+    await player.dispose();
+  });
+
+  it("follows the selection of mpv itself and ignores cover art", async () => {
+    const player = host();
+    await player.play({ url: "http://jf/a" });
+    mpv.last.property("track-list", [
+      { id: 1, type: "video", selected: true },
+      { id: 2, type: "video", albumart: true },
+      { id: 1, type: "sub", lang: "ger" },
+    ]);
+    await waitFor(() => player.getTracks().tracks.length === 2);
+    const subOn = () => player.getTracks().tracks.some((t) => t.kind === "sub" && t.selected);
+    mpv.last.property("sid", 1);
+    await waitFor(subOn);
+    mpv.last.property("sid", false);
+    await waitFor(() => !subOn());
+    expect((await player.poll())?.tracks).toHaveLength(2);
+    await expect(player.selectTrack({ kind: "video", id: "no" })).rejects.toMatchObject({ code: "invalid_track" });
+    await player.selectTrack({ kind: "video", id: 1 });
+    expect(mpv.last.commands).toContainEqual(["set_property", "vid", 1]);
+    await player.dispose();
+  });
+
+  it("adds subtitle files once the stream is loaded and points to the menu", async () => {
+    const player = host();
+    const subtitle = { url: "http://jf/sub.srt", title: null, lang: "ger" };
+    await player.play({ url: "http://jf/a", externalSubtitles: [subtitle] });
+    expect(mpv.last.log).not.toContain("sub-add");
+    mpv.last.send({ event: "file-loaded" });
+    await waitFor(() => messages(mpv.last).includes("OK: Ton & Untertitel"));
+    expect(mpv.last.commands).toContainEqual(["sub-add", subtitle.url, "auto", "", "ger"]);
     await player.dispose();
   });
 
@@ -692,9 +770,9 @@ describe("daemon playback", () => {
 
     const tracks = (await call("GET", "/api/v1/player/tracks")).json();
     expect(tracks).toMatchObject({ ok: true, active: true });
-    expect(tracks.tracks).toHaveLength(3);
+    expect(tracks.tracks).toHaveLength(4);
     expect((await call("POST", "/api/v1/player/tracks", { kind: "audio", id: 2 })).statusCode).toBe(200);
-    expect((await call("POST", "/api/v1/player/tracks", { kind: "video", id: 1 })).statusCode).toBe(400);
+    expect((await call("POST", "/api/v1/player/tracks", { kind: "video", id: "no" })).statusCode).toBe(400);
 
     smtc = null;
     expect((await call("POST", "/api/v1/media/transport", { action: "stop" })).statusCode).toBe(200);

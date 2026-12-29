@@ -145,6 +145,10 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
       ...logging,
     }),
     tools: installer ? (signal) => installer.ensure(signal) : null,
+    toolError: () =>
+      Object.values(installer?.status() ?? {})
+        .map(({ error }) => error)
+        .find((e) => e !== null) ?? null,
     prepare: async () => {
       const topology = await helper?.getDisplayTopology?.().catch(() => null);
       // A TV that is off keeps the last known mode.

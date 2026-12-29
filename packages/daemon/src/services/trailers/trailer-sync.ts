@@ -91,6 +91,8 @@ export interface TrailerSyncOptions {
   index: TrailerIndex;
   /** Installs and updates the tools; `false`: something is missing. */
   tools?: ((signal: AbortSignal) => Promise<boolean>) | null;
+  /** Why {@link tools} could not install something. */
+  toolError?: () => string | null;
   /** Runs before every comparison, e.g. to look at the display. */
   prepare?: () => Promise<void>;
   /** Nobody is there: TV off or no input for a while. */
@@ -116,6 +118,16 @@ interface Job {
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** Failures that say something about this computer or the source, not about one video. */
+const REPORTED: ReadonlySet<TrailerErrorCode> = new Set([
+  "BOT_CHECK",
+  "RATE_LIMIT",
+  "NETWORK",
+  "TOOL_MISSING",
+  "TOOL_OUTDATED",
+  "FAILED",
+]);
+
 export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private readonly timings: typeof TRAILER_SYNC_TIMINGS;
   private readonly now: () => number;
@@ -139,6 +151,9 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private toolsAbort: AbortController | null = null;
   private toolsDueAt = 0;
   private toolsReady: boolean;
+  /** `true` once every tool was there; `false` after an attempt that did not get all of them. */
+  private toolsComplete: boolean | null = null;
+  private lastError: TrailerErrorCode | null = null;
   private resolving = false;
   private scanning = false;
   private pumping = false;
@@ -352,7 +367,17 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       youtube_breaker: this.lanes.youtube.status(),
       disk_used_mb: Math.round(this.options.store.totalBytes() / MB),
       disk_budget_mb: Math.round(settings.max_cache_gb * 1024),
+      ...this.toolStatus(),
+      ...(this.lastError ? { last_error: this.lastError } : {}),
     };
+  }
+
+  private toolStatus(): Pick<TrailerSyncState, "tools" | "tool_error"> {
+    if (!this.options.tools || !this.enabled) return {};
+    if (this.toolsAbort && this.toolsComplete !== true) return { tools: "installing" };
+    if (this.toolsComplete === null) return {};
+    if (this.toolsComplete) return { tools: "ready" };
+    return { tools: "failed", tool_error: this.options.toolError?.() ?? null };
   }
 
   // ---- comparing ---------------------------------------------------------------
@@ -685,6 +710,8 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     this.toolsAbort = abort;
     const ok = await tools(abort.signal).catch(() => false);
     this.toolsAbort = null;
+    // An interrupted attempt says nothing.
+    if (ok || !abort.signal.aborted) this.toolsComplete = ok;
     if (!ok) {
       // After an interruption by a game it goes on as soon as possible.
       this.toolsDueAt = abort.signal.aborted ? 0 : this.now() + TOOLS_RETRY_MS;
@@ -734,10 +761,15 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     try {
       const { file } = await pipeline.load(resolver.prepare(candidate, wanted.title), abort.signal);
       Object.assign(entry, { bytes: file.bytes, failures: 0, retry_at: 0 });
+      this.lastError = null;
       this.laterTitles.delete(id);
       this.focused.delete(id);
     } catch (e) {
       code = e instanceof TrailerError ? e.code : "FAILED";
+      if (REPORTED.has(code)) {
+        this.lastError = code;
+        this.options.log?.warn(`[trailers] ${lane} download failed (${code}): ${errMsg(e)}`);
+      }
       this.failed(id, entry, candidate, code);
     } finally {
       this.jobs.delete(lane);

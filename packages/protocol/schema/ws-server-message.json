@@ -514,6 +514,83 @@
                     "string",
                     "null"
                   ]
+                },
+                "tracks": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "properties": {
+                          "channels": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "codec": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "default": {
+                            "type": "boolean"
+                          },
+                          "external": {
+                            "type": "boolean"
+                          },
+                          "forced": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "enum": [
+                              "video",
+                              "audio",
+                              "sub"
+                            ],
+                            "type": "string"
+                          },
+                          "lang": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "selected": {
+                            "type": "boolean"
+                          },
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "title",
+                          "lang",
+                          "codec",
+                          "channels",
+                          "selected",
+                          "default",
+                          "forced",
+                          "external"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -834,6 +911,12 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "last_error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "paused_reasons": {
                   "items": {
                     "enum": [
@@ -868,6 +951,20 @@
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
+                },
+                "tool_error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tools": {
+                  "enum": [
+                    "installing",
+                    "ready",
+                    "failed"
+                  ],
+                  "type": "string"
                 },
                 "youtube_breaker": {
                   "properties": {
@@ -1797,6 +1894,83 @@
                     "string",
                     "null"
                   ]
+                },
+                "tracks": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "properties": {
+                          "channels": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "codec": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "default": {
+                            "type": "boolean"
+                          },
+                          "external": {
+                            "type": "boolean"
+                          },
+                          "forced": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "enum": [
+                              "video",
+                              "audio",
+                              "sub"
+                            ],
+                            "type": "string"
+                          },
+                          "lang": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "selected": {
+                            "type": "boolean"
+                          },
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "title",
+                          "lang",
+                          "codec",
+                          "channels",
+                          "selected",
+                          "default",
+                          "forced",
+                          "external"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -2117,6 +2291,12 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "last_error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "paused_reasons": {
                   "items": {
                     "enum": [
@@ -2151,6 +2331,20 @@
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
+                },
+                "tool_error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tools": {
+                  "enum": [
+                    "installing",
+                    "ready",
+                    "failed"
+                  ],
+                  "type": "string"
                 },
                 "youtube_breaker": {
                   "properties": {

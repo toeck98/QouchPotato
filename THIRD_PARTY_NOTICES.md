@@ -5,15 +5,17 @@ QouchPotato selbst steht unter der [MIT-Lizenz](LICENSE) (Copyright (c) 2026 toe
 **Wichtig / Important:**
 
 - Das Projekt und das Release-Bundle enthalten **keine GPL-/LGPL-Binaries**. Insbesondere werden
-  **`ffmpeg`** und **`mpv`** weder im Repository noch im Release-Bundle mitgeliefert. Sie werden – soweit
-  benötigt – vom Anwender separat installiert (z. B. über _Jellyfin Media Player_, das mpv enthält) und stehen
-  unter ihren eigenen Lizenzen. QouchPotato startet diese Programme lediglich als externe Prozesse.
+  **`ffmpeg`** und **`mpv`** weder im Repository noch im Release-Bundle mitgeliefert. Sie stehen unter ihren
+  eigenen Lizenzen; QouchPotato startet sie lediglich als externe Prozesse.
+- Für den eingebauten Jellyfin-Player verwendet QouchPotato ein vorhandenes **`mpv`**. Fehlt es, lädt es unter
+  Windows (x64) den MinGW-Build von **`mpv`** (GPL-2.0-or-later) aus den GitHub-Releases des Projekts mit fester
+  Version und SHA-256 in das Datenverzeichnis. Abschaltbar mit `player.mpv.auto_install: false`.
 - Für Trailer lädt QouchPotato unter Windows **`ffmpeg`/`ffprobe`** (GPL, Build von gyan.dev), **`yt-dlp`**
   (Unlicense; die Windows-EXE enthält GPL-Bestandteile) und **`deno`** (MIT) direkt aus den GitHub-Releases dieser
   Projekte in das Datenverzeichnis. Sie sind nicht Teil des Release-Bundles und laufen als externe Prozesse.
   Abschaltbar mit `trailers.tools.auto_install: false`.
-- Dasselbe wie für `mpv` gilt für Microsoft Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC/`cec-client`,
-  Hyperion.NG, HyperHDR und Pear Desktop: Sie werden nicht verteilt, sondern vom Anwender installiert.
+- Microsoft Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC/`cec-client`,
+  Hyperion.NG, HyperHDR und Pear Desktop werden nicht verteilt, sondern vom Anwender installiert.
 - Die Weboberflächen (`ui-launcher`, `ui-remote`) werden mit Vite gebündelt; die Laufzeit-Bibliotheken sind unten
   aufgeführt. Entwicklungswerkzeuge (TypeScript, Vitest, Vite, …) gehören nicht zum Release-Bundle.
 

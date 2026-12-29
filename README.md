@@ -97,7 +97,7 @@ Aufbau, Pakete, Datenflüsse und Sicherheitsgrenzen: [`docs/architecture.md`](do
 
 - Windows 11, **Node.js 24 LTS** (Appliance-Ziel; Entwicklung/CI laufen auch mit Node 22), [pnpm](https://pnpm.io/) (nur für Entwicklung bzw. `pnpm install --prod`)
 - Microsoft **Edge** (YouTube TV)
-- **Jellyfin Media Player**; für den eingebauten Player zusätzlich **mpv** – optional
+- **Jellyfin Media Player** – optional. Der eingebaute Player nutzt **mpv** und lädt es bei Bedarf selbst
 - **Pear Desktop** für Musik – optional
 - **Steam** und **ES-DE** (EmulationStation Desktop Edition) – optional
 - **WireGuard** + NordVPN-Konto (NordLynx-Profile) – optional

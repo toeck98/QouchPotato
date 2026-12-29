@@ -22,6 +22,15 @@ describe.runIf(process.platform === "win32")("koffi bindings on Windows", () => 
     expect(Number.isSafeInteger(api.GetForegroundWindow())).toBe(true);
   });
 
+  it("binds what brings a window to the front and finds a browser profile", () => {
+    const api = createKoffiWin32Api();
+    // Invalid handles and unknown titles: nothing on screen changes, no key is pressed.
+    expect(api.FindMessageWindow("Chrome_MessageWindow", "no-such-profile")).toBe(0);
+    expect(() => api.EnsureMessageQueue()).not.toThrow();
+    expect(api.BringWindowToTop(0)).toBe(false);
+    expect(() => api.SwitchToThisWindow(0, true)).not.toThrow();
+  });
+
   it("binds SendInput", () => {
     // Nothing is sent: it would reach whatever window is in front.
     expect(createKoffiWin32InputApi().SendInput([])).toBe(0);

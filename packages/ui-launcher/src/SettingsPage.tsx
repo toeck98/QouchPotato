@@ -2,8 +2,14 @@ import { type ReactNode, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { Clapperboard, Film, Gamepad2, Image, Images, MonitorCog, Music, Radio, Settings2 } from "lucide-react";
 import {
+  controlTrailers,
   type DaemonClient,
+  daemonErrorMessage,
   type Settings,
+  type TrailerSyncState,
+  trailerProblem,
+  trailerSyncLabel,
+  trailerYoutubeNotice,
   type UiSettings,
   type UseSettings,
   uiSettingsOf,
@@ -139,7 +145,36 @@ function DisplaySettings({ store }: { store: UseSettings }) {
   );
 }
 
-function TrailerSettings({ store }: { store: UseSettings }) {
+/** Why there is (still) no trailer: the pages show nothing but the backdrop then. */
+function TrailerDownloads({ client, state }: { client: DaemonClient; state: TrailerSyncState }) {
+  const [error, setError] = useState<string | null>(null);
+  const summary = `${trailerSyncLabel(state)} · ${state.ready} geladen, ${state.queued} ausstehend`;
+  const notes = [trailerProblem(state), trailerYoutubeNotice(state), error].filter((note) => note !== null);
+  return (
+    <SettingRow title="Downloads" description={[summary, ...notes].join(" · ")}>
+      <Focusable
+        focusKey="SET_TRAILER_REFRESH"
+        onPress={() => {
+          setError(null);
+          controlTrailers(client, "refresh").catch((e: unknown) => setError(daemonErrorMessage(e)));
+        }}
+        className="rounded-[1rem] bg-white/10 px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold"
+      >
+        Jetzt prüfen
+      </Focusable>
+    </SettingRow>
+  );
+}
+
+function TrailerSettings({
+  client,
+  store,
+  state,
+}: {
+  client: DaemonClient;
+  store: UseSettings;
+  state: TrailerSyncState | undefined;
+}) {
   const trailers = store.settings?.trailers;
   const save = (patch: Partial<Settings["trailers"]>): void => void store.save({ trailers: patch });
   if (!trailers) {
@@ -158,6 +193,22 @@ function TrailerSettings({ store }: { store: UseSettings }) {
       </SettingRow>
       {trailers.enabled && (
         <>
+          {state && <TrailerDownloads client={client} state={state} />}
+          <SettingRow
+            title="Frei lassen"
+            description="Ist auf dem Laufwerk weniger frei, werden keine Trailer geladen."
+          >
+            <Stepper
+              name="SET_TRAILER_MIN_FREE"
+              label="Frei lassen"
+              value={trailers.min_free_gb}
+              unit="GB"
+              min={10}
+              max={500}
+              step={10}
+              onChange={(min_free_gb) => save({ min_free_gb })}
+            />
+          </SettingRow>
           <SettingRow title="Ton" description="Im laufenden Trailer schaltest du ihn mit Y oder M um.">
             <Choice
               name="SET_TRAILER_SOUND"
@@ -242,10 +293,14 @@ export interface SettingsPageProps {
   client: DaemonClient;
   store: UseSettings;
   initialTab?: SettingsTab;
+  /** Trailer downloads as the daemon reports them. */
+  trailerState?: TrailerSyncState | undefined;
+  /** Opens the getting-started guide again. */
+  onOpenSetup?: () => void;
 }
 
 /** „Einstellungen“ section: tabs on the left, the selected group on the right. */
-export function SettingsPage({ client, store, initialTab = "display" }: SettingsPageProps) {
+export function SettingsPage({ client, store, initialTab = "display", trailerState, onOpenSetup }: SettingsPageProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const { ref, focusKey } = useFocusable<object, HTMLElement>({ focusKey: "SETTINGS_PAGE" });
   return (
@@ -262,11 +317,25 @@ export function SettingsPage({ client, store, initialTab = "display" }: Settings
             {tab === "display" && <DisplaySettings store={store} />}
             {tab === "system" && (
               <>
+                {onOpenSetup && (
+                  <SettingRow
+                    title="Einrichtungs-Assistent"
+                    description="Apps und Konten noch einmal Schritt für Schritt einrichten."
+                  >
+                    <Focusable
+                      focusKey="SET_SETUP_OPEN"
+                      onPress={onOpenSetup}
+                      className="rounded-[1rem] bg-white/10 px-[1.6rem] py-[0.7rem] text-[1.3rem] font-semibold"
+                    >
+                      Öffnen
+                    </Focusable>
+                  </SettingRow>
+                )}
                 <SystemContent client={client} />
                 <DataSources />
               </>
             )}
-            {tab === "trailers" && <TrailerSettings store={store} />}
+            {tab === "trailers" && <TrailerSettings client={client} store={store} state={trailerState} />}
             {tab === "twitch" && <TwitchSettings client={client} />}
             {tab === "photos" && <PhotoSettings client={client} store={store} />}
             {tab === "music" && <MusicSettings store={store} />}

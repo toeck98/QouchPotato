@@ -417,6 +417,43 @@ describe("AppManager", () => {
     await expect(mgr.restoreFocus()).resolves.toBe(false);
   });
 
+  it("insists while Windows refuses the foreground for a newly started app", async () => {
+    let refusals = 3;
+    const original = windows.setForegroundWindow.bind(windows);
+    vi.spyOn(windows, "setForegroundWindow").mockImplementation((h) => (refusals-- > 0 ? false : original(h)));
+    await expect(mgr.launch("youtube")).resolves.toMatchObject({ started: true, focused: true });
+    expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("youtube")!));
+  });
+
+  it("ends a leftover browser of the app's own profile before starting it, so it cannot take over", async () => {
+    const killed: number[] = [];
+    const own = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: {
+        ...FAST,
+        killProcess: (pid) => {
+          killed.push(pid);
+          windows.removeWindowsOfPid(pid);
+        },
+      },
+    });
+    try {
+      windows.addProfileInstance(own.profileDir("youtube"), 4711);
+      windows.addProfileInstance("the-users-own-edge-profile", 815);
+      await own.launch("youtube");
+      expect(killed).toEqual([4711]);
+      // A running app is only brought to the front.
+      windows.addProfileInstance(own.profileDir("youtube"), own.getPid("youtube")!);
+      await own.launch("youtube");
+      expect(killed).toEqual([4711]);
+    } finally {
+      await own.dispose();
+    }
+  });
+
   it("FocusGuard integration: pulls focus back to the active app when a popup steals it", async () => {
     const guarded = new AppManager({
       config,

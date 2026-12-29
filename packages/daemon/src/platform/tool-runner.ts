@@ -5,7 +5,7 @@ import path from "node:path";
 
 /** Runs the external media tools: no shell, low priority, bounded output, and nothing survives an abort. */
 
-export const TOOL_NAMES = ["yt-dlp", "ffmpeg", "ffprobe", "deno"] as const;
+export const TOOL_NAMES = ["yt-dlp", "ffmpeg", "ffprobe", "deno", "mpv"] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export type ToolFailure = "missing" | "timeout" | "aborted";

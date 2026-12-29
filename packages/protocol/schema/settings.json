@@ -396,6 +396,55 @@
       "default": 1,
       "type": "number"
     },
+    "setup": {
+      "additionalProperties": false,
+      "properties": {
+        "completed": {
+          "default": [],
+          "items": {
+            "enum": [
+              "media_tools",
+              "jellyfin",
+              "steam",
+              "music",
+              "photos",
+              "twitch",
+              "ambilight"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "type": "array"
+        },
+        "finished": {
+          "default": false,
+          "type": "boolean"
+        },
+        "skipped": {
+          "default": [],
+          "items": {
+            "enum": [
+              "media_tools",
+              "jellyfin",
+              "steam",
+              "music",
+              "photos",
+              "twitch",
+              "ambilight"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "type": "array"
+        }
+      },
+      "required": [
+        "finished",
+        "completed",
+        "skipped"
+      ],
+      "type": "object"
+    },
     "trailers": {
       "additionalProperties": false,
       "properties": {
@@ -709,7 +758,8 @@
     "music",
     "twitch",
     "trailers",
-    "pairing"
+    "pairing",
+    "setup"
   ],
   "title": "QouchPotato runtime settings",
   "type": "object"

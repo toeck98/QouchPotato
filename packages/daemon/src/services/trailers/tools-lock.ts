@@ -45,6 +45,20 @@ export const TOOLS_LOCK: readonly LockedDownload[] = [
 ];
 
 /**
+ * mpv for the built-in Jellyfin player (GPL, the project's own build). The MinGW build is a single file that needs
+ * nothing but Windows itself; the MSVC build would require the Visual C++ redistributable.
+ */
+export const MPV_LOCK: readonly LockedDownload[] = [
+  {
+    version: "0.42.0",
+    url: "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip",
+    bytes: 65699428,
+    sha256: "c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd",
+    tools: { mpv: "mpv.exe" },
+  },
+];
+
+/**
  * Signs the checksums of every yt-dlp release: RSA 4096, OpenPGP fingerprint
  * AC0C BBE6 848D 6A87 3464 AF4E 57CF 6593 3B5A 7581 (`public.key` in the yt-dlp repository).
  */

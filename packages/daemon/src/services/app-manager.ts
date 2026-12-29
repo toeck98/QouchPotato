@@ -380,6 +380,10 @@ export interface AppManagerOptions {
   /** Max time to wait for an app window to appear. Default 15000 ms. */
   windowTimeoutMs?: number;
   windowPollMs?: number;
+  /** How long to insist on the foreground once the window is there. Default 3000 ms (then the FocusGuard goes on). */
+  focusRetryMs?: number;
+  /** Ends a leftover browser that still holds an app's profile. Default `process.kill`. */
+  killProcess?: (pid: number) => void;
   /** Stop other non-launcher apps when switching. Default false (keep them running). */
   closeOthersOnSwitch?: boolean;
   /** Restart the launcher if it crashes. Default true. */
@@ -959,7 +963,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     if (definition) {
       switch (definition.type) {
         case "kiosk": {
-          const profile = definition.profile ?? (app === "launcher" || app === "twitch" ? app : "youtube");
+          const profile = this.profileOf(app);
           const url = trusted?.url ?? params.url ?? this.defaultUrlOf(app, definition);
           if (!url) throw new AppLaunchError("unsupported", `No URL configured for kiosk app ${app}`);
           const dir = this.prepareProfile(profile);
@@ -1025,6 +1029,37 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
           )
         );
     }
+  }
+
+  /** Which of the persistent browser profiles a kiosk app uses. */
+  private profileOf(app: AppId): BrowserProfile {
+    const profile = this.resolveApp(app).definition?.profile;
+    return profile ?? (app === "launcher" || app === "twitch" ? app : "youtube");
+  }
+
+  /**
+   * A browser that still holds the profile, left over from an earlier run of the daemon, would take over: it opens
+   * the window behind whatever is on screen and the process started here exits at once. So it goes first. Only the
+   * appliance's own profiles are looked at, never the user's browser.
+   */
+  private async endLeftoverBrowser(app: AppId): Promise<void> {
+    if (app === "launcher" && this.opts.launcherCommand) return;
+    const profile = this.profileOf(app);
+    for (const [other, entry] of this.running) {
+      if (entry.type === "kiosk" && this.profileOf(other) === profile) return;
+    }
+    const dir = this.profileDir(profile);
+    const pid = this.windows.findProfileInstance(dir);
+    if (pid === null || pid === process.pid) return;
+    try {
+      (this.opts.killProcess ?? ((p: number) => void process.kill(p)))(pid);
+    } catch (err) {
+      // Gone already, or not ours to end: the launch goes on either way.
+      this.emit("launch-error", { app, error: toError(err) });
+      return;
+    }
+    const deadline = Date.now() + 3000;
+    while (this.windows.findProfileInstance(dir) !== null && Date.now() < deadline) await sleep(50);
   }
 
   /** Profile directory, created on demand (best effort: Chromium creates it itself as well). */
@@ -1120,6 +1155,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     let started = false;
     const existing = this.running.get(app);
     if (!existing) {
+      if (resolved.type === "kiosk") await this.endLeftoverBrowser(app);
       this.spawnApp(app, params, resolved.type, returnTo, trusted);
       started = true;
     } else {
@@ -1212,6 +1248,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     const timeout = this.opts.windowTimeoutMs ?? 15_000;
     const poll = this.opts.windowPollMs ?? 250;
     const deadline = Date.now() + timeout;
+    let giveUp = deadline;
+    let seen = false;
     for (;;) {
       const stillTracked = this.running.has(app);
       // Steam tray hand-off: the spawned stub can exit cleanly (code 0) while Big Picture opens in the existing instance.
@@ -1223,11 +1261,15 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       if (!stillTracked && !allowHandOffLookup) return false;
       const handle = stillTracked ? this.resolveWindow(app) : this.findWindowByMatcher(app);
       if (handle !== null) {
-        const ok = this.windows.setForegroundWindow(handle);
-        if (ok) this.emit("focused", { app, handle });
-        return ok;
+        if (this.windows.setForegroundWindow(handle)) {
+          this.emit("focused", { app, handle });
+          return true;
+        }
+        // The window is there but Windows still refuses: insist for a moment.
+        if (!seen) giveUp = Math.min(deadline, Date.now() + (this.opts.focusRetryMs ?? 3000));
+        seen = true;
       }
-      if (Date.now() >= deadline) return false;
+      if (Date.now() >= (handle === null ? deadline : giveUp)) return false;
       await sleep(poll);
     }
   }
@@ -1259,7 +1301,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     const pid = entry.proc.pid;
     if (pid !== undefined) handle = this.windows.findWindowByPid(pid);
     if (handle === null) handle = this.findWindowByMatcher(app);
-    entry.handle = handle;
+    // A window without a title may be a helper that shows up before the real one: look again next time.
+    if (handle !== null && this.windows.getWindowInfo(handle)?.title) entry.handle = handle;
     return handle;
   }
 

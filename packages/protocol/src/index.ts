@@ -1,10 +1,12 @@
 // QouchPotato wire protocol – public entrypoint
 export * from "./constants.js";
 export * from "./type-utils.js";
+export * from "./tracks.js";
 export * from "./json-patch.js";
 export * from "./state.js";
 export * from "./capabilities.js";
 export * from "./settings.js";
+export * from "./setup.js";
 export * from "./catalog.js";
 export * from "./diagnostics.js";
 export * from "./commands.js";

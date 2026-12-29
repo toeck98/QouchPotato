@@ -14,6 +14,7 @@ import {
   type VpnMode,
 } from "./constants.js";
 import { type MusicState, musicStateSchema } from "./music.js";
+import { PLAYER_TRACK_KINDS, type PlayerTrack } from "./tracks.js";
 import type { Equals } from "./type-utils.js";
 import { type UpdateStatusDto, updateStatusSchema } from "./updates.js";
 
@@ -66,6 +67,8 @@ export interface MediaState {
   artwork_url?: string | null;
   /** Profile / account that is playing (`JellyfinAccountSummary.id`). */
   account_id?: string | null;
+  /** Tracks of the built-in player (`source: "mpv"`); switched with `POST /api/v1/player/tracks`. */
+  tracks?: readonly PlayerTrack[] | null;
 }
 
 /** Public view of a Jellyfin account: never carries the token or the PIN hash. */
@@ -175,6 +178,12 @@ export interface TrailerSyncState {
   youtube_breaker: { state: "closed" | "open" | "half_open"; until: string | null; reason: string | null };
   disk_used_mb: number;
   disk_budget_mb: number;
+  /** Media tools the daemon loads itself (Windows); absent elsewhere and until the first attempt. */
+  tools?: "installing" | "ready" | "failed";
+  /** Why the tools could not be loaded. */
+  tool_error?: string | null;
+  /** Error code of the last download that failed for a reason other than the video itself. */
+  last_error?: string | null;
 }
 
 export const PREVIEW_PHASES = ["idle", "loading", "playing", "cinema"] as const;
@@ -275,6 +284,24 @@ export const mediaStateSchema = z.object({
   item_id: nullableString.optional(),
   artwork_url: nullableString.optional(),
   account_id: nullableString.optional(),
+  tracks: z
+    .array(
+      z.object({
+        id: z.number().int(),
+        kind: z.enum(PLAYER_TRACK_KINDS),
+        title: nullableString,
+        lang: nullableString,
+        codec: nullableString,
+        channels: z.number().nullable(),
+        selected: z.boolean(),
+        default: z.boolean(),
+        forced: z.boolean(),
+        external: z.boolean(),
+      }),
+    )
+    .readonly()
+    .nullable()
+    .optional(),
 });
 
 export const jellyfinAccountSummarySchema = z.object({
@@ -331,6 +358,9 @@ export const trailerSyncStateSchema = z.object({
   }),
   disk_used_mb: wholeNumber,
   disk_budget_mb: wholeNumber,
+  tools: z.enum(["installing", "ready", "failed"]).optional(),
+  tool_error: nullableString.optional(),
+  last_error: nullableString.optional(),
 });
 
 export const previewStateSchema = z.object({
