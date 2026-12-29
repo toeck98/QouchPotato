@@ -261,13 +261,14 @@ describe("AppManager", () => {
     expect([a.started, b.started]).toEqual([true, false]);
   });
 
-  it("switches between apps and keeps them running by default", async () => {
+  it("switches between apps and keeps them running by default, except YouTube", async () => {
     await mgr.launch("launcher");
     await mgr.switchTo("youtube");
     await mgr.switchTo("jellyfin");
     expect(state.getState().active_app).toBe("jellyfin");
     expect(runner.spawned).toHaveLength(3);
-    expect((["launcher", "youtube", "jellyfin"] as AppId[]).every((a) => mgr.isRunning(a))).toBe(true);
+    expect((["launcher", "jellyfin"] as AppId[]).every((a) => mgr.isRunning(a))).toBe(true);
+    expect(mgr.isRunning("youtube")).toBe(false); // closed on leave, so no video keeps playing behind
     expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("jellyfin")!));
     await mgr.switchTo("launcher");
     expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("launcher")!));

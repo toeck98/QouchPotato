@@ -207,6 +207,14 @@ describe("AppManager v2: app types", () => {
     expect(state.getState().active_app).toBe("youtube");
   });
 
+  it("closes the YouTube kiosk as soon as the launcher takes the screen", async () => {
+    const m = manager();
+    await m.launch("youtube");
+    await m.launch("launcher");
+    expect(m.isRunning("youtube")).toBe(false);
+    expect(state.getState().active_app).toBe("launcher");
+  });
+
   it("a definition without executable is rejected as unsupported", async () => {
     const m = manager({ apps: { emulationstation: { type: "exe" } } });
     await expect(m.launch("emulationstation")).rejects.toMatchObject({ code: "unsupported" });

@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type { RemoteKey, VolumeKey } from "@qouchpotato/protocol";
 import type { QouchPotatoConfig } from "../config/index.js";
 import {
+  ACTION_SWITCH_TO_LAUNCHER,
   isGlobalAction,
   isVirtualKeyName,
   resolveVirtualKey,
@@ -241,7 +242,7 @@ function resolveKeyToken(name: string, code: number | null): string | null {
   return null;
 }
 
-const KEY_RE = /key (pressed|released):\s*(.*?)\s*$/i;
+const KEY_RE = /key (pressed|released|auto-released):\s*(.*?)\s*$/i;
 // "select (0)", "F1 (blue) (71)", "volume up (41) current(0)"
 const KEY_BODY_RE = /^(.*?)\s*\(([0-9a-f]{1,2})\)(?:[\s,]*current\s*\(\d+\))?$/i;
 const POWER_CHANGED_RE = /power status changed from '([^']*)' to '([^']*)'/i;
@@ -358,9 +359,14 @@ export interface CecSimplinkDeps {
   maxReconnectAttempts?: number;
   /** Retry interval after the backoff phase. Default 300 000 ms (5 min). */
   longReconnectIntervalMs?: number;
+  /** How long BACK has to be held to bring the launcher forward. Default {@link BACK_HOLD_MS}. */
+  backHoldMs?: number;
   /** Time to wait for a graceful `q` before the process is killed. Default 2000 ms. */
   stopTimeoutMs?: number;
 }
+
+/** Holding BACK this long leaves the app on screen (a browser kiosk offers no way out of its own). */
+export const BACK_HOLD_MS = 800;
 
 const MAX_RECONNECT_DELAY_MS = 60_000;
 const LONG_RECONNECT_INTERVAL_MS = 300_000;
@@ -377,6 +383,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   private readonly maxReconnectAttempts: number;
   private readonly longReconnectIntervalMs: number;
   private readonly stopTimeoutMs: number;
+  private readonly backHoldMs: number;
 
   private proc: CecProcess | null = null;
   private unsubs: (() => void)[] = [];
@@ -386,6 +393,10 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   private tvPower: CecTvPower | null = null;
   private attempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set from a BACK press until a key is released or another one is pressed. */
+  private backHold: ReturnType<typeof setTimeout> | null = null;
+  /** Without releases every BACK would look held, so holding only counts once one has been seen. */
+  private reportsReleases = false;
 
   constructor(config: Pick<QouchPotatoConfig, "cec" | "keymaps">, deps: CecSimplinkDeps) {
     super();
@@ -400,6 +411,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     this.maxReconnectAttempts = deps.maxReconnectAttempts ?? 7;
     this.longReconnectIntervalMs = deps.longReconnectIntervalMs ?? LONG_RECONNECT_INTERVAL_MS;
     this.stopTimeoutMs = deps.stopTimeoutMs ?? 2000;
+    this.backHoldMs = deps.backHoldMs ?? BACK_HOLD_MS;
     this._status = config.cec.enabled ? "stopped" : "disabled";
   }
 
@@ -483,7 +495,8 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     switch (event.type) {
       case "key":
         if (event.pressed) this.handleKey(event.token);
-        break; // releases are ignored → no duplicate events
+        else this.handleRelease(event.token); // never a key event of its own → no duplicates
+        break;
       case "power":
         this.setTvPower(event.state, event.transition);
         break;
@@ -558,7 +571,25 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     this.reconnectTimer = null;
   }
 
+  private handleRelease(token: string): void {
+    if (Object.hasOwn(CEC_REMOTE_KEYS, token)) this.reportsReleases = true;
+    this.endBackHold();
+  }
+
+  private startBackHold(token: string): void {
+    if (!this.reportsReleases) return;
+    this.backHold = setTimeout(() => this.emit("action", ACTION_SWITCH_TO_LAUNCHER, token), this.backHoldMs);
+    this.backHold.unref?.();
+  }
+
+  private endBackHold(): void {
+    if (this.backHold) clearTimeout(this.backHold);
+    this.backHold = null;
+  }
+
   private detach(): void {
+    this.endBackHold();
+    this.reportsReleases = false;
     for (const off of this.unsubs) off();
     this.unsubs = [];
     this.proc = null;
@@ -603,6 +634,9 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
 
   private handleKey(token: string): void {
     const full = `${CEC_KEY_PREFIX}${token}`;
+    const back = Object.hasOwn(CEC_REMOTE_KEYS, token) && CEC_REMOTE_KEYS[token] === "BACK";
+    if (back && this.backHold) return; // auto-repeat of a held BACK
+    this.endBackHold();
     if (Object.hasOwn(CEC_REMOTE_KEYS, token)) this.emit("remote_key", CEC_REMOTE_KEYS[token] as RemoteKey);
     const action = this.keymaps.global_intercept_keys[full];
     if (action !== undefined && isGlobalAction(action)) {
@@ -615,6 +649,8 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     if (vkName !== undefined && isVirtualKeyName(vkName)) {
       try {
         this.injector.sendVirtualKey(vkName);
+        // The app gets the press at once; holding it additionally leaves the app.
+        if (back) this.startBackHold(full);
       } catch (err) {
         this.emit("cec_error", err as Error);
         return;

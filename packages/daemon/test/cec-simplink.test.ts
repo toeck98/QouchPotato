@@ -6,6 +6,7 @@ import {
   ACTION_SWITCH_TO_LAUNCHER,
   ACTION_TOGGLE_AMBILIGHT,
   ACTION_TOGGLE_VPN_OVERLAY,
+  BACK_HOLD_MS,
   CecSimplinkService,
   SimulatedInputInjector,
   StateStore,
@@ -671,5 +672,74 @@ describe("Cec: lifecycle", () => {
       vi.advanceTimersByTime(120_000);
       expect(ctx.runner.spawned).toHaveLength(1);
     });
+  });
+});
+
+describe("Cec: holding BACK leaves the app", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** A remote that has already shown that it reports releases. */
+  function readyWithReleases() {
+    const ctx = setup();
+    const proc = startReady(ctx);
+    proc.stdout("key pressed: up (1)");
+    proc.stdout("key released: up (1)");
+    ctx.injector.reset();
+    return { ...ctx, proc };
+  }
+
+  it.each(["AN_RETURN (91)", "exit (d)"])("passes a short press of %s to the app only", (key) => {
+    const { proc, injector, actions } = readyWithReleases();
+    proc.stdout(`key pressed: ${key}`);
+    vi.advanceTimersByTime(BACK_HOLD_MS - 1);
+    proc.stdout(`key released: ${key}`);
+    vi.advanceTimersByTime(BACK_HOLD_MS);
+    expect(injector.virtualKeys).toEqual([VK.VK_ESCAPE]);
+    expect(actions).toEqual([]);
+  });
+
+  it("brings the launcher forward once after the hold time, ignoring auto-repeats", () => {
+    const { proc, injector, actions } = readyWithReleases();
+    proc.stdout("key pressed: AN_RETURN (91)");
+    vi.advanceTimersByTime(BACK_HOLD_MS / 2);
+    proc.stdout("key pressed: AN_RETURN (91)");
+    vi.advanceTimersByTime(BACK_HOLD_MS * 2);
+    proc.stdout("key pressed: AN_RETURN (91)");
+    expect(injector.virtualKeys).toEqual([VK.VK_ESCAPE]);
+    expect(actions).toEqual([[ACTION_SWITCH_TO_LAUNCHER, "CEC_USER_CONTROL_AN_RETURN"]]);
+
+    proc.stdout("key released: AN_RETURN (91)");
+    proc.stdout("key pressed: AN_RETURN (91)");
+    expect(injector.virtualKeys).toEqual([VK.VK_ESCAPE, VK.VK_ESCAPE]);
+  });
+
+  it.each(["key auto-released: AN_RETURN (91)", "key released: something new (ff)"])(
+    "ends the hold on '%s'",
+    (line) => {
+      const { proc, actions } = readyWithReleases();
+      proc.stdout("key pressed: AN_RETURN (91)");
+      proc.stdout(line);
+      vi.advanceTimersByTime(BACK_HOLD_MS);
+      expect(actions).toEqual([]);
+    },
+  );
+
+  it("ends the hold when another key is pressed or the service stops", async () => {
+    const { proc, service, actions } = readyWithReleases();
+    proc.stdout("key pressed: AN_RETURN (91)");
+    proc.stdout("key pressed: up (1)");
+    vi.advanceTimersByTime(BACK_HOLD_MS);
+    proc.stdout("key pressed: AN_RETURN (91)");
+    await service.stop();
+    vi.advanceTimersByTime(BACK_HOLD_MS);
+    expect(actions).toEqual([]);
+  });
+
+  it("does not take a press for a hold on a remote that never reports releases", () => {
+    const ctx = setup();
+    startReady(ctx).stdout("key pressed: AN_RETURN (91)");
+    vi.advanceTimersByTime(BACK_HOLD_MS * 2);
+    expect(ctx.actions).toEqual([]);
   });
 });

@@ -20,7 +20,7 @@ NordVPN, Ambilight und Home-Assistant-Anbindung – bedienbar per TV-Fernbedienu
 
 - 📺 **10-Foot Launcher** – Fullscreen-Oberfläche mit Spatial Navigation (Fernbedienung, Tastatur, Gamepad), startet auf Wunsch automatisch im Kiosk-Modus.
 - ▶️ **YouTube TV** – Edge im Kiosk-Modus mit Smart-TV-User-Agent.
-- 🎞️ **Jellyfin TV** – Jellyfin Media Player mit mpv; HDR10, Dolby Vision und Dolby Atmos (Passthrough/WASAPI) durch mitgelieferte Beispielkonfigurationen.
+- 🎞️ **Jellyfin TV** – eingebauter mpv-Player oder Jellyfin Media Player; HDR10 und Dolby Atmos (Bitstreaming). Dolby Vision wird [als HDR10 ausgegeben](docs/user/install.md#bild-und-ton-hdr-dolby-vision-dolby-atmos).
 - 🎮 **Steam Big Picture & ES-DE** – Spiele und Emulation als vollwertige Apps mit Fokus-Handling.
 - 🎧 **Bluetooth, Controller & Gamepad** – Geräte koppeln/verwalten und den Launcher per Gamepad steuern.
 - 📡 **LG SIMPLINK (HDMI-CEC)** – TV-Fernbedienung inkl. **Farbtasten** (Rot/Grün/Gelb/Blau), TV-Power und Eingangswahl über Pulse-Eight USB-CEC.
@@ -89,7 +89,7 @@ Aufbau, Pakete, Datenflüsse und Sicherheitsgrenzen: [`docs/architecture.md`](do
 
 **Hardware**
 
-- x86-64-PC mit Windows 11, Intel- oder NVIDIA-GPU (HDR10/Dolby Vision, HDMI 2.x)
+- x86-64-PC mit Windows 11, Intel- oder NVIDIA-GPU (HDR10, HDMI 2.x)
 - **Pulse-Eight USB-CEC-Adapter** für LG SIMPLINK / HDMI-CEC
 - Optional: Hyperion/HyperHDR-Ambilight (HDMI-Grabber + LED-Streifen, ggf. auf separatem Host)
 
@@ -283,6 +283,7 @@ muss wiederholt werden.
 | Taste               | Aktion                                           |
 | ------------------- | ------------------------------------------------ |
 | Home / Root Menu    | Zurück zum Launcher                              |
+| Back lange halten   | Zurück zum Launcher (ab ca. 0,8 s)               |
 | 🔴 Rot (F2)         | YouTube TV starten                               |
 | 🟢 Grün (F3)        | Jellyfin starten                                 |
 | 🟡 Gelb (F4)        | Ambilight an/aus                                 |
@@ -290,6 +291,11 @@ muss wiederholt werden.
 | Pfeile / OK / Back  | Navigation (`VK_UP` … `VK_RETURN` / `VK_ESCAPE`) |
 | Play / Pause / Stop | Medientasten                                     |
 | Kanal + / −         | Kanalwechsel, solange Twitch läuft               |
+
+**Aus einer App zurück:** `Home` drücken oder `Back` gedrückt halten. YouTube und Twitch werden dabei beendet, Steam
+und ES-DE laufen im Hintergrund weiter. Die App erhält beim Halten zuerst ein normales `Back`. Das Halten gilt nur für
+die TV-Fernbedienung (CEC), nicht für Tastatur, Gamepad oder Handy, und ist noch nicht an einem echten Fernseher
+getestet: Meldet der Fernseher das Loslassen nicht oder sofort, bleibt es beim normalen `Back`.
 
 **Bluetooth / Gamepad** – Controller im Launcher unter _Bluetooth_ koppeln; Navigation per D-Pad/Stick, Bestätigen/Zurück per A/B. Globale Hotkeys: `Browser Home` und `F10` (Ambilight).
 
@@ -330,18 +336,18 @@ Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 
 ## Troubleshooting
 
-| Problem                                                  | Lösung                                                                                                                                                                                                                                     |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `"koffi" could not be loaded`                            | Fenster, Tasten und Hotkeys funktionieren dann nicht. Mit dem Installer: QouchPotato neu installieren. Aus dem Quellcode: `pnpm install` ohne `--no-optional` ausführen.                                                                   |
-| `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                                                    |
-| CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                                                    |
-| HDR/Dolby Vision fehlt                                   | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); Jellyfin-/mpv-Konfiguration aus `config/` prüfen.                                                             |
-| Kein Atmos / Bitstream                                   | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen.                                                                                    |
-| Ton kommt aus dem falschen Gerät                         | QouchPotato macht vor jedem App-Start den HDMI-Ausgang der Grafikkarte am TV zum Standardgerät und stellt ihn auf 100 %. Wird er nicht erkannt: `audio.tv_output` auf einen Teil des Gerätenamens setzen; `off` lässt Windows unverändert. |
-| PWA lässt sich nicht installieren                        | Installierbare PWAs und Service Worker brauchen **HTTPS** (außer `localhost`). Im LAN reicht `http://<ip>:8080/remote/` als Web-App; für die Installation HTTPS einrichten: [`docs/user/https.md`](docs/user/https.md).                    |
-| Home Assistant/Jellyfin bei aktivem VPN nicht erreichbar | `vpn.lan_bypass_subnets` prüfen – das Heimnetz muss enthalten sein.                                                                                                                                                                        |
-| `400 invalid_host`                                       | Der HTPC wurde über einen unbekannten Hostnamen aufgerufen (DNS-Rebinding-Schutz). Den Namen unter `server.allowed_hosts` eintragen.                                                                                                       |
-| `401` / PWA meldet „Nicht gekoppelt“                     | Im Launcher „Handy koppeln“ wählen und den QR-Code scannen; für Skripte/Home Assistant den Token aus der Token-Datei (siehe Migrationshinweis) verwenden.                                                                                  |
+| Problem                                                  | Lösung                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `"koffi" could not be loaded`                            | Fenster, Tasten und Hotkeys funktionieren dann nicht. Mit dem Installer: QouchPotato neu installieren. Aus dem Quellcode: `pnpm install` ohne `--no-optional` ausführen.                                                                                                                         |
+| `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                                                                                                          |
+| CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                                                                                                          |
+| HDR fehlt                                                | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); `player.mpv` prüfen (bei Jellyfin Media Player `config/`). Das Dolby-Vision-Logo erscheint [nicht](docs/user/install.md#bild-und-ton-hdr-dolby-vision-dolby-atmos). |
+| Kein Atmos / Bitstream                                   | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen.                                                                                                                                          |
+| Ton kommt aus dem falschen Gerät                         | QouchPotato macht vor jedem App-Start den HDMI-Ausgang der Grafikkarte am TV zum Standardgerät und stellt ihn auf 100 %. Wird er nicht erkannt: `audio.tv_output` auf einen Teil des Gerätenamens setzen; `off` lässt Windows unverändert.                                                       |
+| PWA lässt sich nicht installieren                        | Installierbare PWAs und Service Worker brauchen **HTTPS** (außer `localhost`). Im LAN reicht `http://<ip>:8080/remote/` als Web-App; für die Installation HTTPS einrichten: [`docs/user/https.md`](docs/user/https.md).                                                                          |
+| Home Assistant/Jellyfin bei aktivem VPN nicht erreichbar | `vpn.lan_bypass_subnets` prüfen – das Heimnetz muss enthalten sein.                                                                                                                                                                                                                              |
+| `400 invalid_host`                                       | Der HTPC wurde über einen unbekannten Hostnamen aufgerufen (DNS-Rebinding-Schutz). Den Namen unter `server.allowed_hosts` eintragen.                                                                                                                                                             |
+| `401` / PWA meldet „Nicht gekoppelt“                     | Im Launcher „Handy koppeln“ wählen und den QR-Code scannen; für Skripte/Home Assistant den Token aus der Token-Datei (siehe Migrationshinweis) verwenden.                                                                                                                                        |
 
 ## Roadmap & weiterführende Dokumente
 
@@ -357,7 +363,7 @@ Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 ## English
 
 **QouchPotato** turns an x86 Windows 11 PC into a modular home-theater appliance. A Node.js daemon combines a
-10-foot launcher, YouTube TV, Jellyfin (mpv, HDR10/Dolby Vision/Atmos), Steam Big Picture and ES-DE, Bluetooth
+10-foot launcher, YouTube TV, Jellyfin (mpv, HDR10/Atmos; Dolby Vision is output as HDR10), Steam Big Picture and ES-DE, Bluetooth
 controllers, LG SIMPLINK (HDMI-CEC, including colour keys), NordVPN with LAN bypass, Hyperion/HyperHDR Ambilight,
 media telemetry (Windows SMTC + Jellyfin sessions), a smartphone companion PWA and a Home Assistant integration.
 

@@ -159,8 +159,11 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
   steam_game: "exe",
 });
 
-/** Closed as soon as something else is on the screen: a live stream has nothing to come back to. */
-const CLOSED_ON_LEAVE: ReadonlySet<AppId> = new Set(["twitch"]);
+/**
+ * Closed as soon as something else is on the screen: a live stream has nothing to come back to, and a video left
+ * behind in a browser kiosk would keep playing.
+ */
+const CLOSED_ON_LEAVE: ReadonlySet<AppId> = new Set(["twitch", "youtube"]);
 
 /** Opens a URI with the OS handler, without a shell (`explorer.exe <uri>` / `open` / `xdg-open`). */
 export function defaultUriCommand(uri: string, platform: NodeJS.Platform = process.platform): LaunchCommand {
