@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.14](https://github.com/toeck98/QouchPotato/compare/v0.2.13...v0.2.14) (2026-12-29)
+
+
+### Features
+
+* fix first-install problems, add track selection, launch screen and getting-started guide ([#120](https://github.com/toeck98/QouchPotato/issues/120)) ([9d0037d](https://github.com/toeck98/QouchPotato/commit/9d0037d874f96ab2f308d6bce734515c3a7814f3))
+
 ## [0.2.13](https://github.com/toeck98/QouchPotato/compare/v0.2.12...v0.2.13) (2026-12-29)
 
 
