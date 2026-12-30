@@ -30,8 +30,11 @@ export const TopNav = memo(function TopNav({ active, onNavigate, onQuickSettings
         className="qp-hud qp-chrome qp-page-x relative z-10 flex items-center justify-between gap-[2rem]"
       >
         <div className="flex shrink-0 items-center gap-[2rem]">
-          <div className="text-[2.2rem] font-black tracking-tight text-slate-300">
-            Qouch<span className="text-indigo-400">Potato</span>
+          <div className="flex items-center gap-[0.7rem] text-[2.2rem] font-black tracking-tight text-slate-300">
+            <img alt="" src="/logo.svg" className="h-[3.2rem] w-[3.2rem] shrink-0" />
+            <span>
+              Qouch<span className="text-indigo-400">Potato</span>
+            </span>
           </div>
           <nav aria-label="Hauptnavigation" className="flex items-center gap-[0.4rem]">
             {NAV_ITEMS.map(({ id, label }) => (
