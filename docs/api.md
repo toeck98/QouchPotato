@@ -111,6 +111,30 @@ Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört si
 | POST    | `/api/v1/trailers/state`    | Der Launcher meldet, was läuft               |   –   |  –  |
 | POST    | `/api/v1/trailers/error`    | Der Launcher meldet eine defekte Datei       |   –   |  –  |
 
+## Zwischenspeicher
+
+| Methode | Pfad                                 | Zweck                                             | Handy | HA  |
+| ------- | ------------------------------------ | ------------------------------------------------- | :---: | :-: |
+| GET     | `/api/v1/cache`                      | Anzahl und Größe je Kategorie                     |   ✓   |  ✓  |
+| GET     | `/api/v1/cache/:category/items`      | Einträge einer Kategorie, seitenweise             |   –   |  –  |
+| POST    | `/api/v1/cache/:category/items/:key` | Eintrag löschen, neu laden oder dauerhaft sperren |   –   |  –  |
+| POST    | `/api/v1/cache/:category/clear`      | Kategorie leeren                                  |   –   |  –  |
+
+`:category` ist `trailers`, `jellyfin_images`, `other_images`, `immich_photos` oder `tools`. Die Liste nimmt `offset`,
+`limit` (höchstens 200), `search`, `sort` (`size`, `date`, `last_accessed`, jeweils absteigend) und `filter` (`all`,
+`failed`) an. Eine Aktion ist `{ "action": "delete" | "refresh" | "block" }`; was bei einem Eintrag geht, steht in
+seinem Feld `actions`.
+
+- `delete` löscht die Datei. Was noch gebraucht wird, wird später wieder geladen.
+- `refresh` lädt neu (`refreshed`: fertig, `refreshing`: läuft im Hintergrund).
+- `block` gibt es nur für Trailer: Der Titel bekommt in `trailers.overrides` „kein Trailer“ und wird nicht mehr
+  geladen. Rückgängig macht das `POST /api/v1/trailers/override` ohne `video`.
+- `tools` (`ffmpeg`, `yt-dlp`, `deno`, `mpv`) lassen sich nur neu laden, und nur die vom Daemon geladenen.
+
+Einträge, die nur Konten mit PIN gehören, fehlen in der Liste (`hidden` zählt sie) und lassen sich nicht einzeln
+ansprechen, außer `cache.show_protected_in_cache` ist eingeschaltet. Solange irgendein Konto eine PIN hat, gilt das
+auch für Jellyfin-Bilder und -Trailer unbekannter Herkunft. Übersicht und `clear` zählen und löschen alles.
+
 ## Fotos und Bildschirmschoner
 
 | Methode | Pfad                              | Zweck                                               | Handy | HA  |

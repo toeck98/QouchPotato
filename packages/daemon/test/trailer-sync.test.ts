@@ -285,6 +285,44 @@ describe("TrailerSync", () => {
     expect(Date.parse(item?.until ?? "")).toBeGreaterThan(Date.now());
   });
 
+  it("loads a deleted trailer again, but not one that was set to have none", async () => {
+    const t = await setup();
+    await waitFor(() => t.sync.cached()[0]?.titles.length === 1);
+    const [file] = t.sync.cached();
+    expect(file?.titles).toEqual([{ id: "jf:m0", name: "m0", provider: "jellyfin", profileIds: ["a"], wanted: true }]);
+
+    await t.sync.remove(file!.key);
+    t.sync.reload(["jf:m0"]);
+    await waitFor(() => t.loads.length === 2 && t.sync.cached().length === 1);
+
+    // What the cache menu does for "block".
+    t.env.settings.overrides = [{ title: "jf:m0", video: null }];
+    t.sync.dropped(["jf:m0"]);
+    await t.sync.remove(file!.key);
+    t.sync.refresh();
+    await t.settled();
+    expect(t.sync.cached()).toEqual([]);
+    expect(t.loads).toHaveLength(2);
+  });
+
+  it("lists failed titles in the cache and tries them again", async () => {
+    const t = await setup({ result: (_candidate, attempt) => (attempt === 1 ? "GONE" : 1) });
+    await waitFor(() => t.sync.cached().some((c) => c.error === "GONE"));
+    expect(t.sync.cached()).toMatchObject([{ key: "jf:m0", bytes: 0 }]);
+    // Right after the file is stored the title does not point to it yet: that is not a failure.
+    const commit = t.store.commit.bind(t.store);
+    const stored: unknown[] = [];
+    vi.spyOn(t.store, "commit").mockImplementation(async (...args) => {
+      const file = await commit(...args);
+      stored.push(...t.sync.cached());
+      return file;
+    });
+    t.sync.reload(["jf:m0"]);
+    await waitFor(() => t.sync.cached().some((c) => c.titles.length > 0 && c.bytes > 0));
+    expect(stored).toMatchObject([{ error: null, titles: [] }]);
+    expect(t.sync.cached()).toMatchObject([{ error: null }]);
+  });
+
   it("has an empty queue while trailers are off", async () => {
     const t = await setup({ settings: { enabled: false } });
     expect(t.sync.queue()).toMatchObject({ enabled: false, items: [] });

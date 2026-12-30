@@ -115,6 +115,28 @@ export class MpvProvider {
     return this.running;
   }
 
+  /** Only the daemon's own copy can be loaded again, or one that is missing. */
+  get reloadable(): boolean {
+    const found = this.locate();
+    return this.installer !== null && (found === null || found.source === "managed");
+  }
+
+  /** Loads the own copy again in the background; `false`: not {@link reloadable}. */
+  reload(): boolean {
+    const { installer } = this;
+    if (!installer || !this.reloadable || this.stopped.signal.aborted) return false;
+    this.running ??= installer
+      .reinstall("mpv", this.stopped.signal)
+      .catch((e: unknown) => {
+        this.options.log?.warn(`[tools] installing mpv failed: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      })
+      .finally(() => {
+        this.running = null;
+      });
+    return true;
+  }
+
   /** What to tell the viewer who wants to play something without mpv. Starts the download if that is possible. */
   missingMessage(): string {
     if (/[\\/]/.test(this.options.config.executable)) {

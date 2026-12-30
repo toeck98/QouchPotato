@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import {
+  type CatalogItem,
   type CatalogSection,
   type SystemState,
   TRAILER_QUEUE_LIMIT,
@@ -114,6 +115,41 @@ interface TrailerSyncEvents {
   /** Cards somebody asked for whose trailer can be played now. */
   ready: [itemIds: string[]];
 }
+
+/** A title as the cache menu shows it. */
+export interface CachedTrailerTitle {
+  id: string;
+  name: string | null;
+  provider: string;
+  profileIds: readonly string[] | null;
+  /** On the dashboard right now: only then is it loaded. */
+  wanted: boolean;
+}
+
+/** A trailer file, or a title whose download failed (`error`, no file; `key` is the title id then). */
+export interface CachedTrailer {
+  key: string;
+  /** `null`: no source was found. */
+  lane: TrailerLaneId | null;
+  /** Titles on the dashboard that use it. */
+  titles: readonly CachedTrailerTitle[];
+  bytes: number;
+  createdAt: number;
+  servedAt: number | null;
+  error: string | null;
+}
+
+const accountsOf = (items: readonly CatalogItem[]): Map<string, Set<string>> => {
+  const result = new Map<string, Set<string>>();
+  for (const item of items) {
+    const id = titleOf(item)?.id;
+    if (!id) continue;
+    const ids = result.get(id) ?? new Set();
+    for (const account of item.accounts ?? []) ids.add(account.id);
+    result.set(id, ids);
+  }
+  return result;
+};
 
 interface Job {
   wanted: WantedTrailer;
@@ -341,10 +377,113 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     const item = await this.options.catalog.getDetail(itemId).catch(() => null);
     const title = item && item.meta?.["trailers_enabled"] !== "false" ? titleOf(item) : null;
     if (!title) return null;
-    this.options.index.seen(title.id, title.provider);
+    const entry = this.options.index.seen(title.id, title.provider);
+    if (item) this.note(entry, title.name, accountsOf([item]).get(title.id));
     if (!this.wanted.has(title.id)) this.wanted.set(title.id, { title, priority: 3, items: [itemId] });
     this.byItem.set(itemId, title.id);
     return title.id;
+  }
+
+  private note(entry: TitleEntry, name: string, accounts: ReadonlySet<string> | undefined): void {
+    entry.name = name;
+    entry.profile_ids = [...(accounts ?? [])].sort();
+  }
+
+  // ---- cache menu --------------------------------------------------------------
+
+  /** The files, then the titles that could not be loaded. */
+  cached(): CachedTrailer[] {
+    if (!this.opened) return [];
+    const { store, index } = this.options;
+    const describe = (id: string, entry: TitleEntry): CachedTrailerTitle => ({
+      id,
+      name: entry.name ?? null,
+      provider: entry.provider,
+      profileIds: entry.profile_ids ?? null,
+      wanted: this.wanted.has(id),
+    });
+    const users = new Map<string, CachedTrailerTitle[]>();
+    for (const [id, entry] of index.titles) {
+      if (entry.key) users.set(entry.key, [...(users.get(entry.key) ?? []), describe(id, entry)]);
+    }
+    const files = [...store.entries()].map(
+      ([key, file]): CachedTrailer => ({
+        key,
+        lane: file.lane,
+        titles: users.get(key) ?? [],
+        bytes: file.bytes,
+        createdAt: file.created_at,
+        servedAt: file.last_served_at,
+        error: null,
+      }),
+    );
+    const failed: CachedTrailer[] = [];
+    const loading = new Set([...this.loading.values()].map((wanted) => wanted.title.id));
+    for (const id of new Set([...this.wanted.keys(), ...this.errors.keys()])) {
+      const entry = index.titles.get(id);
+      if (!entry || entry.key || loading.has(id) || this.choice(id)?.length === 0) continue;
+      const [next] = this.usable(id, entry);
+      // The file is there already; the title is only not linked to it yet.
+      if (next && this.fileOf(next)) continue;
+      const known = this.errors.get(id);
+      // As in the queue: something went wrong, or everything was looked at and nothing is left.
+      if (!known && (next || entry.resolve_at === 0)) continue;
+      const candidates = this.candidates(id, entry);
+      failed.push({
+        key: id,
+        lane: (next ?? candidates[0])?.lane ?? null,
+        titles: [describe(id, entry)],
+        bytes: 0,
+        createdAt: entry.last_seen,
+        servedAt: null,
+        error: known ?? (candidates.length === 0 ? "NOT_FOUND" : "FAILED"),
+      });
+    }
+    return [...files, ...failed];
+  }
+
+  /** Deletes a file; it is loaded again as long as it is wanted. `false`: in use. */
+  async remove(key: string): Promise<boolean> {
+    const { store, index } = this.options;
+    if (!(await store.delete(key))) return false;
+    for (const [id, entry] of index.titles) if (entry.key === key) this.updateKey(id, entry);
+    this.publish();
+    return true;
+  }
+
+  /** Loads the trailers of these titles next, with a fresh start after failures. */
+  reload(ids: readonly string[]): void {
+    const { index } = this.options;
+    for (const id of ids) {
+      const entry = index.titles.get(id);
+      if (!entry) continue;
+      for (const candidate of this.candidates(id, entry)) index.unblock(candidate);
+      Object.assign(entry, {
+        failures: 0,
+        retry_at: 0,
+        resolve_at: entry.candidates.length > 0 ? entry.resolve_at : 0,
+      });
+      this.errors.delete(id);
+      this.updateKey(id, entry);
+      this.focused.add(id);
+    }
+    index.changed();
+    this.pump();
+  }
+
+  /** These titles were just set to have no trailer: nothing of them is loaded any more. */
+  dropped(ids: readonly string[]): void {
+    for (const [lane, wanted] of this.loading) {
+      if (ids.includes(wanted.title.id)) this.jobs.get(lane)?.abort();
+    }
+    for (const id of ids) {
+      const entry = this.options.index.titles.get(id);
+      this.errors.delete(id);
+      this.focused.delete(id);
+      this.asked.delete(id);
+      if (entry) this.updateKey(id, entry);
+    }
+    this.publish();
   }
 
   pause(paused: boolean): void {
@@ -573,7 +712,14 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       stock: all ? [] : single,
     });
     if (this.stopped.signal.aborted) return;
-    for (const { title } of wanted) this.updateKey(title.id, this.options.index.seen(title.id, title.provider));
+    const accounts = accountsOf(
+      [home, ...sections, ...single].flatMap((response) => response.rows.flatMap((row) => row.items)),
+    );
+    for (const { title } of wanted) {
+      const entry = this.options.index.seen(title.id, title.provider);
+      this.note(entry, title.name, accounts.get(title.id));
+      this.updateKey(title.id, entry);
+    }
     this.wanted = new Map(wanted.map((w) => [w.title.id, w]));
     this.byItem = new Map(wanted.flatMap((w) => w.items.map((item) => [item, w.title.id])));
     this.options.index.prune(this.options.settings().retention_days * DAY_MS);

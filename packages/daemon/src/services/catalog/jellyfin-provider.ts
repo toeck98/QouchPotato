@@ -35,6 +35,7 @@ const IMAGE_REF = /^([A-Za-z0-9-]{1,64})~(Primary|Backdrop|Logo|Thumb)~([A-Za-z0
 const IMAGE_URL_BUCKET_S = 3600;
 const USER_IMAGE_WIDTH = 300;
 const RECOMMENDATION_TTL_MS = 30 * 60_000;
+const MAX_DESCRIBED_IMAGES = 20_000;
 export const PLAY_PENDING_MESSAGE = "Player integration arrives in next update";
 
 type ImageType = "Primary" | "Backdrop" | "Logo" | "Thumb";
@@ -153,6 +154,8 @@ export class JellyfinProvider implements CatalogProvider {
   private readonly now: () => number;
   /** Part of every image address after a reload: the browser must not answer from its own cache. */
   private imageVersion: string | null = null;
+  /** Image ref → title and the accounts that have it, for the cache menu. */
+  private readonly described = new Map<string, { title: string; owners: Set<string> }>();
 
   constructor(private readonly options: JellyfinProviderOptions) {
     this.now = options.now ?? Date.now;
@@ -288,6 +291,7 @@ export class JellyfinProvider implements CatalogProvider {
           return [];
         }
       },
+      describe: (ref) => this.describeImage(ref),
       resolve: async (ref) => {
         const user = USER_IMAGE_REF.exec(ref);
         if (user) return this.userImageTarget(user[1] as string, user[2] as string);
@@ -312,6 +316,28 @@ export class JellyfinProvider implements CatalogProvider {
   }
 
   // ---- internals -------------------------------------------------------------
+
+  private describeImage(ref: string): { title: string; profileIds: string[] } | null {
+    const userId = USER_IMAGE_REF.exec(ref)?.[1];
+    if (userId) {
+      const account = this.options.accounts.accounts().find((a) => a.user_id === userId);
+      return account ? { title: account.name, profileIds: [account.id] } : null;
+    }
+    const known = this.described.get(ref);
+    return known ? { title: known.title, profileIds: [...known.owners] } : null;
+  }
+
+  private noteImage(ref: string, item: JellyfinItem, owners: readonly JellyfinCredentials[]): void {
+    const title = (item.Type === "Episode" ? item.SeriesName : undefined) ?? item.Name ?? "";
+    const known = this.described.get(ref) ?? { title, owners: new Set<string>() };
+    for (const { account } of owners) known.owners.add(account.id);
+    this.described.delete(ref);
+    this.described.set(ref, known);
+    for (const oldest of this.described.keys()) {
+      if (this.described.size <= MAX_DESCRIBED_IMAGES) break;
+      this.described.delete(oldest);
+    }
+  }
 
   /** `/UserImage` (Jellyfin 10.9+), else the older `/Users/{id}/Images/Primary`; only for connected users. */
   private async userImageTarget(userId: string, tag: string): Promise<ImageProviderTarget | null> {
@@ -513,9 +539,16 @@ export class JellyfinProvider implements CatalogProvider {
     return results.filter((r) => r !== null);
   }
 
-  private image(itemId: string, type: ImageType, tag: string | undefined, hashes: JellyfinItem): CatalogImage | null {
+  private image(
+    itemId: string,
+    type: ImageType,
+    tag: string | undefined,
+    hashes: JellyfinItem,
+    owners: readonly JellyfinCredentials[],
+  ): CatalogImage | null {
     const ref = `${itemId}~${type}~${tag ?? ""}`;
     if (!tag || !IMAGE_REF.test(ref)) return null;
+    this.noteImage(ref, hashes, owners);
     const { signer } = this.options;
     // Expiry aligned to a bucket: unchanged content keeps its URL (and the catalog its ETag).
     const now = signer.nowSec();
@@ -539,19 +572,20 @@ export class JellyfinProvider implements CatalogProvider {
   }
 
   /** Episodes borrow backdrop, logo and poster from their series. */
-  private images(item: JellyfinItem): CatalogItem["images"] {
+  private images(item: JellyfinItem, owners: readonly JellyfinCredentials[]): CatalogItem["images"] {
     const id = item.Id;
+    const image = (itemId: string, type: ImageType, tag: string | undefined): CatalogImage | null =>
+      this.image(itemId, type, tag, item, owners);
     const backdrop =
-      this.image(id, "Backdrop", item.BackdropImageTags?.[0], item) ??
-      this.image(item.ParentBackdropItemId ?? "", "Backdrop", item.ParentBackdropImageTags?.[0], item);
+      image(id, "Backdrop", item.BackdropImageTags?.[0]) ??
+      image(item.ParentBackdropItemId ?? "", "Backdrop", item.ParentBackdropImageTags?.[0]);
     const logo =
-      this.image(id, "Logo", item.ImageTags?.["Logo"], item) ??
-      this.image(item.ParentLogoItemId ?? "", "Logo", item.ParentLogoImageTag, item);
-    const primary = this.image(id, "Primary", item.ImageTags?.["Primary"], item);
+      image(id, "Logo", item.ImageTags?.["Logo"]) ??
+      image(item.ParentLogoItemId ?? "", "Logo", item.ParentLogoImageTag);
+    const primary = image(id, "Primary", item.ImageTags?.["Primary"]);
     const episode = item.Type === "Episode";
-    const poster =
-      (episode ? this.image(item.SeriesId ?? "", "Primary", item.SeriesPrimaryImageTag, item) : null) ?? primary;
-    const thumb = (episode ? primary : this.image(id, "Thumb", item.ImageTags?.["Thumb"], item)) ?? backdrop;
+    const poster = (episode ? image(item.SeriesId ?? "", "Primary", item.SeriesPrimaryImageTag) : null) ?? primary;
+    const thumb = (episode ? primary : image(id, "Thumb", item.ImageTags?.["Thumb"])) ?? backdrop;
     return {
       ...(backdrop ? { backdrop } : {}),
       ...(logo ? { logo } : {}),
@@ -587,7 +621,7 @@ export class JellyfinProvider implements CatalogProvider {
       ...(progress > 0 ? { progress_pct: progress } : {}),
       badges: mediaBadges(item),
       ...(item.Overview ? { overview: truncate(item.Overview, 20_000) } : {}),
-      images: this.images(item),
+      images: this.images(item, owners),
       actions: progress > 0 ? ["resume", "restart", "details"] : ["play", "details"],
       accounts: owners.map((owner) => this.badgeOf(owner)),
       // E36: no trailers only if every account of the card turned them off.

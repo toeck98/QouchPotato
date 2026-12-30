@@ -201,6 +201,18 @@ describe("ToolInstaller", () => {
     expect(installed("ffprobe")).toBe("ffprobe 1");
   });
 
+  it("loads one archive again on request and keeps the old files if that fails", async () => {
+    const t = setup();
+    const installer = t.make();
+    await t.ensure(installer);
+    t.urls.length = 0;
+    expect(await installer.reinstall("ffmpeg", new AbortController().signal)).toBe(true);
+    expect(t.urls).toEqual(["https://github.com/f/ffmpeg.zip", REDIRECT]);
+    t.files.set(REDIRECT, Buffer.alloc(archive.length));
+    expect(await installer.reinstall("ffprobe", new AbortController().signal)).toBe(false);
+    expect([installed("ffmpeg"), installed("ffprobe")]).toEqual(["ffmpeg 1", "ffprobe 1"]);
+  });
+
   it("does not install a wrong download, but the others", async () => {
     const t = setup();
     t.files.set(REDIRECT, Buffer.alloc(archive.length));

@@ -178,6 +178,11 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/trailers/sync": "trailers",
   "GET /api/v1/trailers/queue": "trailers",
   "POST /api/v1/images/reload": "settings.write",
+  // The overview has sizes only; the entries name what was watched, so they stay with the TV.
+  "GET /api/v1/cache": "settings.read",
+  "GET /api/v1/cache/:category/items": "settings.write",
+  "POST /api/v1/cache/:category/items/:key": "settings.write",
+  "POST /api/v1/cache/:category/clear": "settings.write",
   "GET /api/v1/immich/status": "photos",
   "GET /api/v1/immich/albums": "photos",
   "POST /api/v1/immich/selection": "photos",

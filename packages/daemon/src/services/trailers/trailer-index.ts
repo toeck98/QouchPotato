@@ -20,6 +20,10 @@ export type StoredCandidate = z.output<typeof candidateSchema>;
 const titleSchema = z.object({
   provider: z.string(),
   last_seen: z.number(),
+  /** For the cache menu. */
+  name: z.string().optional(),
+  /** Jellyfin accounts whose cards had this title. */
+  profile_ids: z.array(z.string()).optional(),
   /** Best first. */
   candidates: z.array(candidateSchema),
   /** Look for videos again after this time, 0 = never looked. */

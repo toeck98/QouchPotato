@@ -98,8 +98,15 @@ export class PhotoLibrary {
 
   constructor(private readonly options: PhotoLibraryOptions) {
     this.client = new ImmichClient(options.fetch ?? (() => Promise.reject(new Error("offline"))));
-    this.cache = options.cacheDir ? new DiskImageCache(options.cacheDir, { maxBytes: MAX_CACHE_BYTES }) : null;
+    this.cache = options.cacheDir
+      ? new DiskImageCache(options.cacheDir, { maxBytes: MAX_CACHE_BYTES, category: "immich_photos" })
+      : null;
     this.now = options.now ?? Date.now;
+  }
+
+  /** The disk cache of the photos, `null` without one. */
+  get imageCache(): DiskImageCache | null {
+    return this.cache;
   }
 
   /** After the settings were loaded. */
@@ -407,6 +414,15 @@ export class PhotoLibrary {
       allowedHosts: () => (this.connection ? [new URL(this.connection.baseUrl).hostname.replace(/^\[|\]$/g, "")] : []),
       cache: this.cache ?? false,
       accepts: (ref) => allowed(ref) !== null,
+      describe: (ref) => {
+        const id = IMAGE_REF.exec(ref)?.[1] ?? "";
+        let photo = this.photos.get(id);
+        for (const { photos, ids } of this.browsed.values()) {
+          if (!photo && ids.has(id)) photo = photos.find((p) => p.id === id);
+        }
+        const parts = [photo?.album, photo?.city, photo?.takenAt?.slice(0, 10)].filter(Boolean);
+        return parts.length > 0 ? { title: parts.join(" · ") } : null;
+      },
       resolve: (ref) => {
         const match = allowed(ref);
         if (!match || !this.connection) return null;
