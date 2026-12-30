@@ -3,6 +3,7 @@ import { capabilitiesResponseSchema } from "./capabilities.js";
 import { catalogItemDetailSchema, catalogResponseSchema } from "./catalog.js";
 import { PROTOCOL_VERSION } from "./constants.js";
 import { diagnosticsResponseSchema } from "./diagnostics.js";
+import { downloadsResponseSchema } from "./downloads.js";
 import { settingsSchema } from "./settings.js";
 import { daemonStateSchema, systemStateSchema } from "./state.js";
 import { updateStatusSchema } from "./updates.js";
@@ -32,6 +33,7 @@ export const JSON_SCHEMA_ENTRIES: Readonly<Record<string, SchemaEntry>> = Object
   "catalog-response": { schema: catalogResponseSchema, title: "GET /api/v1/catalog/:section", io: "input" },
   settings: { schema: settingsSchema, title: "QouchPotato runtime settings", io: "output" },
   "diagnostics-response": { schema: diagnosticsResponseSchema, title: "GET /api/v1/diagnostics", io: "input" },
+  "downloads-response": { schema: downloadsResponseSchema, title: "GET /api/v1/downloads", io: "input" },
   "update-status": { schema: updateStatusSchema, title: "Self-update status (state.updates)", io: "input" },
   "ws-client-message": { schema: clientMessageSchema, title: "WebSocket client → daemon message", io: "input" },
   "ws-server-message": { schema: serverMessageSchema, title: "WebSocket daemon → client message", io: "input" },

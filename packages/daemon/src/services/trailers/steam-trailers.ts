@@ -1,6 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import type { ToolRunner } from "../../platform/tool-runner.js";
+import { ffmpegProgress } from "../download-progress.js";
 import type { JsonClient } from "../metadata/json-client.js";
 import { looksLikeTrailer } from "../metadata/trailer-candidates.js";
 import { errorLine, type MediaJob, runTool } from "./trailer-media.js";
@@ -59,13 +60,19 @@ export async function findSteamTrailers(
 export async function fetchSteamTrailer(url: string, job: MediaJob, tools: ToolRunner): Promise<string> {
   if (!isSteamVideoUrl(url)) throw new TrailerError("FAILED", "not a Steam video");
   const file = path.join(job.dir, "source.mkv");
-  const args = ["-hide_banner", "-nostdin", "-nostats", "-y", "-v", "error"];
+  // `info` for the length of the video, `level` to tell those lines from the errors.
+  const args = ["-hide_banner", "-nostdin", "-nostats", "-y", "-v", "level+info", "-progress", "pipe:1"];
   // The playlist must not lead to local files.
   args.push("-protocol_whitelist", "https,tls,tcp,crypto", "-format_whitelist", "hls,mov,mpegts");
   args.push("-rw_timeout", "20000000", "-i", url);
   args.push("-map", "0:V:0", "-map", "0:a:0?", "-c", "copy", "-fs", String(MAX_TRAILER_BYTES), file);
-  const { code, stderr } = await runTool(tools, "ffmpeg", args, TIMEOUT_MS, job);
+  const progress = job.onProgress ? ffmpegProgress(job.onProgress) : undefined;
+  const { code, stderr: output } = await runTool(tools, "ffmpeg", args, TIMEOUT_MS, job, progress);
   if (code === 0) return file;
+  const stderr = output
+    .split("\n")
+    .filter((line) => !/\[(?:info|warning|verbose|debug)\]/.test(line))
+    .join("\n");
   throw new TrailerError(
     /404|403|410/.test(stderr) ? "GONE" : "NETWORK",
     `ffmpeg ended with code ${code}: ${errorLine(stderr)}`,

@@ -131,6 +131,22 @@ export const trailerQueueResponseSchema = z.object({
 });
 export type TrailerQueueResponse = z.output<typeof trailerQueueResponseSchema>;
 
+/** German texts for the codes of failed trailer downloads (`TrailerQueueItem.error`, `DownloadJob.error`). */
+export const TRAILER_ERROR_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  BOT_CHECK: "YouTube verlangt eine Bestätigung",
+  RATE_LIMIT: "zu viele Anfragen",
+  NETWORK: "Netzwerkproblem",
+  TOOL_MISSING: "ein Werkzeug fehlt",
+  TOOL_OUTDATED: "yt-dlp ist veraltet",
+  FAILED: "Fehler beim Verarbeiten (Details im Protokoll)",
+  NOT_FOUND: "kein Trailer gefunden",
+  GONE: "Video nicht mehr verfügbar",
+  AGE_GATE: "Video hat eine Altersbeschränkung",
+  GEO: "Video ist hier gesperrt",
+  UNSUITABLE: "Video ist ungeeignet",
+  ENCODE_LATER: "wartet auf Umwandlung",
+});
+
 /** `POST /api/v1/images/reload`: empties the image cache and renews the catalog. */
 export const imageReloadResponseSchema = z.object({ ok: z.literal(true), removed: z.number().int().min(0) });
 export type ImageReloadResponse = z.output<typeof imageReloadResponseSchema>;

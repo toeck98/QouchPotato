@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import path from "node:path";
 import { type AppInstallStatus, INSTALLABLE_APPS, type InstallableApp } from "@qouchpotato/protocol";
+import type { DownloadRef, DownloadRegistry } from "./downloads.js";
 import { WindowsPearApp } from "./music/pear-app.js";
 
 /**
@@ -120,8 +121,16 @@ export interface WingetAppInstallerOptions {
   run?: WingetRunner;
   detect?: AppDetector;
   now?: () => number;
+  /** Where installations are listed; winget tells nothing about how far it is. */
+  downloads?: DownloadRegistry;
   log?: { info(message: string): void; warn(message: string): void };
 }
+
+const downloadRef = (id: InstallableApp): DownloadRef => ({
+  id: `winget:${id}`,
+  kind: "winget",
+  title: APP_CATALOG[id].label,
+});
 
 export class WingetAppInstaller implements AppInstaller {
   private readonly run: WingetRunner;
@@ -154,9 +163,16 @@ export class WingetAppInstaller implements AppInstaller {
     if (this.installing === null) {
       this.installing = id;
       this.errors.delete(id);
+      const state = { status: "downloading" as const, progressPct: null };
+      this.options.downloads?.set(downloadRef(id), state, () => this.retry(id));
       void this.execute(id);
     }
     return { ...current, state: "installing", error: null };
+  }
+
+  private async retry(id: InstallableApp): Promise<void> {
+    const { state } = await this.install(id);
+    if (state === "installed") this.options.downloads?.set(downloadRef(id), { status: "completed" });
   }
 
   private async execute(id: InstallableApp): Promise<void> {
@@ -179,13 +195,16 @@ export class WingetAppInstaller implements AppInstaller {
       if (code === 0 || (code !== null && ALREADY_INSTALLED.has(code >>> 0))) {
         this.listed.set(id, { at: this.now(), installed: true });
         this.options.log?.info(`[apps] ${wingetId} installed`);
+        this.options.downloads?.set(downloadRef(id), { status: "completed" });
       } else {
         this.listed.delete(id);
         this.errors.set(id, failureText(code));
+        this.options.downloads?.set(downloadRef(id), { status: "failed", error: failureText(code) });
         this.options.log?.warn(`[apps] ${wingetId} failed with exit code ${code}`);
       }
     } catch {
       this.errors.set(id, failureText(null));
+      this.options.downloads?.set(downloadRef(id), { status: "failed", error: failureText(null) });
     } finally {
       this.installing = null;
     }
@@ -201,6 +220,10 @@ export class WingetAppInstaller implements AppInstaller {
     if (this.installing === id) return { ...base, state: "installing" };
     if (this.detect(id) || (winget && (await this.isListed(id)))) {
       this.errors.delete(id);
+      // Installed by hand after a failure.
+      if (this.options.downloads?.get(`winget:${id}`)?.status === "failed") {
+        this.options.downloads.set(downloadRef(id), { status: "completed" });
+      }
       return { ...base, state: "installed" };
     }
     const error = this.errors.get(id);

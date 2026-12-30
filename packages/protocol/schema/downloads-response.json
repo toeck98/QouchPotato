@@ -1,0 +1,119 @@
+{
+  "$id": "https://qouchpotato.local/schema/v2/downloads-response.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "jobs": {
+      "items": {
+        "properties": {
+          "bytesDownloaded": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bytesTotal": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "trailer_youtube",
+              "trailer_jellyfin",
+              "trailer_steam",
+              "tool",
+              "winget",
+              "app_update"
+            ],
+            "type": "string"
+          },
+          "progressPct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "downloading",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "status",
+          "progressPct",
+          "bytesDownloaded",
+          "bytesTotal",
+          "error",
+          "retryable",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "ok": {
+      "const": true,
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "ok",
+    "jobs"
+  ],
+  "title": "GET /api/v1/downloads",
+  "type": "object"
+}

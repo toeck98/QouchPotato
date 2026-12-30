@@ -22,7 +22,7 @@ async function renderPage(initialTab: SettingsTab = "display") {
   await settle();
 }
 
-async function press(name: string) {
+async function press(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
   await settle();
 }
@@ -292,6 +292,72 @@ describe("SettingsPage: trailer queue and images", () => {
     daemon.queue = { ...daemon.queue, counts: { running: 0, queued: 0, waiting: 0, failed: 0 }, items: [] };
     await press("Aktualisieren");
     expect(queue.getByText("Die Warteschlange ist leer.")).toBeInTheDocument();
+  });
+
+  it("shows progress bars and repeats a failed download", async () => {
+    install();
+    const base = globalThis.fetch;
+    const job = { bytesDownloaded: null, bytesTotal: null, updatedAt: "2026-12-30T10:00:00Z" };
+    const jobs = [
+      {
+        ...job,
+        id: "trailer:jf:1",
+        kind: "trailer_youtube",
+        title: "Dark",
+        status: "downloading",
+        progressPct: 42,
+        error: null,
+        retryable: false,
+      },
+      {
+        ...job,
+        id: "trailer:jf:2",
+        kind: "trailer_youtube",
+        title: "Lost",
+        status: "failed",
+        progressPct: null,
+        error: "Netzwerkproblem",
+        retryable: true,
+      },
+      {
+        ...job,
+        id: "tool:deno",
+        kind: "tool",
+        title: "deno",
+        status: "failed",
+        progressPct: null,
+        error: "HTTP 404",
+        retryable: true,
+      },
+    ];
+    const retried: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        const json = (body: unknown) =>
+          new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+        if (path === "/api/v1/downloads") return json({ ok: true, jobs });
+        const id = /^\/api\/v1\/downloads\/([^/]+)\/retry$/.exec(path)?.[1];
+        if (id) {
+          retried.push(decodeURIComponent(id));
+          return json({
+            ok: true,
+            job: { ...jobs[2], status: "queued", error: null, retryable: false, updatedAt: "2026-12-30T10:00:01Z" },
+          });
+        }
+        return base(input, init);
+      }),
+    );
+    await renderPage("trailers");
+    expect(screen.getByRole("progressbar", { name: "Fortschritt Dark (Staffel 2)" })).toHaveAttribute(
+      "aria-valuenow",
+      "42",
+    );
+    await press(/^Fehlgeschlagen.*Lost.*Wiederholen$/);
+    await press(/^deno.*Wiederholen$/);
+    expect(retried).toEqual(["trailer:jf:2", "tool:deno"]);
+    expect(screen.getByRole("button", { name: /^deno.*Eingereiht$/ })).toBeInTheDocument();
   });
 
   it("reloads the images and says how it went", async () => {

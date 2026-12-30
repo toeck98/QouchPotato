@@ -37,6 +37,7 @@ import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
+import { DownloadList } from "./DownloadProgress";
 import { TrailerQueue } from "./TrailerQueue";
 import { TwitchSettings } from "./TwitchSettings";
 import { SystemContent } from "./SystemPage";
@@ -246,6 +247,7 @@ function TrailerSettings({
       {trailers.enabled && (
         <>
           {state && <TrailerDownloads client={client} state={state} />}
+          <DownloadList client={client} kinds={["tool"]} name="SET_TOOLS" />
           <SettingRow
             title="Tempo"
             description="YouTube-Downloads pro Stunde/Tag: Schonend 60/300, Normal 120/600, Schnell 200/1000. Lehnt YouTube ab, gilt wieder „Schonend“."

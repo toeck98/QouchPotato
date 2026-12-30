@@ -11,6 +11,7 @@ import type { WinHelperClient } from "../../platform/win-helper-client.js";
 import type { StateStore } from "../../state/state-store.js";
 import type { ActivityTracker } from "../activity-tracker.js";
 import type { CatalogService } from "../catalog/catalog-service.js";
+import type { DownloadRegistry } from "../downloads.js";
 import type { JellyfinIntegration } from "../catalog/jellyfin-integration.js";
 import { JsonClient } from "../metadata/json-client.js";
 import { MetadataService } from "../metadata/metadata-service.js";
@@ -42,6 +43,8 @@ export interface TrailerIntegrationOptions {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
+  /** Where trailers and tools report their downloads. */
+  downloads?: DownloadRegistry;
   log?: { info(message: string): void; warn(message: string): void };
 }
 
@@ -113,6 +116,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
           fetch: fetchImpl,
           updateYtDlp: config.tools.update_yt_dlp,
           onYtDlpUpdated: () => sync.ytDlpUpdated(),
+          ...(options.downloads ? { downloads: options.downloads, retry: () => sync.retryTools() } : {}),
           ...logging,
         })
       : null;
@@ -140,6 +144,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
     }),
     pipeline,
     store,
+    ...(options.downloads ? { downloads: options.downloads } : {}),
     slowDown: () => settings.patch({ trailers: { pace: "gentle" } }, { flush: true }),
     index: new TrailerIndex({
       file: path.join(dirs.trailers, "titles.json"),

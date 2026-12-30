@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { MpvStatus } from "@qouchpotato/protocol";
 import type { MpvConfig } from "../config/index.js";
+import type { DownloadRegistry } from "./downloads.js";
 import { ToolInstaller } from "./trailers/tool-installer.js";
 import { type LockedDownload, MPV_LOCK } from "./trailers/tools-lock.js";
 
@@ -27,6 +28,8 @@ export interface MpvProviderOptions {
   fetch?: typeof fetch;
   lock?: readonly LockedDownload[];
   exists?: (file: string) => boolean;
+  /** Where the download is listed with its progress. */
+  downloads?: DownloadRegistry;
   log?: { info(message: string): void; warn(message: string): void };
 }
 
@@ -60,6 +63,7 @@ export class MpvProvider {
           lock: options.lock ?? MPV_LOCK,
           updateYtDlp: false,
           ...(options.fetch ? { fetch: options.fetch } : {}),
+          ...(options.downloads ? { downloads: options.downloads, retry: () => this.retry() } : {}),
           ...(options.log ? { log: options.log } : {}),
         })
       : null;
@@ -113,6 +117,12 @@ export class MpvProvider {
         this.running = null;
       });
     return this.running;
+  }
+
+  private retry(): void {
+    // Installed by hand since the failure: nothing to load any more.
+    if (!this.locate()) void this.install();
+    else this.options.downloads?.set({ id: "tool:mpv", kind: "tool", title: "mpv" }, { status: "completed" });
   }
 
   /** What to tell the viewer who wants to play something without mpv. Starts the download if that is possible. */

@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import {
   type CatalogSection,
   type SystemState,
+  TRAILER_ERROR_LABELS,
   TRAILER_PACE_LIMITS,
   TRAILER_QUEUE_LIMIT,
   TRAILER_QUEUE_STATUSES,
@@ -12,14 +13,16 @@ import {
   type TrailerSettings,
   type TrailerStatus,
   type TrailerSyncState,
+  trailerDownloadId,
 } from "@qouchpotato/protocol";
 import type { TrailersConfig } from "../../config/schema.js";
 import type { CatalogService } from "../catalog/catalog-service.js";
+import { DownloadError, type DownloadRef, type DownloadRegistry } from "../downloads.js";
 import type { StoredCandidate, TitleEntry, TrailerIndex } from "./trailer-index.js";
 import { type LaneLimits, TrailerLane } from "./trailer-lane.js";
 import type { TrailerPipeline } from "./trailer-pipeline.js";
 import { planTrailers, type TrailerPriority, type WantedTrailer } from "./trailer-plan.js";
-import { type TrailerResolver, titleOf } from "./trailer-resolver.js";
+import { type TrailerResolver, type TrailerTitle, titleOf } from "./trailer-resolver.js";
 import type { TrailerStore } from "./trailer-store.js";
 import { TRAILER_LANES, TrailerError, type TrailerErrorCode, type TrailerLaneId } from "./trailer-types.js";
 
@@ -101,6 +104,8 @@ export interface TrailerSyncOptions {
   toolError?: () => string | null;
   /** Sets the pace of the settings to `gentle`, after YouTube rejected a download. */
   slowDown?: () => Promise<unknown>;
+  /** Where the downloads are listed with their progress; absent: nowhere. */
+  downloads?: DownloadRegistry;
   /** Runs before every comparison, e.g. to look at the display. */
   prepare?: () => Promise<void>;
   /** Nobody is there: TV off or no input for a while. */
@@ -123,6 +128,17 @@ interface Job {
   entry: TitleEntry;
   candidate: StoredCandidate;
 }
+
+/** The ids of {@link trailerDownloadId} start with it. */
+const DOWNLOADS = trailerDownloadId("");
+
+const downloadRef = (lane: TrailerLaneId, { id, name, season }: TrailerTitle): DownloadRef => ({
+  id: trailerDownloadId(id),
+  kind: `trailer_${lane}`,
+  title: season ? `${name} (Staffel ${season})` : name,
+});
+
+const notRetryable = (reason: string): DownloadError => new DownloadError("not_retryable", reason);
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -167,6 +183,8 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private readonly running = new Set<Promise<void>>();
   private readonly stopped = new AbortController();
   private toolsAbort: AbortController | null = null;
+  /** Somebody asked for another attempt while one was running. */
+  private toolsRetry = false;
   private toolsDueAt = 0;
   private toolsReady: boolean;
   /** `true` once every tool was there; `false` after an attempt that did not get all of them. */
@@ -289,11 +307,13 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     return (entry.resolve_at > this.now() || this.choice(id) !== null) && !this.missing(id, entry);
   }
 
-  /** Loads the trailer of a card next. */
-  private prefer(id: string, itemId: string): void {
+  /** Loads the trailer of a title next. `itemId`: the card that waits for it. */
+  private prefer(id: string, itemId?: string): void {
     this.current = id;
-    const waiting = this.asked.get(id) ?? new Set();
-    this.asked.set(id, waiting.add(itemId));
+    if (itemId !== undefined) {
+      const waiting = this.asked.get(id) ?? new Set();
+      this.asked.set(id, waiting.add(itemId));
+    }
     this.focused.delete(id);
     this.focused.add(id);
     // Scrolling through a row must not turn everything into the most important one.
@@ -303,6 +323,42 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       this.asked.delete(old);
     }
     this.pump();
+  }
+
+  /**
+   * Somebody wants another attempt for a failed title: blocks and waits are forgotten. The limits of the sources stay,
+   * so it may wait in the queue.
+   */
+  retryDownload(id: string): void {
+    const entry = this.options.index.titles.get(id);
+    if (!this.enabled || !this.opened) throw notRetryable("Trailer sind ausgeschaltet.");
+    if (!entry || !this.wanted.has(id)) throw notRetryable("Für diesen Titel werden keine Trailer mehr geladen.");
+    for (const candidate of this.candidates(id, entry)) this.options.index.unblock(candidate);
+    Object.assign(entry, { failures: 0, retry_at: 0 });
+    this.errors.delete(id);
+    this.laterTitles.delete(id);
+    this.updateKey(id, entry);
+    const lane = this.missing(id, entry)?.lane;
+    if (lane) {
+      this.networkFailures.delete(lane);
+      // A missing or old tool may have been repaired since.
+      const { reason } = this.lanes[lane].status();
+      if (reason === "TOOL_MISSING" || reason === "TOOL_OUTDATED") {
+        this.lanes[lane].reset();
+        this.saveLane(lane);
+      }
+    } else if (!entry.key) entry.resolve_at = 0;
+    this.options.index.changed();
+    this.prefer(id);
+  }
+
+  /** Another attempt to install the tools, now instead of in half an hour. */
+  retryTools(): void {
+    if (!this.options.tools || !this.enabled) throw notRetryable("Trailer sind ausgeschaltet.");
+    this.toolsDueAt = 0;
+    if (this.toolsAbort) this.toolsRetry = true;
+    // A pause (e.g. a game) still counts: then it starts when that is over.
+    else if (!this.reasons().some((r) => r !== "vpn")) this.track(this.updateTools());
   }
 
   /** Which trailer a card has, without loading anything; `null`: its accounts do not want trailers. */
@@ -331,6 +387,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     for (const candidate of this.choice(id) ?? []) this.options.index.unblock(candidate);
     Object.assign(entry, { failures: 0, retry_at: 0, bytes: 0 });
     this.errors.delete(id);
+    this.options.downloads?.remove(trailerDownloadId(id));
     this.updateKey(id, entry);
     this.options.index.changed();
     if (!entry.key && !this.hopeless(id, entry)) this.prefer(id, itemId);
@@ -344,6 +401,9 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     for (const job of this.jobs.values()) job.abort();
     for (const key of [...store.entries().keys()]) await store.delete(key);
     for (const [id, entry] of index.titles) this.updateKey(id, entry);
+    for (const { id, status } of this.options.downloads?.list() ?? []) {
+      if (id.startsWith(DOWNLOADS) && status !== "downloading") this.options.downloads?.remove(id);
+    }
     this.pump();
   }
 
@@ -358,7 +418,11 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       }
     }
     await store.delete(key);
-    for (const [id, entry] of index.titles) if (entry.key === key) this.updateKey(id, entry);
+    for (const [id, entry] of index.titles) {
+      if (entry.key !== key) continue;
+      this.options.downloads?.remove(trailerDownloadId(id));
+      this.updateKey(id, entry);
+    }
     this.pump();
   }
 
@@ -884,6 +948,10 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     }
     // Without a complete set the lanes find out themselves what still works.
     if (ok || !abort.signal.aborted) this.toolsReady = true;
+    if (this.toolsRetry && !this.stopped.signal.aborted && this.enabled) {
+      this.toolsRetry = false;
+      this.retryTools();
+    }
     this.pump();
   }
 
@@ -925,8 +993,14 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     const onContact = (): void => {
       contacted = true;
     };
+    const { downloads } = this.options;
+    const ref = downloadRef(lane, wanted.title);
+    const unknown = { progressPct: null, bytesDownloaded: null, bytesTotal: null };
+    downloads?.set(ref, { status: "downloading", ...unknown }, () => this.retryDownload(id));
     try {
-      const { file } = await pipeline.load(resolver.prepare(candidate, wanted.title), abort.signal, onContact);
+      const prepared = resolver.prepare(candidate, wanted.title);
+      const { file } = await pipeline.load(prepared, abort.signal, onContact, (p) => downloads?.progress(ref.id, p));
+      downloads?.set(ref, { status: "completed" });
       Object.assign(entry, { bytes: file.bytes, failures: 0, retry_at: 0 });
       this.lastError = null;
       this.laterTitles.delete(id);
@@ -939,6 +1013,10 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
         this.options.log?.warn(`[trailers] ${lane} download failed (${code}): ${errMsg(e)}`);
       }
       this.failed(id, entry, candidate, code);
+      if (code === "ABORTED") downloads?.set(ref, { status: "cancelled" });
+      // Not a failure: it is converted when nobody is watching.
+      else if (code === "ENCODE_LATER") downloads?.set(ref, { status: "queued" });
+      else downloads?.set(ref, { status: "failed", error: TRAILER_ERROR_LABELS[code] ?? code });
     } finally {
       this.jobs.delete(lane);
       this.loading.delete(lane);
@@ -1033,6 +1111,35 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       const status = this.status();
       this.logWait(status);
       this.options.state.setTrailers(status);
+      this.syncDownloads();
     }, this.timings.publishMs).unref();
+  }
+
+  /**
+   * Keeps the list of downloads in step with the queue: entries of titles that are done or no longer wanted go, and
+   * titles that failed before a restart can be repeated as well.
+   */
+  private syncDownloads(): void {
+    const { downloads, index } = this.options;
+    if (!downloads || !this.opened) return;
+    for (const job of downloads.list()) {
+      if (!job.id.startsWith(DOWNLOADS) || job.status === "downloading" || job.status === "completed") continue;
+      const id = job.id.slice(DOWNLOADS.length);
+      const gone = !this.enabled || !this.wanted.has(id) || this.choice(id)?.length === 0;
+      const entry = index.titles.get(id);
+      // Waiting although the sources were asked and offer nothing to load: it would wait forever.
+      const empty = job.status === "queued" && entry && entry.resolve_at !== 0 && !this.missing(id, entry);
+      if (gone || entry?.key || empty) downloads.remove(job.id);
+    }
+    if (!this.enabled) return;
+    for (const { title } of this.wanted.values()) {
+      const entry = index.titles.get(title.id);
+      if (!entry || entry.key || entry.resolve_at === 0 || downloads.get(trailerDownloadId(title.id))) continue;
+      const blocked = this.candidates(title.id, entry).find((c) => index.isBlocked(c));
+      if (!blocked || this.missing(title.id, entry)) continue;
+      const code = this.errors.get(title.id) ?? "FAILED";
+      const state = { status: "failed" as const, error: TRAILER_ERROR_LABELS[code] ?? code };
+      downloads.set(downloadRef(blocked.lane, title), state, () => this.retryDownload(title.id));
+    }
   }
 }

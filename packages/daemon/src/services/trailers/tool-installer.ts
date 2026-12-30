@@ -9,6 +9,7 @@ import { atomicWriteFile } from "../../core/atomic-write.js";
 import { verifyDetachedSignature } from "../../core/openpgp.js";
 import { extractZipEntry } from "../../core/zip.js";
 import type { ToolName } from "../../platform/tool-runner.js";
+import type { DownloadRef, DownloadRegistry, DownloadRetry } from "../downloads.js";
 import { type LockedDownload, TOOLS_LOCK, YT_DLP_SIGNING_KEY } from "./tools-lock.js";
 
 /**
@@ -52,6 +53,10 @@ export interface ToolInstallerOptions {
   updateYtDlp: boolean;
   /** yt-dlp was replaced: failures of the old one do not count any more. */
   onYtDlpUpdated?: () => void;
+  /** Where downloads are listed with their progress. */
+  downloads?: DownloadRegistry;
+  /** Starts another attempt after a failure. */
+  retry?: DownloadRetry;
   now?: () => number;
   log?: { info(message: string): void; warn(message: string): void };
 }
@@ -61,6 +66,8 @@ export interface ToolStatus {
   /** Why it could not be installed or updated. */
   error: string | null;
 }
+
+type Report = (bytesDownloaded: number, bytesTotal: number | null) => void;
 
 export class ToolInstaller {
   private state: State | null = null;
@@ -103,13 +110,20 @@ export class ToolInstaller {
       const tools = Object.keys(entry.tools) as ToolName[];
       if (await this.isInstalled(state, entry, tools)) {
         for (const tool of tools) this.errors.delete(tool);
+        const id = `tool:${tools[0]}`;
+        // A failed look for a newer yt-dlp is only over once a later look worked.
+        const looks = tools[0] === "yt-dlp" && this.options.updateYtDlp;
+        const status = this.options.downloads?.get(id)?.status;
+        if ((status === "failed" || status === "queued") && !looks) this.options.downloads?.remove(id);
         continue;
       }
-      if (!(await this.attempt(tools, signal, () => this.install(entry, signal)))) complete = false;
+      const work = (report: Report) => this.install(entry, signal, report);
+      if (!(await this.attempt(tools, signal, work))) complete = false;
     }
     if (this.options.updateYtDlp && this.now() - state.yt_dlp_checked_at >= YT_DLP_CHECK_INTERVAL_MS) {
       // A failure keeps the installed version; the next pass tries again.
-      if (await this.attempt(["yt-dlp"], signal, () => this.updateYtDlp(state, signal))) {
+      const work = (report: Report) => this.updateYtDlp(state, signal, report);
+      if (await this.attempt(["yt-dlp"], signal, work)) {
         state.yt_dlp_checked_at = this.now();
         await this.writeState(state);
       }
@@ -117,15 +131,36 @@ export class ToolInstaller {
     return complete;
   }
 
-  private async attempt(tools: readonly ToolName[], signal: AbortSignal, work: () => Promise<void>): Promise<boolean> {
+  private async attempt(
+    tools: readonly ToolName[],
+    signal: AbortSignal,
+    work: (report: Report) => Promise<void>,
+  ): Promise<boolean> {
+    const { downloads } = this.options;
+    const retry = this.options.retry ?? null;
+    const ref: DownloadRef = { id: `tool:${tools[0]}`, kind: "tool", title: tools.join(", ") };
+    let loading = false;
+    const report: Report = (bytesDownloaded, bytesTotal) => {
+      const progressPct = bytesTotal ? (bytesDownloaded / bytesTotal) * 100 : null;
+      const state = { status: "downloading" as const, progressPct, bytesDownloaded, bytesTotal };
+      downloads?.set(ref, state, retry);
+      loading = true;
+    };
     try {
-      await work();
+      await work(report);
       for (const tool of tools) this.errors.delete(tool);
+      if (loading) downloads?.set(ref, { status: "completed" });
+      // An earlier failure is over, although nothing had to be loaded.
+      else if (downloads?.get(ref.id)?.status !== "completed") downloads?.remove(ref.id);
       return true;
     } catch (e) {
-      if (signal.aborted) return false;
+      if (signal.aborted) {
+        if (loading) downloads?.set(ref, { status: "cancelled" });
+        return false;
+      }
       const reason = e instanceof Error ? e.message : String(e);
       for (const tool of tools) this.errors.set(tool, reason);
+      downloads?.set(ref, { status: "failed", error: reason }, retry);
       this.options.log?.warn(`[tools] installing ${tools.join(", ")} failed: ${reason}`);
       return false;
     }
@@ -142,10 +177,10 @@ export class ToolInstaller {
     return true;
   }
 
-  private install(entry: LockedDownload, signal: AbortSignal): Promise<void> {
+  private install(entry: LockedDownload, signal: AbortSignal, report: Report): Promise<void> {
     return this.withTempDir(async (tmp) => {
       const archive = path.join(tmp, "download");
-      await this.download(entry.url, archive, entry.bytes, entry.sha256, signal);
+      await this.download(entry.url, archive, entry.bytes, entry.sha256, signal, report);
       for (const [tool, member] of Object.entries(entry.tools) as [ToolName, string | null][]) {
         let file = archive;
         if (member !== null) {
@@ -157,7 +192,7 @@ export class ToolInstaller {
     });
   }
 
-  private async updateYtDlp(state: State, signal: AbortSignal): Promise<void> {
+  private async updateYtDlp(state: State, signal: AbortSignal, report: Report): Promise<void> {
     const release = z.object({ tag_name: z.string() }).parse(JSON.parse(await this.text(YT_DLP_RELEASES, signal)));
     const version = release.tag_name;
     if (!YT_DLP_VERSION.test(version)) throw new Error("unexpected yt-dlp version");
@@ -176,7 +211,7 @@ export class ToolInstaller {
     if (!sha256) throw new Error("the yt-dlp release has no checksum for Windows");
     await this.withTempDir(async (tmp) => {
       const file = path.join(tmp, "download");
-      await this.download(`${base}/${YT_DLP_ASSET}`, file, null, sha256, signal);
+      await this.download(`${base}/${YT_DLP_ASSET}`, file, null, sha256, signal, report);
       await this.activate("yt-dlp", version, file);
     });
     this.options.onYtDlpUpdated?.();
@@ -296,16 +331,20 @@ export class ToolInstaller {
     bytes: number | null,
     sha256: string,
     signal: AbortSignal,
+    report: Report,
   ): Promise<void> {
     const limited = AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]);
     const response = await this.get(url, limited);
     if (!response.body) throw new Error("empty download");
     const hash = createHash("sha256");
     let size = 0;
+    const total = bytes ?? (Number(response.headers.get("content-length")) || null);
+    report(0, total);
     const check = new Transform({
       transform(chunk: Buffer, _encoding, done) {
         size += chunk.length;
         hash.update(chunk);
+        report(size, total);
         done(size > (bytes ?? MAX_TOOL_BYTES) ? new Error("the download is larger than expected") : null, chunk);
       },
     });

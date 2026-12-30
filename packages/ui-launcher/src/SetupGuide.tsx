@@ -11,6 +11,7 @@ import {
   type UseSettings,
 } from "@qouchpotato/ui-core";
 import { AppInstallRow } from "./AppInstallRow";
+import { DownloadList } from "./DownloadProgress";
 import { Focusable } from "./Focusable";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
@@ -124,6 +125,7 @@ function StepContent({
           <SettingRow title="Trailer-Werkzeuge (yt-dlp, ffmpeg, Deno)" description={trailerToolsText(state)}>
             {null}
           </SettingRow>
+          <DownloadList client={client} kinds={["tool"]} name="SETUP_TOOLS" />
         </>
       );
     case "jellyfin":
