@@ -87,6 +87,23 @@ describe("SettingsPage", () => {
     ]);
   });
 
+  it("sets pace, resolution, scope and KinoCheck of the trailers", async () => {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    const trailers = { enabled: true, pace: "normal", max_height: 1080, load_scope: "visible", kinocheck: true };
+    routes.settings = { ...routes.settings, trailers } as typeof routes.settings;
+    await renderPage("trailers");
+    await press("Schnell");
+    await press("4K");
+    await press("Alles");
+    fireEvent.click(within(screen.getByRole("region", { name: "KinoCheck" })).getByRole("button", { name: "Aus" }));
+    await settle();
+    expect(routes.patches).toEqual(
+      [{ pace: "fast" }, { max_height: 2160 }, { load_scope: "all" }, { kinocheck: false }].map((patch) => ({
+        trailers: patch,
+      })),
+    );
+  });
+
   it("embeds the updates and capabilities under „System & Funktionen“", async () => {
     const fakes = installDaemonFakes();
     fakes.capabilities = makeCapabilities();

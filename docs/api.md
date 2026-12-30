@@ -111,6 +111,19 @@ Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört si
 | POST    | `/api/v1/trailers/state`    | Der Launcher meldet, was läuft               |   –   |  –  |
 | POST    | `/api/v1/trailers/error`    | Der Launcher meldet eine defekte Datei       |   –   |  –  |
 
+Einstellungen unter `trailers` (`PATCH /api/v1/settings`):
+
+- `pace`: `gentle` (60 YouTube-Downloads pro Stunde, 300 pro Tag), `normal` (120/600, Standard) oder `fast` (200/1000).
+  Nach einer Bot-Prüfung oder „zu viele Anfragen“ setzt der Daemon `gentle`.
+- `max_height`: `1080` (Standard) oder `2160` für 4K.
+- `load_scope`: `visible` (Standard) lädt vorab, was Startseite und Bereiche zeigen; `all` auch ganze
+  Spielebibliotheken und ausgeblendete Konten.
+- `kinocheck`: Trailer-Suche bei KinoCheck, Standard `true`.
+
+Der Zustand `trailers.youtube_stats` zählt auf diesem PC `bot_checks`, `rate_limits` und `unsuitable` (gelöschte,
+gesperrte oder ungeeignete Videos); `slowed_down_at` nennt, wann das Tempo automatisch gesenkt wurde. Ungeeignete
+Videos zählen nicht zum Stunden- und Tageslimit, sondern getrennt mit gleich hohen Grenzen.
+
 ## Fotos und Bildschirmschoner
 
 | Methode | Pfad                              | Zweck                                               | Handy | HA  |

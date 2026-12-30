@@ -9,7 +9,6 @@ import {
   type TrailerQueueResponse,
   type TrailerSyncAction,
   type TrailerSyncState,
-  type TrailerWaitReason,
   trailerReadyPayloadSchema,
 } from "@qouchpotato/protocol";
 import type { DaemonClient } from "./client.js";
@@ -89,15 +88,19 @@ const PAUSED_BY: Readonly<Record<TrailerPauseReason, string>> = {
   manual: "von Hand angehalten",
 };
 
-const WAITS_FOR: Readonly<Record<TrailerWaitReason, string>> = {
-  hourly_limit: "Stundenlimit für YouTube erreicht",
-  daily_limit: "Tageslimit für YouTube erreicht",
-  network: "Pause nach Netzwerkfehlern",
-};
+const clock = (at: Date): string => at.toLocaleTimeString("de-DE", { timeStyle: "short" });
+
+/** The hourly and daily limit of YouTube: nothing is wrong, so it does not sound like it. */
+function limitPause(reason: "hourly_limit" | "daily_limit", until: string): string {
+  const at = new Date(until);
+  if (reason === "hourly_limit") return `Kurze Pause, damit YouTube nicht sperrt. Weiter um ${clock(at)}.`;
+  const tomorrow = at.toDateString() === new Date().toDateString() ? "" : "morgen ";
+  return `Pause, damit YouTube nicht sperrt. Weiter ${tomorrow}um ${clock(at)}.`;
+}
 
 function waitLabel({ reason, until }: NonNullable<TrailerSyncState["waiting"]>): string {
-  const time = new Date(until).toLocaleTimeString("de-DE", { timeStyle: "short" });
-  return `${WAITS_FOR[reason]}, weiter um ${time}`;
+  if (reason !== "network") return limitPause(reason, until);
+  return `Pause nach Netzwerkfehlern, weiter um ${clock(new Date(until))}`;
 }
 
 /** One line about the downloads. */
@@ -127,7 +130,16 @@ export function trailerYoutubeNotice(state: TrailerSyncState): string | null {
     const time = until ? new Date(until).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : null;
     return `YouTube lehnt gerade Downloads ab.${time ? ` Nächster Versuch: ${time}.` : ""}`;
   }
-  return state.paused_reasons.includes("vpn") ? "YouTube-Trailer warten, solange das VPN aktiv ist." : null;
+  if (state.paused_reasons.includes("vpn")) return "YouTube-Trailer warten, solange das VPN aktiv ist.";
+  if (!state.youtube_stats?.slowed_down_at) return null;
+  return "YouTube hat einen Download abgelehnt, deshalb steht das Tempo jetzt auf „Schonend“.";
+}
+
+/** Rejections counted on this computer, `null` = there were none. */
+export function trailerYoutubeStats({ youtube_stats }: TrailerSyncState): string | null {
+  const { bot_checks = 0, rate_limits = 0 } = youtube_stats ?? {};
+  if (bot_checks + rate_limits === 0) return null;
+  return `Von YouTube abgelehnt: ${bot_checks}× Bot-Prüfung, ${rate_limits}× zu viele Anfragen`;
 }
 
 const FAILED_BY: Readonly<Record<string, string>> = {
@@ -164,8 +176,8 @@ const ITEM_WAITS: Readonly<Record<NonNullable<TrailerQueueItem["wait"]>, string>
   retry: "neuer Versuch später",
   later: "wird umgewandelt, wenn niemand schaut",
   source_blocked: "Quelle lehnt gerade ab",
-  hourly_limit: "Stundenlimit erreicht",
-  daily_limit: "Tageslimit erreicht",
+  hourly_limit: "Kurze Pause, damit YouTube nicht sperrt",
+  daily_limit: "Pause, damit YouTube nicht sperrt",
   network: "Pause nach Netzwerkfehlern",
   idle_only: "Vorrat, wird in Ruhezeiten geladen",
 };
@@ -185,7 +197,9 @@ export function trailerQueueDetail(item: TrailerQueueItem): string {
   const provider = SOURCES[item.provider];
   const parts = [item.source ? SOURCES[item.source] : item.status === "failed" ? provider : "Quelle wird gesucht"];
   if (item.priority === 0 && item.status !== "failed") parts.push("bevorzugt");
-  if (item.wait) {
+  if ((item.wait === "hourly_limit" || item.wait === "daily_limit") && item.until) {
+    parts.push(limitPause(item.wait, item.until));
+  } else if (item.wait) {
     const until = item.until
       ? ` bis ${new Date(item.until).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}`
       : "";

@@ -70,15 +70,22 @@ export class TrailerPipeline {
     return trailerKey(candidate, trailerVariant(this.options.config, this.codecs(), this.maxHeight()));
   }
 
-  /** Rejects with a {@link TrailerError}; nothing is left behind then. */
-  async load(candidate: TrailerCandidate, signal: AbortSignal): Promise<{ key: string; file: TrailerFile }> {
+  /**
+   * Rejects with a {@link TrailerError}; nothing is left behind then. `onContact` is only called for YouTube, once
+   * yt-dlp is about to run.
+   */
+  async load(
+    candidate: TrailerCandidate,
+    signal: AbortSignal,
+    onContact?: () => void,
+  ): Promise<{ key: string; file: TrailerFile }> {
     const { store } = this.options;
     const key = this.keyOf(candidate);
     const existing = store.get(key);
     if (existing) return { key, file: existing };
     try {
       return await store.withTempDir(async (dir) => {
-        const job: MediaJob = { dir, signal };
+        const job: MediaJob = { dir, signal, ...(onContact ? { onContact } : {}) };
         const allowSoftware = this.options.allowSoftwareEncoder?.() ?? false;
         const { source, info } = await this.fetch(candidate, job);
         const done = await this.media.finish(source, info, job, allowSoftware);

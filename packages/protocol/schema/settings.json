@@ -507,6 +507,18 @@
           "default": true,
           "type": "boolean"
         },
+        "kinocheck": {
+          "default": true,
+          "type": "boolean"
+        },
+        "load_scope": {
+          "default": "visible",
+          "enum": [
+            "visible",
+            "all"
+          ],
+          "type": "string"
+        },
         "max_cache_gb": {
           "default": 50,
           "maximum": 1000,
@@ -514,7 +526,7 @@
           "type": "number"
         },
         "max_height": {
-          "default": 2160,
+          "default": 1080,
           "maximum": 2160,
           "minimum": 144,
           "type": "integer"
@@ -556,6 +568,15 @@
           "maxItems": 500,
           "type": "array"
         },
+        "pace": {
+          "default": "normal",
+          "enum": [
+            "gentle",
+            "normal",
+            "fast"
+          ],
+          "type": "string"
+        },
         "pause_on_vpn": {
           "default": true,
           "type": "boolean"
@@ -575,6 +596,9 @@
         "enabled",
         "cache_enabled",
         "max_height",
+        "pace",
+        "load_scope",
+        "kinocheck",
         "max_cache_gb",
         "min_free_gb",
         "retention_days",

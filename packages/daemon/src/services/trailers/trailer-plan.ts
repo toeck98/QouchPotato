@@ -1,4 +1,4 @@
-import type { CatalogItem, CatalogResponse } from "@qouchpotato/protocol";
+import type { CatalogItem, CatalogResponse, TrailerLoadScope } from "@qouchpotato/protocol";
 import { type TrailerTitle, titleOf } from "./trailer-resolver.js";
 
 /** Which trailers matter most: the closer a card is to being seen, the earlier. */
@@ -25,9 +25,21 @@ export interface TrailerViews {
 }
 
 const FIRST_CARDS = 3;
+/** Rows that hold a whole library: far more than anybody looks at. */
+const LIBRARY_ROW = /^steam_library_/;
+
+export interface TrailerPlanOptions {
+  /** `visible`: no whole libraries and no stock; their trailers are loaded once their card is looked at. */
+  scope?: TrailerLoadScope;
+  /** Titles somebody is waiting for: planned even if only a library or the stock has them. */
+  keep?: ReadonlySet<string>;
+}
 
 /** Every title once with its best priority; within a priority the accounts take turns. */
-export function planTrailers(views: TrailerViews): WantedTrailer[] {
+export function planTrailers(
+  views: TrailerViews,
+  { scope = "visible", keep = new Set() }: TrailerPlanOptions = {},
+): WantedTrailer[] {
   const wanted = new Map<string, WantedTrailer>();
   const add = (item: CatalogItem, priority: TrailerPriority): void => {
     // E36: every account of the card turned them off.
@@ -45,8 +57,17 @@ export function planTrailers(views: TrailerViews): WantedTrailer[] {
   // Best priority first: a title keeps the first one it gets.
   for (const row of views.home.rows) for (const item of row.items.slice(0, FIRST_CARDS)) add(item, 1);
   for (const row of views.home.rows) for (const item of row.items.slice(FIRST_CARDS)) add(item, 2);
-  for (const view of views.sections) for (const row of view.rows) for (const item of row.items) add(item, 3);
-  for (const view of views.stock) for (const row of view.rows) for (const item of row.items) add(item, 4);
+  const all = scope === "all";
+  const kept = (item: CatalogItem): boolean => keep.has(titleOf(item)?.id ?? "");
+  for (const view of views.sections) {
+    for (const row of view.rows) {
+      const library = LIBRARY_ROW.test(row.id);
+      for (const item of row.items) if (all || !library || kept(item)) add(item, 3);
+    }
+  }
+  for (const view of views.stock) {
+    for (const row of view.rows) for (const item of row.items) if (all || kept(item)) add(item, 4);
+  }
   return takeTurns([...wanted.values()]);
 }
 

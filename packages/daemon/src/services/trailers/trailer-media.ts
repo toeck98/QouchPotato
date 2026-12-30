@@ -65,6 +65,8 @@ export interface TrailerMediaOptions {
 export interface MediaJob {
   dir: string;
   signal: AbortSignal;
+  /** Called right before the source is asked for the first time. */
+  onContact?: () => void;
 }
 
 export class TrailerMedia {
