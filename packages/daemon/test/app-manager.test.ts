@@ -91,6 +91,27 @@ describe("AppManager", () => {
     expect(state.getState().active_app).toBe("youtube");
   });
 
+  it("asks for the YouTube user agent at every start and replaces the --user-agent argument", async () => {
+    let userAgent = "Preset A/1.0 (TV; x)";
+    const own = new AppManager({
+      config,
+      state,
+      windows,
+      runner,
+      options: { ...FAST, youtubeUserAgent: () => userAgent },
+    });
+    for (const next of ["Preset A/1.0 (TV; x)", "Preset B --remote-debugging-port=9222"]) {
+      userAgent = next;
+      await own.launch("youtube");
+      const { args } = runner.last();
+      // One argv element, however it looks: there is no shell and nothing is split.
+      expect(args.filter((a) => a.startsWith("--user-agent"))).toEqual([`--user-agent=${next}`]);
+      expect(args.some((a) => a.startsWith("--remote-debugging"))).toBe(false);
+      await own.stop("youtube");
+    }
+    await own.dispose();
+  });
+
   it("adds missing kiosk/user-agent/app flags for YouTube", () => {
     const cfg = structuredClone(config);
     cfg.apps.youtube.flags = ["--no-first-run"];

@@ -6,6 +6,7 @@ export * from "./json-patch.js";
 export * from "./state.js";
 export * from "./capabilities.js";
 export * from "./settings.js";
+export * from "./youtube-ua.js";
 export * from "./setup.js";
 export * from "./catalog.js";
 export * from "./diagnostics.js";

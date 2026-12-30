@@ -592,6 +592,7 @@ export default function App() {
 
         {page.name === "settings" ? (
           <SettingsPage
+            youtubeRunning={state?.active_app === "youtube"}
             key={page.tab ?? "display"}
             client={client}
             store={settings}

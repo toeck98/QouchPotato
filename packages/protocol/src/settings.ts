@@ -5,6 +5,7 @@ import { PHOTO_MAX_ALBUMS, PHOTO_ORDERS } from "./photos.js";
 import { setupSettingsSchema } from "./setup.js";
 import { twitchClientIdSchema, twitchLoginSchema } from "./twitch.js";
 import type { DeepPartial } from "./type-utils.js";
+import { YOUTUBE_UA_PRESET_IDS, youtubeUserAgentCustomSchema } from "./youtube-ua.js";
 
 /**
  * User-facing runtime settings (`GET/PATCH /api/v1/settings`, persisted by the daemon in
@@ -238,6 +239,16 @@ export const pairingSettingsSchema = z
   })
   .strict();
 
+/** Options still being tried out. */
+export const experimentalSettingsSchema = z
+  .object({
+    /** User-Agent of YouTube TV; applies with its next start. */
+    youtube_user_agent_preset: z.enum(YOUTUBE_UA_PRESET_IDS).default("default"),
+    /** Used with the preset `custom`. */
+    youtube_user_agent_custom: youtubeUserAgentCustomSchema.default(""),
+  })
+  .strict();
+
 export const settingsSchema = z
   .object({
     schema_version: z.literal(SETTINGS_SCHEMA_VERSION).default(SETTINGS_SCHEMA_VERSION),
@@ -251,6 +262,7 @@ export const settingsSchema = z
     trailers: trailerSettingsSchema.prefault({}),
     pairing: pairingSettingsSchema.prefault({}),
     setup: setupSettingsSchema.prefault({}),
+    experimental: experimentalSettingsSchema.prefault({}),
   })
   .strict();
 

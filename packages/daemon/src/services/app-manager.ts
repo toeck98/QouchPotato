@@ -359,6 +359,8 @@ export interface AppManagerOptions {
   launcherUrl?: string;
   /** Browser used for launcher & YouTube. Default: `config.apps.youtube.executable`. */
   browserExecutable?: string;
+  /** User-Agent of YouTube TV, asked at every start. Default: `config.apps.youtube.user_agent`. */
+  youtubeUserAgent?: () => string;
   /** Separate Chromium profile for the launcher so it never hands off to the YouTube instance. */
   launcherProfileDir?: string;
   /**
@@ -444,18 +446,19 @@ function setFlag(args: readonly string[], name: string, value: string): string[]
  * YouTube TV: Edge/Chromium kiosk with Smart-TV user agent and all configured flags. `apps.youtube.user_agent`
  * and `apps.youtube.url` always win over `--user-agent` / `--app` entries already present in `flags`. With
  * `profileDir` the instance runs in its own persistent profile (normal media key handling, unlike the launcher);
- * `url` replaces the start URL for this launch.
+ * `url` replaces the start URL for this launch, `userAgent` the configured one.
  */
 export function buildYoutubeCommand(
   config: QouchPotatoConfig,
   browser?: string,
   profileDir?: string,
   url: string = config.apps.youtube.url,
+  userAgent: string = config.apps.youtube.user_agent,
 ): LaunchCommand {
   const yt = config.apps.youtube;
   let args = [...yt.flags];
   if (!hasFlag(args, "--kiosk")) args.unshift("--kiosk");
-  args = setFlag(args, "--user-agent", yt.user_agent);
+  args = setFlag(args, "--user-agent", userAgent);
   // A bare positional copy of the URL is redundant once `--app=<url>` is set (it would open a second tab).
   args = setFlag(args, "--app", url).filter((a) => a !== yt.url && a !== url);
   if (profileDir !== undefined) args = setFlag(args, "--user-data-dir", profileDir);
@@ -1007,6 +1010,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
           this.opts.browserExecutable,
           this.prepareProfile("youtube"),
           params.url ?? this.config.apps.youtube.url,
+          this.opts.youtubeUserAgent?.(),
         );
       case "jellyfin": {
         const cmd = buildJellyfinCommand(this.config);

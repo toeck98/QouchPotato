@@ -4,6 +4,13 @@
 export type * from "@qouchpotato/protocol";
 export { hasTrackChoice, SETUP_STEPS, trackLabel } from "@qouchpotato/protocol";
 export {
+  resolveYoutubeUserAgent,
+  YOUTUBE_UA_MAX_LENGTH,
+  YOUTUBE_UA_PRESET_IDS,
+  YOUTUBE_UA_PRESETS,
+  youtubeUserAgentCustomSchema,
+} from "@qouchpotato/protocol";
+export {
   APP_IDS,
   CATALOG_INVALIDATED_EVENT,
   CATALOG_PROVIDERS,

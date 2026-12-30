@@ -1,6 +1,17 @@
 import { type ReactNode, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { Clapperboard, Film, Gamepad2, Image, Images, MonitorCog, Music, Radio, Settings2 } from "lucide-react";
+import {
+  Clapperboard,
+  Film,
+  FlaskConical,
+  Gamepad2,
+  Image,
+  Images,
+  MonitorCog,
+  Music,
+  Radio,
+  Settings2,
+} from "lucide-react";
 import {
   controlTrailers,
   type DaemonClient,
@@ -19,6 +30,7 @@ import { NAV_ITEMS } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { AmbientSettingsPanel } from "./AmbientSettingsPanel";
 import { BackgroundSettings } from "./BackgroundSettings";
+import { ExperimentalSettings } from "./ExperimentalSettings";
 import { backdropLoader } from "./imageLoader";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
@@ -29,7 +41,7 @@ import { TwitchSettings } from "./TwitchSettings";
 import { SystemContent } from "./SystemPage";
 
 export type SettingsTab =
-  "display" | "system" | "jellyfin" | "steam" | "trailers" | "photos" | "music" | "twitch" | "ambient";
+  "display" | "system" | "jellyfin" | "steam" | "trailers" | "photos" | "music" | "twitch" | "ambient" | "experimental";
 
 const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[] = [
   { id: "display", label: "Anzeige & OLED-Schutz", icon: MonitorCog },
@@ -41,6 +53,7 @@ const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[
   { id: "music", label: "Musik", icon: Music },
   { id: "twitch", label: "Twitch", icon: Radio },
   { id: "ambient", label: "Bildschirmschoner", icon: Images },
+  { id: "experimental", label: "Experimentell", icon: FlaskConical },
 ];
 
 const SECTIONS = NAV_ITEMS.filter(
@@ -357,10 +370,18 @@ export interface SettingsPageProps {
   trailerState?: TrailerSyncState | undefined;
   /** Opens the getting-started guide again. */
   onOpenSetup?: () => void;
+  youtubeRunning?: boolean;
 }
 
 /** „Einstellungen“ section: tabs on the left, the selected group on the right. */
-export function SettingsPage({ client, store, initialTab = "display", trailerState, onOpenSetup }: SettingsPageProps) {
+export function SettingsPage({
+  client,
+  store,
+  initialTab = "display",
+  trailerState,
+  onOpenSetup,
+  youtubeRunning,
+}: SettingsPageProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const { ref, focusKey } = useFocusable<object, HTMLElement>({ focusKey: "SETTINGS_PAGE" });
   return (
@@ -401,6 +422,9 @@ export function SettingsPage({ client, store, initialTab = "display", trailerSta
             {tab === "music" && <MusicSettings store={store} />}
             {tab === "ambient" && <AmbientSettingsPanel client={client} store={store} />}
             {tab === "jellyfin" && <JellyfinSettings client={client} store={store} />}
+            {tab === "experimental" && (
+              <ExperimentalSettings client={client} store={store} youtubeRunning={youtubeRunning === true} />
+            )}
             {tab === "steam" && (
               <Hint
                 name="Steam"
@@ -422,7 +446,11 @@ function TabList({ tab, onSelect }: { tab: SettingsTab; onSelect: (tab: Settings
   });
   return (
     <FocusContext.Provider value={focusKey}>
-      <nav ref={ref} aria-label="Einstellungsbereiche" className="flex w-[26rem] shrink-0 flex-col gap-[0.8rem]">
+      <nav
+        ref={ref}
+        aria-label="Einstellungsbereiche"
+        className="-mx-[1rem] flex min-h-0 w-[28rem] shrink-0 flex-col gap-[0.8rem] overflow-y-auto px-[1rem] py-[0.8rem]"
+      >
         {TABS.map(({ id, label, icon: Icon }) => (
           <Focusable
             key={id}
