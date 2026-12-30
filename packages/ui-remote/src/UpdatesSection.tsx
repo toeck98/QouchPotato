@@ -15,6 +15,7 @@ import {
   useUpdates,
   useUpdateSettings,
 } from "@qouchpotato/ui-core";
+import { DownloadList } from "./DownloadProgress";
 
 const STATE_TONE: Record<string, string> = {
   available: "bg-indigo-500/20 text-indigo-200 ring-indigo-400/40",
@@ -101,6 +102,7 @@ export function UpdatesSection({ client, updates }: { client: DaemonClient; upda
         {status?.progress_pct != null && <span className="tabular-nums">{Math.round(status.progress_pct)} %</span>}
       </div>
       {status?.reason && <p className="mb-2 text-xs text-slate-400">{status.reason}</p>}
+      <DownloadList client={client} kinds={["app_update"]} />
       {lastCheck && <p className="mb-2 text-xs text-slate-500">Zuletzt geprüft: {lastCheck}</p>}
       {updates.error && (
         <p role="alert" className="mb-2 text-sm font-semibold text-amber-200">

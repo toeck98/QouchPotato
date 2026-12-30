@@ -14,6 +14,11 @@ import {
   type CapabilityEntries,
   CATALOG_INVALIDATED_EVENT,
   CATALOG_ITEM_ID_MAX_LENGTH,
+  DOWNLOAD_PROGRESS_EVENT,
+  type DownloadKind,
+  type DownloadProgressPayload,
+  type DownloadRetryResponse,
+  type DownloadsResponse,
   CATALOG_SECTIONS,
   type CatalogInvalidatedPayload,
   catalogPlayRequestSchema,
@@ -147,6 +152,7 @@ import {
 } from "../security/pairing.js";
 import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../services/app-manager.js";
 import { type AppInstaller, AppInstallError } from "../services/app-installer.js";
+import { DownloadError, DownloadRegistry } from "../services/downloads.js";
 import type { MpvProvider } from "../services/mpv-provider.js";
 import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
@@ -446,6 +452,8 @@ export interface DaemonApiDeps {
   jellyfinApp?: { launchApp(accountId: string, pin?: string): Promise<AppLaunchResult> };
   /** `/api/v1/steam/switch-account*` and `steam.switch_account` (absent: 503 `steam_unavailable`). */
   steam?: { switchTo(steamId: string): Promise<void>; cancel(): boolean };
+  /** `/api/v1/downloads*` and `EVENT download.progress` (default: an empty list). */
+  downloads?: DownloadRegistry;
   /** `/api/v1/trailers/*` and `/video/v1/trailer/:key` (absent: every trailer is `disabled`). */
   trailers?: ApiTrailers;
   /** `/api/v1/ambient*` (absent: 503 `ambient_unavailable`). */
@@ -1084,6 +1092,8 @@ export class DaemonApiServer {
     );
   };
   private offTrailers: (() => void) | undefined;
+  private readonly downloads: DownloadRegistry;
+  private readonly offDownloads: () => void;
   /** Effective API token ("" = authentication explicitly disabled via `allow_insecure_no_auth`). */
   private readonly authToken: string;
   /** Allowed CORS origins (`null` = any, empty = same-origin only). */
@@ -1150,6 +1160,7 @@ export class DaemonApiServer {
     this.mediaSigner = deps.mediaSigner ?? new MediaUrlSigner(randomBytes(32));
     this.imageProxy = deps.imageProxy ?? new ImageProxy({ cacheDir: null });
     this.catalog = deps.catalog ?? new CatalogService();
+    this.downloads = deps.downloads ?? new DownloadRegistry();
     this.app = Fastify({
       logger: deps.logger ?? false,
       routerOptions: { maxParamLength: MAX_ROUTE_PARAM_LENGTH },
@@ -1191,6 +1202,10 @@ export class DaemonApiServer {
     this.offTrailers = deps.trailers?.onReady((item_ids) => {
       const payload: TrailerReadyPayload = { item_ids };
       this.broadcastEvent(TRAILER_READY_EVENT, payload, (c) => c.clientKind === "launcher");
+    });
+    this.offDownloads = this.downloads.onChange((jobs) => {
+      const payload: DownloadProgressPayload = { jobs };
+      this.broadcastEvent(DOWNLOAD_PROGRESS_EVENT, payload, (c) => roleAllows(c.role, "downloads"));
     });
   }
 
@@ -1494,6 +1509,7 @@ export class DaemonApiServer {
     this.catalog.off("invalidated", this.onCatalogInvalidated);
     this.deps.jellyfin?.off("profiles_updated", this.onProfilesUpdated);
     this.offTrailers?.();
+    this.offDownloads();
     for (const pending of [...this.pendingAcks.values()]) pending.resolve(false);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
@@ -2130,6 +2146,7 @@ export class DaemonApiServer {
       this.catalog.reloadImages();
       return { ok: true, removed };
     });
+    this.registerDownloadRoutes(app, limited);
     this.registerTrailerRoutes(app, limited);
     this.registerPhotoRoutes(app, limited);
     this.registerMusicRoutes(app, limited);
@@ -2303,6 +2320,42 @@ export class DaemonApiServer {
       const { cancelled } = updates.cancel();
       return { ok: true, cancelled, updates: updates.status() };
     });
+  }
+
+  // ---- downloads ---------------------------------------------------------------
+
+  private registerDownloadRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {
+    app.get("/api/v1/downloads", async (): Promise<DownloadsResponse> => ({ ok: true, jobs: this.downloads.list() }));
+
+    app.post("/api/v1/downloads/:id/retry", limited("settings"), async (req): Promise<DownloadRetryResponse> => {
+      const { id } = req.params as { id: string };
+      requireEmptyBody(req.body);
+      const job = this.downloads.get(id);
+      if (job) this.requireDownloadRetry(req, job.kind);
+      const source = updateSourceFor(req.auth?.role ?? "device", firstHeader(req.headers[UPDATE_SOURCE_HEADER]));
+      try {
+        return { ok: true, job: await this.downloads.retry(id, { source }) };
+      } catch (e) {
+        if (e instanceof DownloadError) throw new ApiError(e.status, e.code, e.message);
+        if (e instanceof AppInstallError) throw new ApiError(409, e.code, e.message);
+        throw e;
+      }
+    });
+  }
+
+  /** Repeating a download must not allow more than starting it: each kind has the rights of its own route. */
+  private requireDownloadRetry(req: FastifyRequest, kind: DownloadKind): void {
+    // Installing apps: only at the TV, like `POST /api/v1/setup/apps/:id/install`.
+    if (kind === "winget") {
+      this.requireLauncher(req);
+      return;
+    }
+    // Tools: like `POST /api/v1/player/mpv/install`, which only the master token may call.
+    const permission = kind === "tool" ? null : kind === "app_update" ? "updates" : "trailers";
+    const role = req.auth?.role ?? "device";
+    if (!roleAllows(role, permission)) {
+      throw new ApiError(403, "forbidden", `Role "${role}" may not repeat this download`);
+    }
   }
 
   // ---- pairing (master: start/list/revoke; public: complete) ----------------

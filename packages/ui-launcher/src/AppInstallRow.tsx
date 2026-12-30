@@ -6,6 +6,7 @@ import {
   daemonErrorMessage,
   type InstallableApp,
 } from "@qouchpotato/ui-core";
+import { ProgressBar } from "./DownloadProgress";
 import { Focusable } from "./Focusable";
 import { QrCode } from "./QrCode";
 import { SettingRow } from "./settings-ui";
@@ -72,6 +73,12 @@ export function AppInstallRow({ client, app }: { client: DaemonClient; app: Inst
 
   return (
     <SettingRow title={TITLES[app]} description={error ? `${error} ${status ? text : ""}`.trim() : text}>
+      {installing && (
+        // winget does not say how far it is.
+        <span className="w-[10rem] shrink-0">
+          <ProgressBar pct={null} label={`Installation von ${TITLES[app]}`} />
+        </span>
+      )}
       {status && !installed && (!status.winget || failed) && (
         <QrCode value={status.url} label={`QR-Code zum Download von ${TITLES[app]}`} />
       )}
@@ -83,7 +90,7 @@ export function AppInstallRow({ client, app }: { client: DaemonClient; app: Inst
           onPress={() => !installing && install()}
           className="rounded-[1rem] bg-indigo-600/60 px-[1.6rem] py-[0.8rem] text-[1.4rem] font-semibold"
         >
-          {installing ? "Wird installiert …" : failed ? "Erneut versuchen" : "Installieren"}
+          {installing ? "Wird installiert …" : failed ? "Wiederholen" : "Installieren"}
         </Focusable>
       )}
       {installed && <Check className="h-[2rem] w-[2rem] text-emerald-300" aria-label="Vorhanden" />}

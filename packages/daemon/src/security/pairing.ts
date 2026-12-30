@@ -60,6 +60,8 @@ export const API_PERMISSIONS = [
   "photos",
   /** control the background music, change its favourites (connecting the app is master-only) */
   "music",
+  /** see downloads and repeat failed ones; what may be repeated also depends on the kind of download */
+  "downloads",
   /** start pairing, list and revoke devices */
   "pairing.manage",
 ] as const;
@@ -85,6 +87,7 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
  * | trailers          |   ✓    |   ✓    | ✓  |
  * | photos            |   ✓    |   ✓    |    |
  * | music             |   ✓    |   ✓    | ✓  |
+ * | downloads         |   ✓    |   ✓    | ✓  |
  * | pairing.manage    |   ✓    |        |    |
  *
  * `device` keeps `power` because the phone remote's TV on/standby and PC power buttons are core remote functions
@@ -110,6 +113,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "trailers",
     "photos",
     "music",
+    "downloads",
   ]),
   ha: new Set<ApiPermission>([
     "state.read",
@@ -125,6 +129,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<DeviceRole, ReadonlySet<ApiPermis
     "activity",
     "trailers",
     "music",
+    "downloads",
   ]),
 });
 
@@ -198,6 +203,9 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/twitch/chat": "input",
   "POST /api/v1/steam/switch-account": "apps",
   "POST /api/v1/steam/switch-account/cancel": "apps",
+  "GET /api/v1/downloads": "downloads",
+  // Each kind of download has further rules of its own, see the route.
+  "POST /api/v1/downloads/:id/retry": "downloads",
 });
 
 /** Permission of a matched route, `null` for routes missing from {@link ROUTE_PERMISSIONS} (→ master only). */

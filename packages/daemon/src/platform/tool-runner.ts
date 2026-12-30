@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 /** Runs the external media tools: no shell, low priority, bounded output, and nothing survives an abort. */
 
@@ -25,6 +26,8 @@ export interface ToolRunOptions {
   signal: AbortSignal;
   /** Working directory; temporary files of the tool end up here too. */
   cwd: string;
+  /** Called with the output while the tool runs, e.g. for a progress bar. */
+  onOutput?: (chunk: string, stream: "stdout" | "stderr") => void;
 }
 
 export interface ToolResult {
@@ -84,7 +87,8 @@ export class ProcessToolRunner implements ToolRunner {
     return null;
   }
 
-  run(tool: ToolName, args: readonly string[], { timeoutMs, signal, cwd }: ToolRunOptions): Promise<ToolResult> {
+  run(tool: ToolName, args: readonly string[], options: ToolRunOptions): Promise<ToolResult> {
+    const { timeoutMs, signal, cwd, onOutput } = options;
     if (signal.aborted) return Promise.reject(new ToolError("aborted", tool));
     const command = this.locate(tool);
     if (!command) return Promise.reject(new ToolError("missing", tool));
@@ -120,14 +124,25 @@ export class ProcessToolRunner implements ToolRunner {
 
       const stdout: Buffer[] = [];
       let stdoutBytes = 0;
+      // A listener is only for show: whatever it does must not break the run.
+      const report = (chunk: string, stream: "stdout" | "stderr"): void => {
+        try {
+          onOutput?.(chunk, stream);
+        } catch {
+          /* ignored */
+        }
+      };
+      const decoder = new StringDecoder("utf8");
       child.stdin?.on("error", () => {});
       child.stdout?.on("data", (chunk: Buffer) => {
         stdoutBytes += chunk.length;
         if (stdoutBytes <= MAX_STDOUT) stdout.push(chunk);
+        if (onOutput) report(decoder.write(chunk), "stdout");
       });
       let stderr = "";
       child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
         stderr = (stderr + chunk).slice(-MAX_STDERR);
+        report(chunk, "stderr");
       });
       child.once("error", () => {
         if (child.pid !== undefined) return;

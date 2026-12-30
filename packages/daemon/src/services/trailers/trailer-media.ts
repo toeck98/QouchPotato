@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { TrailersConfig } from "../../config/schema.js";
 import type { ToolResult, ToolRunner } from "../../platform/tool-runner.js";
 import { ToolError } from "../../platform/tool-runner.js";
+import type { OutputListener, ProgressListener } from "../download-progress.js";
 import { type TrailerCodec, TrailerError } from "./trailer-types.js";
 
 /**
@@ -67,6 +68,8 @@ export interface MediaJob {
   signal: AbortSignal;
   /** Called right before the source is asked for the first time. */
   onContact?: () => void;
+  /** How far loading the source is. */
+  onProgress?: ProgressListener;
 }
 
 export class TrailerMedia {
@@ -207,9 +210,10 @@ export async function runTool(
   args: readonly string[],
   timeoutMs: number,
   { dir, signal }: MediaJob,
+  onOutput?: OutputListener,
 ): Promise<ToolResult> {
   try {
-    return await tools.run(name, args, { timeoutMs, signal, cwd: dir });
+    return await tools.run(name, args, { timeoutMs, signal, cwd: dir, ...(onOutput ? { onOutput } : {}) });
   } catch (e) {
     if (!(e instanceof ToolError)) throw e;
     const code = { missing: "TOOL_MISSING", aborted: "ABORTED", timeout: "NETWORK" } as const;

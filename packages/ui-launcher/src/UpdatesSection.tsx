@@ -13,6 +13,7 @@ import {
   useUpdates,
   useUpdateSettings,
 } from "@qouchpotato/ui-core";
+import { DownloadList } from "./DownloadProgress";
 import { Focusable } from "./Focusable";
 import { ConfirmInstallDialog } from "./UpdateBanner";
 
@@ -100,6 +101,7 @@ export function UpdatesSection({ client }: { client: DaemonClient }) {
           {status?.progress_pct != null && <span className="tabular-nums">{Math.round(status.progress_pct)} %</span>}
         </div>
         {status?.reason && <p className="text-[1.3rem] text-slate-400">{status.reason}</p>}
+        <DownloadList client={client} kinds={["app_update"]} name="SYSTEM_UPD" />
         {lastCheck && <p className="text-[1.2rem] text-slate-500">Zuletzt geprüft: {lastCheck}</p>}
         {updates.error && (
           <p role="alert" className="text-[1.4rem] font-semibold text-amber-200">

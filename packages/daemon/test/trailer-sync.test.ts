@@ -17,9 +17,11 @@ import {
   ActivityTracker,
   CatalogService,
   createTrailerIntegration,
+  DownloadRegistry,
   JsonClient,
   laneStateSchema,
   metadataSchema,
+  type ProgressListener,
   planTrailers,
   type ResolvedTrailers,
   SettingsStore,
@@ -220,8 +222,14 @@ async function setup(
   const pipeline = {
     keyOf,
     codecs: () => ["vp9", "h264"] as const,
-    load: async (candidate: TrailerCandidate, signal: AbortSignal, onContact?: () => void) => {
+    load: async (
+      candidate: TrailerCandidate,
+      signal: AbortSignal,
+      onContact?: () => void,
+      onProgress?: ProgressListener,
+    ) => {
       loads.push(candidate.ref);
+      onProgress?.({ progressPct: 40, bytesDownloaded: 400, bytesTotal: 1000 });
       const attempt = loads.filter((ref) => ref === candidate.ref).length;
       if (options.contact?.(candidate, attempt) !== false) onContact?.();
       const aborted = new Promise<never>((_resolve, reject) => {
@@ -1025,5 +1033,68 @@ describe("TrailerSync diagnosis", () => {
     await waitFor(() => t.state.getState().trailers?.tools === "failed");
     expect(t.state.getState().trailers?.tool_error).toBe("HTTP 404 from github.com");
     expect(trailerSyncStateSchema.safeParse(t.state.getState().trailers).success).toBe(true);
+  });
+});
+
+describe("TrailerSync downloads", () => {
+  const ID = "trailer:jf:m0";
+
+  it("shows the progress of the running download and then that it is done", async () => {
+    let release = (_megabytes: number) => {};
+    const downloads = new DownloadRegistry();
+    const t = await setup({
+      result: () => new Promise<number>((resolve) => (release = resolve)),
+      sync: { downloads },
+    });
+    await waitFor(() => downloads.get(ID)?.progressPct === 40);
+    expect(downloads.get(ID)).toMatchObject({ kind: "trailer_jellyfin", title: "m0", status: "downloading" });
+    release(1);
+    await waitFor(() => downloads.get(ID)?.status === "completed");
+    await t.settled();
+  });
+
+  it("repeats a title that is blocked after a failure", async () => {
+    const downloads = new DownloadRegistry();
+    const t = await setup({ result: (_c, attempt) => (attempt === 1 ? "GONE" : 1), sync: { downloads } });
+    await waitFor(() => downloads.get(ID)?.status === "failed");
+    expect(downloads.get(ID)).toMatchObject({ retryable: true, error: "Video nicht mehr verfügbar" });
+    await t.settled();
+    expect(t.loads).toEqual(["m0"]);
+    expect(t.index.isBlocked({ lane: "jellyfin", ref: "m0" })).toBe(true);
+    await downloads.retry(ID, { source: "launcher" });
+    await waitFor(() => downloads.get(ID)?.status === "completed");
+    expect(t.loads).toEqual(["m0", "m0"]);
+  });
+
+  it("does not wait for the pause after a network error", async () => {
+    const downloads = new DownloadRegistry();
+    const t = await setup({ result: (_c, attempt) => (attempt === 1 ? "NETWORK" : 1), sync: { downloads } });
+    await waitFor(() => t.sync.queue().counts.waiting === 1);
+    await downloads.retry(ID, { source: "launcher" });
+    await waitFor(() => downloads.get(ID)?.status === "completed");
+    expect(t.loads).toHaveLength(2);
+  });
+
+  it("does not leave a title waiting when there is nothing to load", async () => {
+    const downloads = new DownloadRegistry();
+    const t = await setup({ result: () => "GONE", sync: { downloads } });
+    await waitFor(() => downloads.get(ID)?.status === "failed");
+    await t.settled();
+    downloads.set({ id: ID, kind: "trailer_jellyfin", title: "m0" }, { status: "queued" });
+    await waitFor(() => downloads.get(ID)?.status === "failed");
+  });
+
+  it("offers titles that failed before a restart again, and forgets them with the trailers", async () => {
+    const first = await setup({ result: () => "UNSUITABLE" });
+    await waitFor(() => first.sync.queue().counts.failed === 1);
+    await first.sync.stop();
+    const downloads = new DownloadRegistry();
+    const t = await setup({ sync: { downloads } });
+    await waitFor(() => downloads.get(ID)?.status === "failed");
+    expect(downloads.get(ID)?.retryable).toBe(true);
+    t.env.settings = { ...t.env.settings, enabled: false };
+    t.sync.refresh();
+    await waitFor(() => downloads.get(ID) === undefined);
+    expect(() => t.sync.retryDownload("jf:m0")).toThrow("ausgeschaltet");
   });
 });

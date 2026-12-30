@@ -1,5 +1,6 @@
 import {
   type PreviewReport,
+  TRAILER_ERROR_LABELS,
   TRAILER_READY_EVENT,
   type TrailerCodec,
   type TrailerItemResponse,
@@ -142,15 +143,6 @@ export function trailerYoutubeStats({ youtube_stats }: TrailerSyncState): string
   return `Von YouTube abgelehnt: ${bot_checks}× Bot-Prüfung, ${rate_limits}× zu viele Anfragen`;
 }
 
-const FAILED_BY: Readonly<Record<string, string>> = {
-  BOT_CHECK: "YouTube verlangt eine Bestätigung",
-  RATE_LIMIT: "zu viele Anfragen",
-  NETWORK: "Netzwerkproblem",
-  TOOL_MISSING: "ein Werkzeug fehlt",
-  TOOL_OUTDATED: "yt-dlp ist veraltet",
-  FAILED: "Fehler beim Verarbeiten (Details im Protokoll)",
-};
-
 /** What keeps trailers from loading, for the settings on the TV; `null` = nothing is known to be wrong. */
 export function trailerProblem(state: TrailerSyncState): string | null {
   if (state.phase === "disabled") return null;
@@ -160,7 +152,7 @@ export function trailerProblem(state: TrailerSyncState): string | null {
     return `Die Werkzeuge für Trailer konnten nicht geladen werden${reason}.`;
   }
   if (!state.last_error) return null;
-  return `Der letzte Download ist fehlgeschlagen: ${FAILED_BY[state.last_error] ?? state.last_error}.`;
+  return `Der letzte Download ist fehlgeschlagen: ${TRAILER_ERROR_LABELS[state.last_error] ?? state.last_error}.`;
 }
 
 const SOURCES: Readonly<Record<NonNullable<TrailerQueueItem["source"]>, string>> = {
@@ -182,16 +174,6 @@ const ITEM_WAITS: Readonly<Record<NonNullable<TrailerQueueItem["wait"]>, string>
   idle_only: "Vorrat, wird in Ruhezeiten geladen",
 };
 
-const ITEM_ERRORS: Readonly<Record<string, string>> = {
-  ...FAILED_BY,
-  NOT_FOUND: "kein Trailer gefunden",
-  GONE: "Video nicht mehr verfügbar",
-  AGE_GATE: "Video hat eine Altersbeschränkung",
-  GEO: "Video ist hier gesperrt",
-  UNSUITABLE: "Video ist ungeeignet",
-  ENCODE_LATER: "wartet auf Umwandlung",
-};
-
 /** Source, reason and last failure of a queue entry, in one line. */
 export function trailerQueueDetail(item: TrailerQueueItem): string {
   const provider = SOURCES[item.provider];
@@ -205,6 +187,6 @@ export function trailerQueueDetail(item: TrailerQueueItem): string {
       : "";
     parts.push(`${ITEM_WAITS[item.wait]}${until}`);
   }
-  if (item.error) parts.push(ITEM_ERRORS[item.error] ?? item.error);
+  if (item.error) parts.push(TRAILER_ERROR_LABELS[item.error] ?? item.error);
   return parts.join(" · ");
 }

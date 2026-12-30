@@ -4,6 +4,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { TrailersConfig } from "../../config/schema.js";
 import type { ToolRunner } from "../../platform/tool-runner.js";
+import type { ProgressListener } from "../download-progress.js";
 import { fetchSteamTrailer } from "./steam-trailers.js";
 import { type MediaInfo, type MediaJob, TrailerMedia } from "./trailer-media.js";
 import type { TrailerFile, TrailerFileInfo, TrailerStore } from "./trailer-store.js";
@@ -78,6 +79,7 @@ export class TrailerPipeline {
     candidate: TrailerCandidate,
     signal: AbortSignal,
     onContact?: () => void,
+    onProgress?: ProgressListener,
   ): Promise<{ key: string; file: TrailerFile }> {
     const { store } = this.options;
     const key = this.keyOf(candidate);
@@ -85,9 +87,16 @@ export class TrailerPipeline {
     if (existing) return { key, file: existing };
     try {
       return await store.withTempDir(async (dir) => {
-        const job: MediaJob = { dir, signal, ...(onContact ? { onContact } : {}) };
+        const job: MediaJob = {
+          dir,
+          signal,
+          ...(onContact ? { onContact } : {}),
+          ...(onProgress ? { onProgress } : {}),
+        };
         const allowSoftware = this.options.allowSoftwareEncoder?.() ?? false;
         const { source, info } = await this.fetch(candidate, job);
+        // Sound and picture are worked on now: how long that takes is unknown.
+        onProgress?.({ progressPct: null });
         const done = await this.media.finish(source, info, job, allowSoftware);
         if (signal.aborted) throw new TrailerError("ABORTED", "aborted");
         return { key, file: await store.commit(key, done.file, fileInfo(candidate.lane, done.info)) };
@@ -144,9 +153,13 @@ export class TrailerPipeline {
     const file = path.join(job.dir, name);
     const signal = AbortSignal.any([job.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]);
     let size = 0;
+    /** `null`: the server does not say, e.g. while it converts. */
+    let total: number | null = null;
     const limit = new Transform({
       transform(chunk: Buffer, _encoding, done) {
         size += chunk.length;
+        const progressPct = total === null ? null : (size / total) * 100;
+        job.onProgress?.({ progressPct, bytesDownloaded: size, bytesTotal: total });
         done(size > MAX_TRAILER_BYTES ? new TrailerError("UNSUITABLE", "too large") : null, chunk);
       },
     });
@@ -157,6 +170,8 @@ export class TrailerPipeline {
         await response.body?.cancel().catch(() => {});
         throw new TrailerError(response.status === 404 ? "GONE" : "NETWORK", `HTTP ${response.status}`);
       }
+      total = Number(response.headers.get("content-length")) || null;
+      job.onProgress?.({ progressPct: total === null ? null : 0, bytesDownloaded: 0, bytesTotal: total });
       const body = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
       await pipeline(body, limit, createWriteStream(file), { signal });
       return file;

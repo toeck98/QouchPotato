@@ -131,6 +131,8 @@ import { createTrailerIntegration, type TrailerIntegration } from "./services/tr
 import { UPDATE_FILES, UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { connectIpcSocket, pickTvDisplay, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
 import { WingetAppInstaller } from "./services/app-installer.js";
+import { DownloadRegistry } from "./services/downloads.js";
+import { trackUpdateDownload } from "./services/update-download.js";
 import { MpvProvider } from "./services/mpv-provider.js";
 import { createSimulatedMpv } from "./services/simulated-mpv.js";
 import { createSimulatedWinget } from "./services/simulated-winget.js";
@@ -877,7 +879,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
           log: { warn: (m) => log.warn(m) },
         })
       : null;
-  const updates = new UpdateService({
+  const downloads = new DownloadRegistry();
+  // Bound to the service below: its first status only comes with `start()`.
+  const updateDownload = trackUpdateDownload(downloads, (source) => updates.install(source));
+  const updates: UpdateService = new UpdateService({
     screen: updateScreen,
     currentVersion: DAEMON_VERSION,
     installMode: installContext.mode,
@@ -893,7 +898,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     startedAt,
     // Simulated runs never touch the network (they report `unsupported` anyway).
     ...(simulate ? { fetch: () => Promise.reject(new Error("release checks are disabled in simulate mode")) } : {}),
-    onStatus: (status) => state.setUpdates(status),
+    onStatus: (status) => {
+      state.setUpdates(status);
+      updateDownload(status);
+    },
     requestShutdown: () => shutdownForUpdate(),
     log: { info: (m) => log.info(m), warn: (m) => log.warn(m) },
     ...options.updateOptions,
@@ -924,6 +932,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     dir: path.join(installContext.dirs.tools, "mpv"),
     env,
     download: native,
+    downloads,
     log,
   });
   const player = new PlayerHost({
@@ -1178,6 +1187,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         installDir: installContext.installDir,
         secret: onlineSecret,
         env,
+        downloads,
         log,
       })
     : null;
@@ -1216,7 +1226,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       media,
       player,
       mpv,
-      appInstaller: new WingetAppInstaller({ env, log, ...(native ? {} : createSimulatedWinget()) }),
+      appInstaller: new WingetAppInstaller({ env, log, downloads, ...(native ? {} : createSimulatedWinget()) }),
+      downloads,
       power,
       quit: () => requestQuit(),
       settings,
@@ -1424,6 +1435,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         }
       };
       await step("updates", () => updates.stop());
+      await step("downloads", () => downloads.dispose());
       // Gives the light behind the TV back while Hyperion is still connected.
       await step("ambient", () => ambient.dispose());
       await step("activity", () => activity.stop());

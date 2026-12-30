@@ -8,6 +8,7 @@ import { deflateRawSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   compareVersions,
+  DownloadRegistry,
   extractZipEntry,
   type LockedDownload,
   ToolInstaller,
@@ -199,6 +200,37 @@ describe("ToolInstaller", () => {
     writeFileSync(path.join(dir, "ffprobe.exe"), "broken!!!!");
     await t.ensure();
     expect(installed("ffprobe")).toBe("ffprobe 1");
+  });
+
+  it("lists its downloads with their progress and lets a failed one be repeated", async () => {
+    const downloads = new DownloadRegistry();
+    const retry = vi.fn();
+    const t = setup({ downloads, retry });
+    t.files.set(REDIRECT, Buffer.alloc(archive.length));
+    const installer = t.make();
+    expect(await t.ensure(installer)).toBe(false);
+    expect(downloads.get("tool:ffmpeg")).toMatchObject({
+      kind: "tool",
+      title: "ffmpeg, ffprobe",
+      status: "failed",
+      error: "the checksum of the download is wrong",
+      retryable: true,
+    });
+    expect(downloads.get("tool:yt-dlp")).toMatchObject({
+      status: "completed",
+      progressPct: 100,
+      bytesDownloaded: ytDlp.length,
+      bytesTotal: ytDlp.length,
+    });
+    await downloads.retry("tool:ffmpeg", { source: "launcher" });
+    expect(retry).toHaveBeenCalledOnce();
+    t.files.set(REDIRECT, archive);
+    await t.ensure(installer);
+    expect(downloads.get("tool:ffmpeg")).toMatchObject({ status: "completed", bytesDownloaded: archive.length });
+    // Asked for again, but already there: nothing stays waiting.
+    downloads.set({ id: "tool:ffmpeg", kind: "tool", title: "ffmpeg, ffprobe" }, { status: "queued" });
+    await t.ensure(installer);
+    expect(downloads.get("tool:ffmpeg")).toBeUndefined();
   });
 
   it("does not install a wrong download, but the others", async () => {

@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import type { TrailersConfig } from "../../config/schema.js";
 import type { ToolRunner } from "../../platform/tool-runner.js";
+import { YT_DLP_PROGRESS_TEMPLATE, ytDlpProgress } from "../download-progress.js";
 import { isYoutubeId } from "../metadata/trailer-candidates.js";
 import { errorLine, type MediaJob, runTool } from "./trailer-media.js";
 import { type TrailerCodec, TrailerError, type TrailerErrorCode } from "./trailer-types.js";
@@ -43,7 +44,9 @@ export function youtubeArgs(videoId: string, dir: string, options: YoutubeFetche
     "--no-cookies",
     "--no-cookies-from-browser",
     "--no-playlist",
-    "--no-progress",
+    // One line per step and at most one per second, in a form that can be read back.
+    "--newline",
+    ...["--progress-delta", "1", "--progress-template", YT_DLP_PROGRESS_TEMPLATE],
     ...["--cache-dir", options.cacheDir],
     ...(ffmpeg ? ["--ffmpeg-location", ffmpeg] : []),
     ...(deno ? ["--js-runtimes", `deno:${deno}`] : []),
@@ -68,7 +71,8 @@ export async function fetchYoutube(videoId: string, job: MediaJob, options: Yout
   if (job.signal.aborted) throw new TrailerError("ABORTED", "aborted");
   if (!options.tools.locate("yt-dlp")) throw new TrailerError("TOOL_MISSING", "yt-dlp is missing");
   job.onContact?.();
-  const { code, stdout, stderr } = await runTool(options.tools, "yt-dlp", args, TIMEOUT_MS, job);
+  const progress = job.onProgress ? ytDlpProgress(job.onProgress) : undefined;
+  const { code, stdout, stderr } = await runTool(options.tools, "yt-dlp", args, TIMEOUT_MS, job, progress);
   if (code !== 0) {
     const reason = classifyYoutubeError(stderr);
     throw new TrailerError(reason, `yt-dlp ended with code ${code}: ${errorLine(stderr)}`);

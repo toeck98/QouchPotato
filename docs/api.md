@@ -198,6 +198,27 @@ Videos zählen nicht zum Stunden- und Tageslimit, sondern getrennt mit gleich ho
 | POST    | `/api/v1/updates/install` | Installieren; vom Handy und aus Home Assistant erst, wenn nichts läuft |   ✓   |  ✓  |
 | POST    | `/api/v1/updates/cancel`  | Wartendes Update abbrechen                                             |   ✓   |  ✓  |
 
+## Downloads
+
+Trailer, Werkzeuge, Apps per winget und das Update von QouchPotato als eine Liste von Aufträgen. Sie liegt nur im
+Arbeitsspeicher und ist nicht Teil des Zustands.
+
+| Methode | Pfad                          | Zweck                                                      | Handy | HA  |
+| ------- | ----------------------------- | ---------------------------------------------------------- | :---: | :-: |
+| GET     | `/api/v1/downloads`           | Laufende und wartende Aufträge zuerst, dann die beendeten  |   ✓   |  ✓  |
+| POST    | `/api/v1/downloads/:id/retry` | Fehlgeschlagenen Auftrag mit `retryable: true` wiederholen |   ✓   |  ✓  |
+
+Ein Auftrag hat `id`, `kind` (`trailer_youtube`, `trailer_jellyfin`, `trailer_steam`, `tool`, `winget`, `app_update`),
+`title`, `status` (`queued`, `downloading`, `completed`, `failed`, `cancelled`), `progressPct`, `bytesDownloaded`,
+`bytesTotal` (jeweils `null`, wenn unbekannt), `error`, `retryable` und `updatedAt`.
+
+Zum Wiederholen gelten zusätzlich die Rechte der jeweiligen Aktion: Werkzeuge nur mit Master-Token, Apps per winget nur
+vom Launcher am TV (sonst `403 forbidden`). Unbekannte Aufträge ergeben `404 not_found`, nicht wiederholbare
+`409 not_retryable`. Ein gesperrtes Update ist nicht wiederholbar.
+
+Änderungen kommen als `EVENT download.progress` mit `{ "jobs": [...] }` (nur die geänderten), höchstens eines pro
+Sekunde. Entfernte Aufträge werden nicht gemeldet, dafür die Liste neu lesen.
+
 ## Geräte koppeln
 
 | Methode | Pfad                          | Zweck                                           | Handy | HA  |

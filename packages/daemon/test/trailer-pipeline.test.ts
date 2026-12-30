@@ -384,6 +384,13 @@ describe("yt-dlp", () => {
     expect(() => youtubeArgs("--exec=calc", "/tmp/job", options)).toThrow(TrailerError);
   });
 
+  it("asks yt-dlp for progress that can be read back", () => {
+    const args = youtubeArgs(VIDEO, "/tmp/job", options);
+    expect(args).not.toContain("--no-progress");
+    expect(args).toContain("--newline");
+    expect(args[args.indexOf("--progress-template") + 1]).toMatch(/^download:qp-dl\|/);
+  });
+
   it.each([
     ["Sign in to confirm you’re not a bot. Use --cookies", "BOT_CHECK"],
     ["Unable to download API page: HTTP Error 429: Too Many Requests", "RATE_LIMIT"],

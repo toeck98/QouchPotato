@@ -7,11 +7,13 @@ import {
   daemonErrorMessage,
   fetchTrailerItem,
   overrideTrailer,
+  TRAILER_DOWNLOAD_KINDS,
   type TrailerItemResponse,
   type TrailerSyncAction,
   trailerSyncLabel,
   trailerYoutubeNotice,
 } from "@qouchpotato/ui-core";
+import { DownloadList } from "./DownloadProgress";
 import type { SystemState } from "./types";
 import { Btn, INPUT, Section } from "./ui";
 
@@ -181,6 +183,7 @@ export function TrailersSection({ client, state }: { client: DaemonClient; state
       <p className="mt-1 text-xs text-slate-400">
         {gigabytes(trailers.disk_used_mb)} von {gigabytes(trailers.disk_budget_mb)} GB belegt
       </p>
+      {trailers.phase !== "disabled" && <DownloadList client={client} kinds={TRAILER_DOWNLOAD_KINDS} />}
       {asking ? (
         <div className="mt-3 text-sm">
           <p className="mb-2">Alle geladenen Trailer löschen? Sie werden danach nach und nach neu geladen.</p>
