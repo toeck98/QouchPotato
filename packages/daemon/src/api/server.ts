@@ -103,6 +103,7 @@ import {
   photoSelectionRequestSchema,
   PLAYER_TRACK_KINDS,
   INSTALLABLE_APPS,
+  type BackgroundsResponse,
 } from "@qouchpotato/protocol";
 import Fastify, {
   type FastifyInstance,
@@ -151,6 +152,7 @@ import type { MusicService } from "../services/music/music-service.js";
 import { TwitchError } from "../services/twitch/twitch-client.js";
 import { TWITCH_PLAYER_PAGE, type TwitchPlayer } from "../services/twitch/twitch-player.js";
 import type { TwitchService } from "../services/twitch/twitch-service.js";
+import type { BackgroundLibrary } from "../services/backgrounds.js";
 import { ImmichError } from "../services/photos/immich-client.js";
 import type { PhotoLibrary } from "../services/photos/photo-library.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -436,6 +438,8 @@ export interface DaemonApiDeps {
   ambient?: Pick<AmbientService, "begin" | "finish" | "setColor">;
   /** `/api/v1/immich/*` and `/api/v1/photos/playlist` (absent: 503 `photos_unavailable`). */
   photos?: ApiPhotos;
+  /** `GET /api/v1/backgrounds` (absent: empty list). */
+  backgrounds?: Pick<BackgroundLibrary, "list">;
   /** `/api/v1/music/*` (absent: 503 `music_unavailable`). */
   music?: ApiMusic;
   /** `/api/v1/twitch/auth*` (absent: 503 `twitch_unavailable`). */
@@ -2405,6 +2409,12 @@ export class DaemonApiServer {
     app.post("/api/v1/immich/selection", limited("settings"), async (req) =>
       status(await photos().select(parse(photoSelectionRequestSchema, req.body))),
     );
+
+    // Master only: the answer names a folder of this PC.
+    app.get("/api/v1/backgrounds", async (): Promise<BackgroundsResponse> => {
+      const list = await this.deps.backgrounds?.list();
+      return { ok: true, directory: "", images: [], ...list };
+    });
 
     app.get("/api/v1/photos/playlist", async (req): Promise<PhotoPlaylistResponse> => {
       const query = parse(photoPlaylistQuerySchema, req.query, "query");

@@ -153,6 +153,7 @@ import { SimulatedMusicBackend } from "./services/music/simulated-music.js";
 import { TwitchProvider } from "./services/catalog/twitch-provider.js";
 import { TwitchPlayer } from "./services/twitch/twitch-player.js";
 import { TwitchService } from "./services/twitch/twitch-service.js";
+import { BackgroundLibrary } from "./services/backgrounds.js";
 import { PhotoLibrary } from "./services/photos/photo-library.js";
 import { StateStore } from "./state/state-store.js";
 import type { AppId } from "./state/types.js";
@@ -1064,6 +1065,12 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     log,
   });
 
+  const backgrounds = new BackgroundLibrary({
+    dir: installContext.dirs.backgrounds,
+    imageProxy,
+    signer: mediaSigner,
+  });
+
   const twitchProvider = new TwitchProvider({
     twitch,
     imageProxy,
@@ -1185,6 +1192,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       // Discovery is published whenever the MQTT client is enabled (there is no separate switch).
       ...(trailers ? { trailers: trailers.api } : {}),
       ...(immichFetch ? { photos } : {}),
+      backgrounds,
       music,
       ...(twitchFetch ? { twitch, twitchPlayer } : {}),
       ambient,

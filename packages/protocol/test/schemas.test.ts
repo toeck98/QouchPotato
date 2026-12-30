@@ -20,6 +20,7 @@ import {
   serializeJsonSchema,
   serverMessageSchema,
   settingsSchema,
+  backgroundImageNameSchema,
   systemStateSchema,
   VOLUME_KEYS,
 } from "../src/index.js";
@@ -325,6 +326,23 @@ describe("JSON Schema export", () => {
     for (const [name, doc] of Object.entries(a)) {
       expect(doc["$schema"]).toBe("https://json-schema.org/draft/2020-12/schema");
       expect(doc["$id"]).toBe(`https://qouchpotato.local/schema/v2/${name}.json`);
+    }
+  });
+});
+
+describe("idle background settings", () => {
+  it("defaults to the dark background, also for files written before", () => {
+    const ui = settingsSchema.parse({ ui: { language: "de" } }).ui;
+    expect(ui.idle_background).toBe("default");
+    expect(ui.idle_background_image).toBe("");
+  });
+
+  it("takes file names only, never paths or URLs", () => {
+    for (const name of ["a.jpg", "Berge am See.JPEG", "nacht.webp"]) {
+      expect(backgroundImageNameSchema.safeParse(name).success, name).toBe(true);
+    }
+    for (const name of ["../a.jpg", "a/b.png", "C:\\a.png", "http://x/a.jpg", ".a.jpg", "a.svg", ""]) {
+      expect(backgroundImageNameSchema.safeParse(name).success, name).toBe(false);
     }
   });
 });

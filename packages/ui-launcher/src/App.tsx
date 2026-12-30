@@ -25,6 +25,7 @@ import { type NavTarget, primaryAction } from "./catalog-ui";
 import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
 import type { PlayHandler } from "./HeroInfo";
+import { IdleBackground } from "./IdleBackground";
 import { MiniPlayer } from "./MiniPlayer";
 import { MusicPage } from "./MusicPage";
 import { PhotosPage } from "./PhotosPage";
@@ -417,6 +418,8 @@ export default function App() {
   const handleItemFocus = useCallback((item: CatalogItem | null) => {
     focusedItem.current = item;
   }, []);
+  /** A title is selected on the section page: the idle background gives way to its backdrop. */
+  const [selection, setSelection] = useState(false);
   const openDetails = useCallback((item: CatalogItem) => open({ name: "details", item }), [open]);
   /** PLAY_PAUSE / gamepad X: starts the item on screen; `false` if there is none. */
   const playCurrent = (): boolean => {
@@ -553,10 +556,22 @@ export default function App() {
 
   const banner: PlayMessage | null = daemon.lastError ? { kind: "error", text: daemon.lastError } : message;
 
+  const sectionPage = page.name !== "settings" && page.name !== "photos" && page.name !== "music";
+  const onScreen = state?.active_app === undefined || state.active_app === "launcher";
+
   return (
     <FocusContext.Provider value={focusKey}>
       <OledProtection ui={ui} />
       <div ref={ref} className="qp-page-y relative flex h-screen w-screen flex-col gap-[1rem] overflow-clip">
+        {/* First: everything else is painted above it. */}
+        <IdleBackground
+          client={client}
+          mode={ui.idle_background}
+          image={ui.idle_background_image}
+          immich={settings.settings?.immich?.enabled === true}
+          visible={sectionPage && !selection}
+          paused={ambient.active || !onScreen}
+        />
         <TopNav
           active={page.name}
           onNavigate={handleNavigate}
@@ -593,6 +608,7 @@ export default function App() {
             onDetails={openDetails}
             onOpenSettings={openSettings}
             onItemFocus={handleItemFocus}
+            onSelectionChange={setSelection}
             accounts={state?.profiles?.jellyfin_accounts}
             profile={accountFilter}
             onProfileChange={setAccountFilter}

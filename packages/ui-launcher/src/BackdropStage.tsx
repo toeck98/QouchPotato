@@ -42,7 +42,7 @@ function show(stage: Stage, url: string): Stage {
 }
 
 /**
- * Fullscreen picture behind the catalog. Two `<img>` layers crossfade (opacity only, see `.qp-backdrop-layer`); a new
+ * Fullscreen picture behind the catalog; see-through without one. Two `<img>` layers crossfade (opacity only, see `.qp-backdrop-layer`); a new
  * picture is preloaded and decoded first, meanwhile its BlurHash is visible at once. It is never pixel-shifted.
  */
 export const BackdropStage = memo(function BackdropStage({
@@ -92,7 +92,7 @@ export const BackdropStage = memo(function BackdropStage({
     <div
       data-testid="backdrop-stage"
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 overflow-hidden bg-[#05060a]"
+      className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       <div className={`absolute inset-0 ${kenBurns ? "qp-ken-burns" : ""}`}>
         {stage.placeholder && (

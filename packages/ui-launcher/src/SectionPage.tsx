@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { Loader2, RefreshCw, Settings } from "lucide-react";
 import {
@@ -102,6 +102,8 @@ export interface SectionPageProps {
   onOpenSettings: (tab: SettingsTab) => void;
   /** Focused catalog item (`null`: an app tile); used by the global PLAY_PAUSE key. */
   onItemFocus: (item: CatalogItem | null) => void;
+  /** Whether a title is selected, i.e. its backdrop and hero are on screen. */
+  onSelectionChange?: (selected: boolean) => void;
   /** Connected Jellyfin accounts; with any, the Jellyfin sections offer filter chips. */
   accounts?: readonly JellyfinAccountSummary[] | undefined;
   /** Account of the active chip (`null`: „Alle“). */
@@ -130,6 +132,7 @@ export const SectionPage = memo(function SectionPage({
   onDetails,
   onOpenSettings,
   onItemFocus,
+  onSelectionChange,
   accounts,
   profile = null,
   onProfileChange,
@@ -159,6 +162,9 @@ export const SectionPage = memo(function SectionPage({
     // Personal rows hold one card per account: prefer the card of the same account.
     return all.find((i) => sameCard(i, selected)) ?? all.find((i) => i.id === selected.id) ?? selected;
   }, [rows, selected]);
+
+  const selection = item !== null;
+  useEffect(() => onSelectionChange?.(selection), [selection, onSelectionChange]);
 
   const home = section === "home";
   const hasRows = rows.length > 0;
