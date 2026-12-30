@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/toeck98/QouchPotato/compare/v0.2.17...v0.3.0) (2026-12-30)
+
+
+### Features
+
+* add switch-to-desktop and quit-app actions ([#146](https://github.com/toeck98/QouchPotato/issues/146)) ([5a39ae6](https://github.com/toeck98/QouchPotato/commit/5a39ae61a8ad117b81f246c127a231fc2aacd371))
+* add unified download progress tracking and retry support ([#148](https://github.com/toeck98/QouchPotato/issues/148)) ([1150532](https://github.com/toeck98/QouchPotato/commit/115053241fd7811b75366c7d97c0641673f43471))
+* **cache:** add opt-in Jellyfin image cache and smart-next prefetch ([#151](https://github.com/toeck98/QouchPotato/issues/151)) ([3b3bf39](https://github.com/toeck98/QouchPotato/commit/3b3bf39fd6d25ad44c0097fe6eb5cd0e5509dfef))
+* **player:** add Jellyfin Trickplay seek preview for built-in mpv player ([#152](https://github.com/toeck98/QouchPotato/issues/152)) ([b33107a](https://github.com/toeck98/QouchPotato/commit/b33107a6eb60aa421fde20b16511f0be97dc7948))
+* **trailers:** improve rate limits, pace presets, 1080p default, and KinoCheck ([#147](https://github.com/toeck98/QouchPotato/issues/147)) ([157cc2e](https://github.com/toeck98/QouchPotato/commit/157cc2ea728e686b7814f2808ed02914ca410c55))
+* **ui:** add Cache menu, migrate cache settings, and add downloads submenu ([#150](https://github.com/toeck98/QouchPotato/issues/150)) ([cb2c531](https://github.com/toeck98/QouchPotato/commit/cb2c5316c67413a3acfc3552d195666147f4e6a0))
+* **ui:** show logo beside wordmark and replace app tiles with logos ([#145](https://github.com/toeck98/QouchPotato/issues/145)) ([b5545c9](https://github.com/toeck98/QouchPotato/commit/b5545c9cf20dc57caad1dcb53d8292495c5f6ff7))
+
+
+### Miscellaneous
+
+* prepare release 0.3.0 ([#154](https://github.com/toeck98/QouchPotato/issues/154)) ([0a0f10e](https://github.com/toeck98/QouchPotato/commit/0a0f10eb88ad3a0dcc74a2252fbc17f519da79d4))
+
 ## [0.2.17](https://github.com/toeck98/QouchPotato/compare/v0.2.16...v0.2.17) (2026-12-30)
 
 
