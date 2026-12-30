@@ -819,6 +819,20 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return this.running.has(app);
   }
 
+  /**
+   * Whether the app's window is in front, merely on the screen, or not there. Also finds a browser window that
+   * belongs to another process than the one that was started.
+   */
+  windowPresence(app: AppId): "front" | "visible" | "missing" {
+    const handle = this.resolveWindow(app) ?? this.findWindowByMatcher(app);
+    if (handle === null) return "missing";
+    const info = this.windows.getWindowInfo(handle);
+    if (!info?.visible) return "missing";
+    const front = this.windows.getForegroundWindow();
+    if (front === null) return "visible";
+    return front === handle || this.windows.getWindowInfo(front)?.pid === info.pid ? "front" : "visible";
+  }
+
   getPid(app: AppId): number | undefined {
     return this.running.get(app)?.proc.pid;
   }

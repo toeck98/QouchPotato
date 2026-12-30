@@ -6,7 +6,7 @@ import type { CliArgs } from "./cli.js";
 import { loadConfig } from "./config/loader.js";
 import { type InstallContext, resolveConfigPath, resolveInstallContext } from "./core/install-context.js";
 import { createDefaultSecretStore, type SecretStore } from "./core/secret-store.js";
-import { signalSplash } from "./core/splash-signal.js";
+import { type LauncherScreen, launcherReadiness, signalSplash, type WindowPresence } from "./core/splash-signal.js";
 import { API_TOKEN_ENV, API_TOKEN_FILE_NAME, loadOrCreateApiToken } from "./security/api-token.js";
 
 /**
@@ -66,19 +66,31 @@ export async function openLauncher(deps: OpenDeps): Promise<void> {
   if (!res.ok) throw new Error(`The daemon refused to open the launcher (HTTP ${res.status})`);
 }
 
-/** Whether the launcher page is up. `true` if the daemon cannot tell, so nothing waits for nothing. */
-export async function isLauncherConnected(
+/**
+ * Polls the daemon about the launcher: page rendered, and where its window is. What the daemon cannot tell counts as
+ * ready, so nothing waits for nothing.
+ */
+export function remoteLauncherReadiness(
   baseUrl: string,
   token: string,
   request: typeof fetch = fetch,
-): Promise<boolean> {
-  const res = await request(`${baseUrl}/api/v1/apps/launcher`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    signal: AbortSignal.timeout(2_000),
-  });
-  if (!res.ok) return true;
-  const body = (await res.json()) as { connected?: unknown };
-  return body.connected !== false;
+  now: () => number = Date.now,
+): () => Promise<boolean> {
+  let latest: { ui_ready?: unknown; window?: unknown } = {};
+  const screen: LauncherScreen = {
+    uiReady: () => latest.ui_ready !== false,
+    window: () => (latest.window === undefined ? "front" : (latest.window as WindowPresence)),
+  };
+  const ready = launcherReadiness(screen, now);
+  return async () => {
+    const res = await request(`${baseUrl}/api/v1/apps/launcher`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (!res.ok) return true;
+    latest = (await res.json()) as typeof latest;
+    return ready();
+  };
 }
 
 /** Address the shortcut reaches the daemon at: a wildcard bind is reached through loopback. */
@@ -166,8 +178,8 @@ export async function openFromShortcut(args: CliArgs, splashSignal?: string): Pr
     // The window is there; its page may still be loading behind the splash.
     if (splashSignal) {
       await signalSplash(splashSignal, {
-        ready: async () => isLauncherConnected(baseUrl, await token()),
-        timeoutMs: 10_000,
+        ready: remoteLauncherReadiness(baseUrl, await token()),
+        timeoutMs: 30_000,
       });
     }
     return 0;

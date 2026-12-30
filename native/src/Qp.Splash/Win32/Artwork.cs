@@ -19,6 +19,52 @@ internal static unsafe class Artwork
 
     private const uint AccentColor = 0x00D9736D;
 
+    /// <summary>COLORREF of #9aa0ae (status), #f08a8a (failure) and #1b1d2b (track of the progress bar).</summary>
+    private const uint StatusColor = 0x00AEA09A;
+    private const uint ErrorColor = 0x008A8AF0;
+    private const uint TrackColor = 0x002B1D1B;
+
+    private const uint DrawTextFlags = 0x0001 /* center */ | 0x0010 /* word break */ | 0x0800 /* no prefix */
+        | 0x2000 /* edit control: no half line */ | 0x8000 /* end ellipsis */;
+
+    /// <summary>The update screen's text below the name, and a running bar while nothing failed.</summary>
+    public static void DrawStatus(
+        nint dc, int width, int height, float vmin, nint font, SplashStatus status, TimeSpan elapsed)
+    {
+        var previous = Native.SelectObject(dc, font);
+        _ = Native.SetBkMode(dc, 1); // transparent
+        _ = Native.SetTextColor(dc, status.IsError ? ErrorColor : StatusColor);
+        var area = new Native.Rect
+        {
+            Left = 0,
+            Top = (int)((height / 2) + (18 * vmin)),
+            Right = width,
+            Bottom = (int)((height / 2) + (27 * vmin)),
+        };
+        _ = Native.DrawTextW(dc, status.Text, status.Text.Length, &area, DrawTextFlags);
+        _ = Native.SelectObject(dc, previous);
+
+        if (status.IsError)
+        {
+            return;
+        }
+
+        var left = (width - (30 * vmin)) / 2;
+        var top = (int)((height / 2) + (28 * vmin));
+        var bottom = top + Math.Max(2, (int)(0.6f * vmin));
+        Fill(dc, TrackColor, (int)left, top, (int)(left + (30 * vmin)), bottom);
+        var (from, to) = SplashAnimation.Progress(elapsed);
+        Fill(dc, AccentColor, (int)(left + (30 * vmin * from)), top, (int)(left + (30 * vmin * to)), bottom);
+    }
+
+    private static void Fill(nint dc, uint color, int left, int top, int right, int bottom)
+    {
+        var brush = Native.CreateSolidBrush(color);
+        var area = new Native.Rect { Left = left, Top = top, Right = right, Bottom = bottom };
+        _ = Native.FillRect(dc, &area, brush);
+        _ = Native.DeleteObject(brush);
+    }
+
     /// <summary>Draws into <paramref name="dc"/>, a black area of the given size; 1 vmin = <paramref name="vmin"/> px.</summary>
     public static void Draw(nint dc, int width, int height, float vmin, nint font, TimeSpan elapsed)
     {

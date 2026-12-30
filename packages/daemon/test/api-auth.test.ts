@@ -269,7 +269,7 @@ describe("API token auth (REST)", () => {
     const url = "/api/v1/apps/launcher";
     expect((await api.app.inject({ method: "GET", url })).statusCode).toBe(401);
     const res = await api.app.inject({ method: "GET", url, headers: { authorization: `Bearer ${TOKEN}` } });
-    expect(res.json()).toEqual({ connected: false });
+    expect(res.json()).toEqual({ connected: false, ui_ready: false, window: "front" });
   });
 
   it("GET /health also works without auth", async () => {

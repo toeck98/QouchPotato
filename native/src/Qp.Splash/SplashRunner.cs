@@ -38,8 +38,8 @@ public interface IChildProcess : IDisposable
 
 public interface ISplashWindow : IDisposable
 {
-    /// <summary>Animates until <paramref name="opacity"/> returns <c>null</c>.</summary>
-    void Run(Func<double?> opacity);
+    /// <summary>Animates until <paramref name="frame"/> returns <c>null</c>.</summary>
+    void Run(Func<SplashFrame?> frame);
 }
 
 public interface ISplashHost
@@ -54,6 +54,9 @@ public interface ISplashHost
 
     /// <summary>A file path that does not exist yet.</summary>
     string NewSignalFile();
+
+    /// <summary>Why a window closed, for looking into reports from real machines. Never throws.</summary>
+    void Trace(string message);
 }
 
 /// <summary>
@@ -86,8 +89,9 @@ public static class SplashRunner
             using var child = host.Start(ChildCommand.For(options, signal));
             if (window is not null)
             {
-                Show(window, child, signal!, new SplashTimeline(options.Timeout, SplashTimeline.DefaultFade), () =>
-                    time.GetElapsedTime(started));
+                var timeline = new SplashTimeline(options.Timeout, SplashTimeline.DefaultFade);
+                Show(window, child, signal!, timeline, () => time.GetElapsedTime(started));
+                host.Trace($"launch screen closed: {timeline.Reason} after {time.GetElapsedTime(started).TotalSeconds:0.0} s");
             }
 
             // Released now, not at process end: the daemon runs for weeks and the next start wants a window again.
@@ -121,7 +125,9 @@ public static class SplashRunner
     {
         try
         {
-            window.Run(() => timeline.Opacity(elapsed(), File.Exists(signal), child.HasExited));
+            window.Run(() => timeline.Opacity(elapsed(), File.Exists(signal), child.HasExited) is { } opacity
+                ? new SplashFrame(opacity)
+                : null);
         }
         catch (Exception)
         {

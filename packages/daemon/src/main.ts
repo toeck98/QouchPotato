@@ -2,7 +2,8 @@
 import { bootstrapDaemon, isSimulateEnv } from "./bootstrap.js";
 import { type CliArgs, parseArgs, USAGE } from "./cli.js";
 import { createIcaclsAclRepairHook, formatRepairSummary, runRepair } from "./core/repair.js";
-import { signalSplash, takeSplashSignal } from "./core/splash-signal.js";
+import { launcherReadiness, signalSplash, takeSplashSignal } from "./core/splash-signal.js";
+import { pendingUpdateScreen, updateScreenDir } from "./core/update-screen.js";
 import { openFromShortcut } from "./open.js";
 
 /**
@@ -15,6 +16,9 @@ import { openFromShortcut } from "./open.js";
  */
 
 export { type CliArgs, parseArgs };
+
+/** Longer than the launch screen stays by itself (`SplashOptions.DefaultTimeoutSeconds`). */
+const SPLASH_WAIT_MS = 90_000;
 
 /** `repair` sub command: exit code 0 = ok, 1 = fatal errors. */
 async function repair(args: CliArgs): Promise<number> {
@@ -69,12 +73,14 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
 
   const info = await daemon.start();
-  if (splashSignal) {
-    // Without auto launch there is no launcher to wait for.
-    void signalSplash(splashSignal, {
-      ready: () => !daemon.config.apps.launcher.auto_launch || daemon.api.launcherConnected(),
-      timeoutMs: 20_000,
-    });
+  // The launch screen of this start, and the update screen a previous daemon left open (it covers a launch screen).
+  const screens = [splashSignal, pendingUpdateScreen(updateScreenDir(process.env))].filter((f) => f !== undefined);
+  if (screens.length > 0) {
+    const rendered = launcherReadiness(daemon.launcherScreen);
+    // Without auto launch there is no launcher to wait for, and another app on the screen needs no cover.
+    const ready = () =>
+      !daemon.config.apps.launcher.auto_launch || daemon.state.getState().active_app !== "launcher" || rendered();
+    for (const file of screens) void signalSplash(file, { ready, timeoutMs: SPLASH_WAIT_MS });
   }
   log.info(`[daemon] QouchPotato daemon running${daemon.simulate ? " (simulate mode)" : ""}`);
   log.info(`[daemon] listening on ${info.host}:${info.port}`);

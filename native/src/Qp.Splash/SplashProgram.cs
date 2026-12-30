@@ -22,7 +22,10 @@ public static class SplashProgram
 
         try
         {
-            return SplashRunner.Run(options, new WindowsSplashHost(), TimeProvider.System);
+            var host = new WindowsSplashHost(withStatus: options.Update is not null);
+            return options.Update is null
+                ? SplashRunner.Run(options, host, TimeProvider.System)
+                : UpdateScreenRunner.Run(options, host, TimeProvider.System);
         }
         catch (Exception)
         {
@@ -33,8 +36,31 @@ public static class SplashProgram
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsSplashHost : ISplashHost
+internal sealed class WindowsSplashHost(bool withStatus) : ISplashHost
 {
+    private const long MaxTraceBytes = 64 * 1024;
+
+    public void Trace(string message)
+    {
+        try
+        {
+            var file = new FileInfo(Path.Combine(Path.GetTempPath(), "qp-splash.log"));
+            var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff} [{Environment.ProcessId}] {message}{Environment.NewLine}";
+            if (file.Exists && file.Length > MaxTraceBytes)
+            {
+                File.WriteAllText(file.FullName, line);
+            }
+            else
+            {
+                File.AppendAllText(file.FullName, line);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Diagnostics only.
+        }
+    }
+
     public IDisposable? TryAcquireScreen()
     {
         // Only the existence of the name matters: a cold start through the shortcut also starts the task.
@@ -48,7 +74,7 @@ internal sealed class WindowsSplashHost : ISplashHost
         return null;
     }
 
-    public ISplashWindow OpenWindow() => Win32SplashWindow.Open();
+    public ISplashWindow OpenWindow() => Win32SplashWindow.Open(withStatus);
 
     public string NewSignalFile() =>
         Path.Combine(Path.GetTempPath(), $"qp-splash-{Guid.NewGuid():N}.ready");

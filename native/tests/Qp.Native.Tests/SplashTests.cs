@@ -11,12 +11,13 @@ public sealed class SplashTests
     // ---- arguments -----------------------------------------------------------------------------------------
 
     [Fact]
-    public void Without_arguments_it_runs_open_with_a_20_second_limit()
+    public void Without_arguments_it_runs_open_with_a_45_second_limit()
     {
         var options = SplashOptions.Parse([], AppDir)!;
 
         Assert.False(options.Daemon);
-        Assert.Equal(TimeSpan.FromSeconds(20), options.Timeout);
+        Assert.Null(options.Update);
+        Assert.Equal(TimeSpan.FromSeconds(45), options.Timeout);
         Assert.Equal(AppDir, options.AppDir);
         Assert.Empty(options.DaemonArgs);
     }
@@ -119,6 +120,7 @@ public sealed class SplashTests
         Assert.Equal(host.Signal, host.Command!.SignalFile);
         Assert.False(File.Exists(host.Signal));
         Assert.True(host.Frames < 30);
+        Assert.StartsWith("launch screen closed: Signal after ", Assert.Single(host.Traces));
     }
 
     [Fact]
@@ -269,12 +271,16 @@ public sealed class SplashTests
 
         public string NewSignalFile() => Signal;
 
+        public List<string> Traces { get; } = [];
+
+        public void Trace(string message) => Traces.Add(message);
+
         private sealed class FakeWindow(FakeHost host) : ISplashWindow
         {
-            public void Run(Func<double?> opacity)
+            public void Run(Func<SplashFrame?> frame)
             {
                 host.Log.Add("run");
-                while (opacity() is not null)
+                while (frame() is not null)
                 {
                     host.OnFrame?.Invoke(host, ++host.Frames);
                     host.Time.Elapsed += Ms(30);

@@ -36,12 +36,16 @@ internal sealed unsafe class Win32SplashWindow : ISplashWindow
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private nint _window;
     private nint _font;
+    private nint _statusFont;
     private float _vmin;
     private Native.Rect _content;
-    private Func<double?>? _opacity;
+    private Func<SplashFrame?>? _frame;
+    private SplashStatus? _status;
+    private bool _withStatus;
     private int _ticks;
 
-    public static Win32SplashWindow Open()
+    /// <param name="withStatus">Leave room for the text and progress bar of the update screen.</param>
+    public static Win32SplashWindow Open(bool withStatus)
     {
         _ = Native.SetProcessDpiAwarenessContext(-4); // per monitor v2: physical pixels
 
@@ -52,15 +56,15 @@ internal sealed unsafe class Win32SplashWindow : ISplashWindow
             throw new InvalidOperationException("GDI+ is not available");
         }
 
-        var self = new Win32SplashWindow();
+        var self = new Win32SplashWindow { _withStatus = withStatus };
         s_current = self;
         self.Create();
         return self;
     }
 
-    public void Run(Func<double?> opacity)
+    public void Run(Func<SplashFrame?> frame)
     {
-        _opacity = opacity;
+        _frame = frame;
         _ = Native.SetTimer(_window, 1, 30, 0);
         Native.Msg message;
         while (Native.GetMessageW(&message, 0, 0, 0) > 0)
@@ -81,6 +85,12 @@ internal sealed unsafe class Win32SplashWindow : ISplashWindow
         {
             _ = Native.DeleteObject(_font);
             _font = 0;
+        }
+
+        if (_statusFont != 0)
+        {
+            _ = Native.DeleteObject(_statusFont);
+            _statusFont = 0;
         }
 
         s_current = null;
@@ -114,14 +124,17 @@ internal sealed unsafe class Win32SplashWindow : ISplashWindow
         var primaryHeight = Native.GetSystemMetrics(1);
 
         _vmin = Math.Min(primaryWidth, primaryHeight) / 100f;
-        var contentWidth = (int)(60 * _vmin);
-        var contentHeight = (int)(36 * _vmin);
+        // Both sizes are centred, so the artwork stays where the launch screen had it.
+        var contentWidth = (int)((_withStatus ? 80 : 60) * _vmin);
+        var contentHeight = (int)((_withStatus ? 62 : 36) * _vmin);
         _content.Left = ((primaryWidth - contentWidth) / 2) - left;
         _content.Top = ((primaryHeight - contentHeight) / 2) - top;
         _content.Right = _content.Left + contentWidth;
         _content.Bottom = _content.Top + contentHeight;
         _font = Native.CreateFontW(
             -(int)(7 * _vmin), 0, 0, 0, 800, 0, 0, 0, 1, 0, 0, 4 /* anti-aliased */, 0, "Segoe UI");
+        _statusFont = Native.CreateFontW(
+            -(int)(3 * _vmin), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
 
         _window = Native.CreateWindowExW(
             WsExTopmost | WsExToolWindow | WsExLayered | WsExNoActivate,
@@ -175,14 +188,15 @@ internal sealed unsafe class Win32SplashWindow : ISplashWindow
 
     private void Tick(nint window)
     {
-        var opacity = _opacity?.Invoke();
-        if (opacity is null)
+        var frame = _frame?.Invoke();
+        if (frame is null)
         {
             _ = Native.DestroyWindow(window);
             return;
         }
 
-        _ = Native.SetLayeredWindowAttributes(window, 0, (byte)Math.Clamp(opacity.Value * 255, 0, 255), LwaAlpha);
+        _status = frame.Status;
+        _ = Native.SetLayeredWindowAttributes(window, 0, (byte)Math.Clamp(frame.Opacity * 255, 0, 255), LwaAlpha);
 
         // The task bar and new windows may put themselves on top.
         if (++_ticks % 16 == 0)
@@ -208,6 +222,11 @@ internal sealed unsafe class Win32SplashWindow : ISplashWindow
         var all = new Native.Rect { Right = width, Bottom = height };
         _ = Native.FillRect(memory, &all, Native.GetStockObject(4));
         Artwork.Draw(memory, width, height, _vmin, _font, _clock.Elapsed);
+        if (_status is { } status)
+        {
+            Artwork.DrawStatus(memory, width, height, _vmin, _statusFont, status, _clock.Elapsed);
+        }
+
         _ = Native.BitBlt(screen, _content.Left, _content.Top, width, height, memory, 0, 0, SrcCopy);
 
         _ = Native.SelectObject(memory, previous);

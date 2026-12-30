@@ -138,6 +138,8 @@ export class DaemonClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private wantV2: boolean;
   private awaitingAck = false;
+  /** See {@link reportUiReady}. */
+  private uiReady = false;
   private resyncPending = false;
   private resyncAttempts = 0;
   // REST/WebSocket race: `stateGen` counts state generations. A push or a new connect() starts a new generation
@@ -282,6 +284,15 @@ export class DaemonClient {
   /** Somebody uses this UI (resets the idle time of the appliance). `false` if not sent. */
   reportActivity(): boolean {
     return this.snapshot.protocol === 2 && this.send({ type: "UI_ACTIVITY" });
+  }
+
+  /**
+   * The launcher's first page is rendered: the daemon may take the native launch screen away. Remembered and sent
+   * again on every new connection (the daemon may have restarted).
+   */
+  reportUiReady(): void {
+    this.uiReady = true;
+    if (this.snapshot.protocol === 2) this.send({ type: "UI_READY" });
   }
 
   // ---- internals -------------------------------------------------------------------
@@ -461,7 +472,10 @@ export class DaemonClient {
         const version = msg["protocol_version"] === 2 ? 2 : 1;
         const caps = isObject(msg["capabilities"]) ? (msg["capabilities"] as unknown as CapabilitiesResponse) : null;
         this.update({ protocol: version, ...(caps ? { capabilities: caps } : {}) });
-        if (version === 2) this.subscribeState(ws);
+        if (version === 2) {
+          this.subscribeState(ws);
+          if (this.uiReady) this.sendRaw(ws, { type: "UI_READY" });
+        }
         return;
       }
       case "SNAPSHOT":
@@ -491,6 +505,8 @@ export class DaemonClient {
         const reason = msg["reason"];
         if (typeof reason !== "string" || !(BYE_REASONS as readonly string[]).includes(reason)) return;
         if (reason === "protocol_mismatch") this.wantV2 = false;
+        // This page is about to be replaced: it must not report the updated app as ready.
+        if (reason === "update") this.uiReady = false;
         const message = nonBlank(msg["message"]);
         this.emit({ type: "bye", reason: reason as ByeReason, ...(message ? { message } : {}) });
         return;

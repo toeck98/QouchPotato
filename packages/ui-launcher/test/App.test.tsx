@@ -37,6 +37,28 @@ const modeButton = (text: string) => {
   return hit;
 };
 
+describe("Launcher App: UI ready", () => {
+  const readyFrames = (ws: FakeWebSocket) => ws.rawSent.filter((s) => s.includes('"UI_READY"')).length;
+  const ack = { type: "HELLO_ACK", protocol_version: 2 };
+
+  it("is reported once the page shows the daemon's state, and again after a reconnect", async () => {
+    render(<App />);
+    await flushAsync();
+    const first = FakeWebSocket.last;
+    first.serverOpen();
+    first.serverSend(ack);
+    expect(readyFrames(first)).toBe(0); // connected, but nothing to show yet
+    first.serverSend({ type: "SNAPSHOT", seq: 1, state: makeState() });
+    await waitFor(() => expect(readyFrames(first)).toBe(1), { timeout: 5000 });
+
+    first.serverClose();
+    await waitFor(() => expect(FakeWebSocket.last).not.toBe(first), { timeout: 3000 });
+    FakeWebSocket.last.serverOpen();
+    FakeWebSocket.last.serverSend(ack);
+    expect(readyFrames(FakeWebSocket.last)).toBeGreaterThan(0);
+  }, 15_000);
+});
+
 describe("Launcher App: status bar", () => {
   it("shows Offline until the WebSocket is open, then Live", async () => {
     render(<App />);

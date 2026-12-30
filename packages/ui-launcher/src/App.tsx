@@ -37,7 +37,7 @@ import { QuickSettingsDrawer } from "./QuickSettingsDrawer";
 import { SectionPage } from "./SectionPage";
 import { SettingsPage, type SettingsTab } from "./SettingsPage";
 import { SetupGuide } from "./SetupGuide";
-import { dismissSplash, SPLASH_MAX_MS } from "./splash";
+import { afterPaint, dismissSplash, SPLASH_MAX_MS, UI_READY_SETTINGS_GRACE_MS } from "./splash";
 import { StatusStrip } from "./StatusStrip";
 import { SystemPage } from "./SystemPage";
 import { navKeyOf, TopNav } from "./TopNav";
@@ -232,6 +232,12 @@ export default function App() {
   }, [ready]);
   const updates = useUpdates(client);
   const settings = useSettings(client);
+  // The native launch / update screen stays in front until this page is really there (daemon `UI_READY`).
+  const settled = settings.settings !== null;
+  useEffect(() => {
+    if (!ready) return;
+    return afterPaint(() => client.reportUiReady(), settled ? 0 : UI_READY_SETTINGS_GRACE_MS);
+  }, [ready, settled, client]);
   const ui = useMemo(() => uiSettingsOf(settings.settings), [settings.settings]);
   const router = useRouter();
   const { page, overlay, navigate, open, back, setRoot } = router;

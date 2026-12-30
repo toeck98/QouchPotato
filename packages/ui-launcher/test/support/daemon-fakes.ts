@@ -42,7 +42,7 @@ export function makeCapabilities(patch: Partial<CapabilitiesResponse> = {}): Cap
 }
 
 /** Protocol v2 control frames the shared client sends on its own (handshake/resync), not UI commands. */
-const PROTOCOL_FRAMES = new Set(["HELLO", "SUBSCRIBE", "PING"]);
+const PROTOCOL_FRAMES = new Set(["HELLO", "SUBSCRIBE", "PING", "UI_READY"]);
 
 /** Controllable stand-in for the browser WebSocket (the "server side" is driven by the test). */
 export class FakeWebSocket {
