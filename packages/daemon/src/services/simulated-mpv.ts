@@ -52,7 +52,7 @@ export function createSimulatedMpv(): {
       write(chunk, _encoding, callback) {
         buffer += String(chunk);
         for (let nl = buffer.indexOf("\n"); nl !== -1; nl = buffer.indexOf("\n")) {
-          const { command, request_id } = JSON.parse(buffer.slice(0, nl)) as { command: unknown[]; request_id: number };
+          const { command, request_id } = JSON.parse(buffer.slice(0, nl)) as { command: unknown; request_id: number };
           buffer = buffer.slice(nl + 1);
           handle(command, request_id);
         }
@@ -67,7 +67,9 @@ export function createSimulatedMpv(): {
       const id = observed.get(name);
       if (id !== undefined) send({ event: "property-change", id, name, data: value });
     };
-    function handle([name, first, second]: unknown[], request_id: number): void {
+    function handle(command: unknown, request_id: number): void {
+      // Commands with named arguments (`osd-overlay`) are an object; there is nothing to simulate for them.
+      const [name, first, second] = Array.isArray(command) ? command : [];
       send({ request_id, error: "success", data: name === "get_property" ? properties[String(first)] : null });
       if (name === "observe_property") {
         observed.set(String(second), Number(first));

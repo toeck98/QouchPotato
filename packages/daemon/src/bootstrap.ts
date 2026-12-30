@@ -129,7 +129,9 @@ import { TlsListener } from "./services/tls-listener.js";
 import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
 import { createTrailerIntegration, type TrailerIntegration } from "./services/trailers/trailer-integration.js";
 import { UPDATE_FILES, UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
+import { ProcessToolRunner, type ToolRunner } from "./platform/tool-runner.js";
 import { connectIpcSocket, pickTvDisplay, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
+import { sweepTrickplay } from "./services/player/trickplay.js";
 import { WingetAppInstaller } from "./services/app-installer.js";
 import { DownloadRegistry } from "./services/downloads.js";
 import { trackUpdateDownload } from "./services/update-download.js";
@@ -340,6 +342,8 @@ export interface CreateDaemonOptions {
   immichFetch?: typeof fetch;
   /** HTTP client for Twitch. Default: none in simulate mode, else the global `fetch`. */
   twitchFetch?: typeof fetch;
+  /** Runs ffmpeg for the seek preview of the built-in player. Default: the installed tools in native mode, else none. */
+  playerTools?: ToolRunner;
   /** Jellyfin Media Player remote play: profile argument, polling clock (tests). */
   jellyfinJmp?: Pick<JellyfinPlayerRouterOptions, "profileArgs" | "setTimeout" | "now">;
   /**
@@ -1044,6 +1048,21 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       });
   if (jellyfinImages) imageProxy.clearAlso(jellyfinImages);
 
+  // ffmpeg for the seek preview: what the trailer downloads installed, or one on the PATH.
+  const jobHost = path.join(installContext.installDir, "bin", "qp-winhelper.exe");
+  const playerTools =
+    options.playerTools ??
+    (native
+      ? new ProcessToolRunner({
+          toolsDir: installContext.dirs.tools,
+          jobHost: existsSync(jobHost) ? jobHost : null,
+          env,
+        })
+      : null);
+  // Its own directory, emptied at every start.
+  const trickplayDir = path.join(installContext.dataDir, "cache", "trickplay");
+  const trickplay = playerTools ? { tools: playerTools, dir: trickplayDir } : null;
+
   const jellyfin = createJellyfinIntegration({
     imageCache: () => (settings.get().cache.jellyfin_image_cache_enabled ? jellyfinImages : null),
     config: config.jellyfin,
@@ -1060,6 +1079,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       host: player,
       apps: appManager,
       dataDir: installContext.dataDir,
+      trickplay,
       ...(options.jellyfinJmp ? { jmp: options.jellyfinJmp } : {}),
       ...(options.playerOptions?.setTimeout ? { setTimeout: options.playerOptions.setTimeout } : {}),
       ...(options.playerOptions?.clearTimeout ? { clearTimeout: options.playerOptions.clearTimeout } : {}),
@@ -1594,6 +1614,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         await bluetooth.start().catch((e) => log.warn(`[bluetooth] start failed: ${errMsg(e)}`));
         await media.start().catch((e) => log.warn(`[media] start failed: ${errMsg(e)}`));
         mqtt.start();
+        // Before anything can play: what a crash left of earlier seek previews.
+        if (trickplay) {
+          await sweepTrickplay(trickplay.dir).catch((e) => log.warn(`[trickplay] cleanup failed: ${errMsg(e)}`));
+        }
         // After the settings were loaded: accounts, catalog provider and sockets.
         jellyfin.start();
         // Whoever has a Jellyfin account needs mpv: load it before the first „Abspielen“, without blocking the start.

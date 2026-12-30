@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { CatalogInvalidatedPayload, CatalogPlayResult } from "@qouchpotato/protocol";
+import type { ToolRunner } from "../../platform/tool-runner.js";
 import type { MediaUrlSigner } from "../../security/media-signer.js";
 import type { AppManager, ForegroundClaim } from "../app-manager.js";
-import type { PlayerEndInfo, PlayerHost, PlayerStatus } from "../player-host.js";
+import { parseTrickplay, TrickplayLoader } from "../player/trickplay.js";
+import type { PlayerEndInfo, PlayerHost, PlayerStatus, PlayRequest } from "../player-host.js";
 import { CatalogError } from "./catalog-service.js";
 import type { JellyfinAccountManager, JellyfinCredentials } from "./jellyfin-account-manager.js";
 import { type JellyfinClient, type JellyfinItem, type JellyfinPlaybackEvent, serverOrigin } from "./jellyfin-client.js";
@@ -48,6 +50,8 @@ export interface QpJellyfinPlayerOptions {
   nextEpisode?: (finished: FinishedEpisode) => Promise<JellyfinPlayRequest | null>;
   setTimeout?: (callback: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
+  /** Pictures while seeking: ffmpeg and a directory for temporary files. `null`: mpv seeks as usual. */
+  trickplay?: { tools: ToolRunner; dir: string } | null;
   log?: { warn(message: string): void };
 }
 
@@ -63,6 +67,7 @@ interface Playback {
   playSessionId: string;
   claim: ForegroundClaim | null;
   intro: Segment | null;
+  trickplay: TrickplayLoader | null;
   /** `POST /Sessions/Playing` was queued; progress may follow. */
   reporting: boolean;
   ended: boolean;
@@ -186,6 +191,7 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       playSessionId: randomUUID(),
       claim,
       intro: null,
+      trickplay: null,
       reporting: false,
       ended: false,
       timer: null,
@@ -193,26 +199,27 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     };
     const episode = item.Type === "Episode";
     const selection = mpvTracks(base, item, mediaSourceId, trackChoiceFor(request, item));
-    try {
-      await host.play({
-        url: `${base}/Videos/${encodeURIComponent(item.Id)}/stream?static=true&mediaSourceId=${encodeURIComponent(mediaSourceId)}`,
-        httpHeaders: [`Authorization: ${client.authorization(deviceId, token)}`],
-        startSec: Math.floor(resumeTicks / TICKS_PER_SECOND),
-        title: item.Name ?? null,
-        artistOrSeries: (episode ? item.SeriesName : item.ProductionYear?.toString()) ?? null,
-        durationSec: Math.floor((item.RunTimeTicks ?? 0) / TICKS_PER_SECOND),
-        itemId: `jf:${item.Id}`,
-        artworkUrl: this.artworkUrl(item),
-        accountId: account.id,
-        tracks: selection.tracks,
-        externalSubtitles: selection.externalSubtitles,
-        listener: {
-          onStatus: (status) => {
-            if (playback.reporting && !playback.ended) this.report(playback, "progress", status);
-          },
-          onEnded: (info) => this.track(this.finish(playback, info)),
+    const playRequest: PlayRequest = {
+      url: `${base}/Videos/${encodeURIComponent(item.Id)}/stream?static=true&mediaSourceId=${encodeURIComponent(mediaSourceId)}`,
+      httpHeaders: [`Authorization: ${client.authorization(deviceId, token)}`],
+      startSec: Math.floor(resumeTicks / TICKS_PER_SECOND),
+      title: item.Name ?? null,
+      artistOrSeries: (episode ? item.SeriesName : item.ProductionYear?.toString()) ?? null,
+      durationSec: Math.floor((item.RunTimeTicks ?? 0) / TICKS_PER_SECOND),
+      itemId: `jf:${item.Id}`,
+      artworkUrl: this.artworkUrl(item),
+      accountId: account.id,
+      tracks: selection.tracks,
+      externalSubtitles: selection.externalSubtitles,
+      listener: {
+        onStatus: (status) => {
+          if (playback.reporting && !playback.ended) this.report(playback, "progress", status);
         },
-      });
+        onEnded: (info) => this.track(this.finish(playback, info)),
+      },
+    };
+    try {
+      await host.play(playRequest);
     } catch (e) {
       await claim?.release();
       throw e;
@@ -230,6 +237,7 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       this.report(playback, "start", host.status() ?? { paused: false, positionSec: 0, durationSec: 0 });
       this.scheduleProgress(playback);
       this.track(this.loadSegments(playback));
+      this.track(this.loadTrickplay(playback, playRequest));
     }
     return { ok: true, started: true, app_id: "jellyfin", player: "qp_mpv" };
   }
@@ -306,12 +314,37 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     }
   }
 
+  /** Without trickplay data or ffmpeg, or if anything fails, nothing changes about seeking. */
+  private async loadTrickplay(playback: Playback, request: PlayRequest): Promise<void> {
+    const { client, host, log, trickplay } = this.options;
+    const info = parseTrickplay(playback.item.Trickplay, playback.mediaSourceId);
+    if (!trickplay || !info || playback.ended || !trickplay.tools.locate("ffmpeg")) return;
+    const { token, deviceId } = playback.owner;
+    const source = { itemId: playback.item.Id, mediaSourceId: playback.mediaSourceId, width: info.width };
+    const loader = new TrickplayLoader({
+      info,
+      fetchSheet: (index, signal) => client.getTrickplaySheet({ ...source, index }, token, deviceId, signal),
+      tools: trickplay.tools,
+      dir: trickplay.dir,
+      ...(log ? { log } : {}),
+    });
+    // Set before the first wait, so that `finish` always finds it.
+    playback.trickplay = loader;
+    try {
+      if (await loader.start(host.status()?.positionSec ?? 0)) await host.enableSeekPreview(request, loader);
+    } catch (e) {
+      this.warn(`[player] no seek preview: ${errMsg(e)}`);
+    }
+  }
+
   private async finish(playback: Playback, info: PlayerEndInfo): Promise<void> {
     playback.ended = true;
     const clear = this.options.clearTimeout ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout));
     clear(playback.timer);
     if (this.current === playback) this.current = null;
     if (playback.intro) this.emit("intro_segment", null);
+    // Not awaited here: removing files must not delay the way back to the launcher.
+    const removed = playback.trickplay?.finish();
 
     const accountId = playback.owner.account.id;
     const stopped = this.report(playback, "stopped", {
@@ -336,6 +369,7 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
         await playback.claim?.release();
       }
     }
+    await removed;
     await stopped;
   }
 

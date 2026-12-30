@@ -38,7 +38,7 @@ export interface JellyfinIntegrationOptions {
   /** Replaces the built-in player routing (tests). */
   playHandler?: JellyfinPlayHandler;
   /** Enables playback: the built-in mpv player and Jellyfin Media Player. */
-  player?: Pick<QpJellyfinPlayerOptions, "host" | "nextEpisode" | "setTimeout" | "clearTimeout"> & {
+  player?: Pick<QpJellyfinPlayerOptions, "host" | "nextEpisode" | "setTimeout" | "clearTimeout" | "trickplay"> & {
     apps: JmpApps;
     /** Holds the per-account JMP profile directories. */
     dataDir: string;

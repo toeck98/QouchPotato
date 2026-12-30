@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -23,6 +23,7 @@ import {
   type SocketConnector,
 } from "../src/services/player-host.js";
 import { createSimulatedMpv } from "../src/services/simulated-mpv.js";
+import { FakeFfmpeg, JPEG, trickplayOf } from "./helpers/fake-ffmpeg.js";
 import { defaultConfig, waitFor } from "./helpers/fakes.js";
 
 const PAUSE_MS = 20 * 60_000;
@@ -97,7 +98,9 @@ class MockMpvInstance {
 
   /** Names of the commands, `set_property` with its property. */
   get log(): string[] {
-    return this.commands.map((c) => (c[0] === "set_property" ? `set ${c[1]}` : String(c[0])));
+    return this.commands.map((c) =>
+      c[0] === "set_property" ? `set ${c[1]}` : String(c[0] ?? (c as unknown as { name: string }).name),
+    );
   }
 
   onExit(listener: (exit: ProcessExit) => void): () => void {
@@ -132,7 +135,8 @@ class MockMpvInstance {
 
   private handle({ command, request_id }: Command): void {
     this.commands.push(command);
-    const [name, first, second] = command;
+    // Commands with named arguments are an object.
+    const [name, first, second] = Array.isArray(command) ? command : [];
     this.send({ request_id, error: "success", data: name === "get_property" ? this.properties[String(first)] : null });
     if (name === "observe_property") {
       this.observed.set(String(second), Number(first));
@@ -599,6 +603,10 @@ class FakeJellyfin {
   url = "";
   segments: object[] | null = null;
   streams: object[] = [];
+  /** `true`: items have trickplay data. */
+  trickplay = false;
+  /** The sheets are answered with 404. */
+  noSheets = false;
 
   async start(): Promise<void> {
     const { app } = this;
@@ -630,8 +638,12 @@ class FakeJellyfin {
         MediaSources: [{ Id: `src${id}` }],
         MediaStreams: this.streams,
         UserData: { PlaybackPositionTicks: 600_000_000 },
+        ...(this.trickplay ? { Trickplay: trickplayOf(`src${id}`) } : {}),
       };
     });
+    app.get("/Videos/:id/Trickplay/:width/:file", async (_req, reply) =>
+      this.noSheets ? reply.code(404).send() : reply.type("image/jpeg").send(Buffer.from(JPEG)),
+    );
     for (const route of ["/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"]) {
       app.post(route, async (_req, reply) => reply.code(204).send());
     }
@@ -657,6 +669,7 @@ describe("daemon playback", () => {
   let secrets: MemorySecretStore;
   let smtc: MediaTelemetrySnapshot | null;
   let warnings: string[];
+  let ffmpeg: FakeFfmpeg;
 
   const smtcAdapter: MediaTelemetryAdapter = {
     name: "smtc",
@@ -682,6 +695,7 @@ describe("daemon playback", () => {
       settingsStore: new SettingsStore({ file: path.join(dir, settingsFile), debounceMs: 0 }),
       jellyfinFetch: fetch,
       jellyfinWebSocket: null,
+      playerTools: ffmpeg,
       mediaAdapters: [smtcAdapter],
       logger: { info: () => {}, warn: (m) => warnings.push(m), error: (m) => warnings.push(m) },
       playerOptions: {
@@ -720,6 +734,7 @@ describe("daemon playback", () => {
     secrets = new MemorySecretStore();
     smtc = null;
     warnings = [];
+    ffmpeg = new FakeFfmpeg();
   });
 
   afterEach(async () => {
@@ -838,6 +853,81 @@ describe("daemon playback", () => {
     expect(warnings.join("\n")).not.toContain(token);
     expect(routePermission("GET", "/api/v1/player/tracks")).toBe("state.read");
     expect(routePermission("POST", "/api/v1/player/tracks")).toBe("input");
+  });
+
+  const trickplayDir = () => path.join(dir, "cache", "trickplay");
+  const sheets = () => fake.requests.filter((r) => r.url.includes("/Trickplay/"));
+  const seekKey = (action: string) => mpv.last.send({ event: "client-message", args: ["qp-seek", action] });
+  const has = (...words: unknown[]) => mpv.last.commands.some((c) => words.every((w, i) => c[i] === w));
+
+  it("previews the target while seeking and removes the files afterwards", async () => {
+    fake.trickplay = true;
+    mkdirSync(path.join(trickplayDir(), "tp-crashed"), { recursive: true });
+    await startDaemon();
+    expect(existsSync(path.join(trickplayDir(), "tp-crashed"))).toBe(false);
+    const alice = await login("alice");
+    expect((await play(alice)).statusCode).toBe(200);
+    await waitFor(() => has("enable-section", "qp-seek"));
+    const token = fake.tokens.get("alice") as string;
+    expect(sheets()[0]?.url).toBe("/Videos/e1/Trickplay/320/0.jpg?mediaSourceId=srce1");
+    expect(sheets().every((r) => r.authorization.includes(token))).toBe(true);
+    expect(ffmpeg.runs[0]?.args.join(" ")).not.toContain(token);
+
+    mpv.last.property("time-pos", 600);
+    await waitFor(() => daemon.player.status()?.positionSec === 600);
+    seekKey("forward");
+    await waitFor(() => mpv.last.log.includes("overlay-add"));
+    expect(mpv.last.commands.some((c) => c[0] === "seek")).toBe(false);
+    seekKey("confirm");
+    await waitFor(() => has("seek", 610, "absolute"));
+    expect(has("overlay-remove", 0)).toBe(true);
+    expect(has("disable-section", "qp-seek-open")).toBe(true);
+
+    // A new connection has no sections.
+    const arms = () => mpv.last.commands.filter((c) => c[0] === "enable-section" && c[1] === "qp-seek").length;
+    mpv.last.disconnect();
+    await waitFor(() => arms() === 2);
+
+    expect(readdirSync(trickplayDir())).toHaveLength(1);
+    await call("POST", "/api/v1/media/transport", { action: "stop" });
+    await waitFor(() => readdirSync(trickplayDir()).length === 0);
+    expect(warnings.join("\n")).not.toContain(token);
+  });
+
+  it.each([
+    ["without trickplay data", () => {}],
+    [
+      "without ffmpeg",
+      () => {
+        fake.trickplay = true;
+        ffmpeg.installed = false;
+      },
+    ],
+    [
+      "if ffmpeg fails",
+      () => {
+        fake.trickplay = true;
+        ffmpeg.code = 1;
+      },
+    ],
+    [
+      "if the pictures cannot be loaded",
+      () => {
+        fake.trickplay = true;
+        fake.noSheets = true;
+      },
+    ],
+  ])("leaves seeking to mpv %s", async (_name, arrange) => {
+    arrange();
+    await startDaemon();
+    expect((await play(await login("alice"))).statusCode).toBe(200);
+    await new Promise((r) => setTimeout(r, 100));
+    const bound = mpv.last.commands.filter((c) => c[0] === "define-section" || c[0] === "keybind");
+    expect(bound.map((c) => c[1])).not.toContain("qp-seek");
+    expect(bound.map((c) => c[1])).not.toContain("LEFT");
+    expect(bound.map((c) => c[1])).not.toContain("RIGHT");
+    await call("POST", "/api/v1/media/transport", { action: "stop" });
+    await waitFor(() => fake.reports("/Stopped").length === 1);
   });
 
   it("offers the intro skip and ends at EOF with the last position", async () => {
