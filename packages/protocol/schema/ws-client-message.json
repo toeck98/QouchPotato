@@ -150,6 +150,18 @@
             "request_id"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "UI_READY",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },

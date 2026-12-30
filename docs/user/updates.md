@@ -65,6 +65,19 @@ Datenverzeichnis bleibt erhalten). Hat inzwischen eine Wiedergabe, App oder ein 
 zurückgestellte und automatische Updates verschoben. Nach einem abgebrochenen Versuch nimmt der System-Dienst
 10 Minuten lang keinen neuen an.
 
+### Update-Bildschirm
+
+Am Fernseher zeigt ein Vollbild mit Logo, Statustext und Fortschrittsbalken den ganzen Ablauf: „Update wird
+heruntergeladen…“, „Signatur wird geprüft…“, „QouchPotato wird aktualisiert…“, „Wird neu gestartet…“. Er bleibt über
+das Beenden des Dienstes, die stille Installation und den Neustart hinweg stehen, bis der neue Launcher zu sehen ist.
+
+- Kommt das Update nicht vom Fernseher und beginnt während des Downloads eine Wiedergabe, App oder ein Spiel, weicht
+  der Bildschirm sofort.
+- Bei einem Fehler zeigt er kurz den Grund und schließt sich.
+- Geht 3 Minuten lang nichts voran (während der Installation 6 Minuten), schließt er sich von selbst.
+- Das erste Update **auf** eine Version mit Update-Bildschirm läuft noch ohne ihn, weil die bisherige Version ihn
+  nicht startet.
+
 ### Rollback & Sperrliste
 
 Schlägt die Installation fehl, spielt `qp-updater` die zuletzt funktionierende Version wieder ein
@@ -181,6 +194,18 @@ running meanwhile; if the download or a check fails, the settings show why and n
 verified it closes all connections ("BYE: update"), stops, and is restarted after the silent install (system installs
 stay system installs, the data directory is kept). If playback, an app or a game started in the meantime, deferred and
 automatic updates are postponed. After an abandoned attempt the system service accepts no new one for 10 minutes.
+
+### Update screen
+
+On the TV a full screen view with logo, status text and progress bar covers the whole process (download, signature
+check, install, restart). It stays up while the daemon stops, the silent installer runs and the daemon starts again,
+until the new launcher is visible.
+
+- If the update was not started on the TV and playback, an app or a game starts during the download, the screen gets
+  out of the way.
+- On an error it briefly shows the reason and closes.
+- Without progress for 3 minutes (6 minutes while installing) it closes by itself.
+- The first update **to** a version with the update screen runs without it, because the old version does not start it.
 
 ### Rollback & blocklist
 

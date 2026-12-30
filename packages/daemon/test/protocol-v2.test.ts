@@ -318,6 +318,31 @@ describe("WebSocket protocol v2", () => {
     await api.close();
   });
 
+  it("tells whether a launcher has rendered its first page (UI_READY)", async () => {
+    const status = async () =>
+      (await api.app.inject({ url: "/api/v1/apps/launcher", headers: { ...AUTH, host: "127.0.0.1" } })).json();
+    expect(await status()).toEqual({ connected: false, ui_ready: false, window: "front" });
+
+    const other = await open();
+    await other.next();
+    other.send({ type: "UI_READY" });
+    expect(await other.next(ofType("ERROR"))).toMatchObject({ payload: { error: "hello_required" } });
+
+    const launcher = await open();
+    await launcher.next();
+    launcher.send({ type: "HELLO", protocol_version: 2, client_kind: "launcher" });
+    await launcher.next(ofType("HELLO_ACK"));
+    expect(await status()).toEqual({ connected: true, ui_ready: false, window: "front" });
+    launcher.send({ type: "UI_READY" });
+    await settle();
+    expect(api.launcherUiReady()).toBe(true);
+
+    launcher.ws.close();
+    await launcher.closed;
+    await settle();
+    expect(api.launcherUiReady()).toBe(false);
+  });
+
   it("negotiates v2: HELLO_ACK with capabilities, SUBSCRIBE → SNAPSHOT, then RFC 6902 PATCHes", async () => {
     const { c, ack, snapshot } = await openV2();
     expect(serverMessageSchema.parse(ack)).toEqual({

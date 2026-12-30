@@ -56,6 +56,8 @@ import {
   type SecretStore,
 } from "./core/secret-store.js";
 import { SETTINGS_FILE_NAME, SettingsStore } from "./core/settings-store.js";
+import type { LauncherScreen, WindowPresence } from "./core/splash-signal.js";
+import { UpdateScreen, updateScreenDir } from "./core/update-screen.js";
 import { resolveWolMac } from "./core/wol-mac.js";
 import {
   ACTION_LAUNCH_JELLYFIN,
@@ -125,7 +127,7 @@ import {
 import { TlsListener } from "./services/tls-listener.js";
 import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
 import { createTrailerIntegration, type TrailerIntegration } from "./services/trailers/trailer-integration.js";
-import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
+import { UPDATE_FILES, UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { connectIpcSocket, pickTvDisplay, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
 import { WingetAppInstaller } from "./services/app-installer.js";
 import { MpvProvider } from "./services/mpv-provider.js";
@@ -451,6 +453,8 @@ export interface QouchPotatoDaemon {
   /** Self-update: release checks, IdleGate, handoff to `qp-updater` (`/api/v1/updates/*`, `state.updates`). */
   readonly updates: UpdateService;
   readonly logger: DaemonLogger;
+  /** What the native launch and update screens wait for. */
+  readonly launcherScreen: LauncherScreen;
   /** Snapshot for `GET /api/v1/diagnostics` (secret names only). */
   diagnostics(): Promise<DiagnosticsReport>;
   /**
@@ -843,7 +847,19 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     winHelper && typeof winHelper.launchBreakaway === "function"
       ? (winHelper as Pick<WinHelperClient, "launchBreakaway">)
       : null;
+  const splashExe = path.join(installContext.installDir, "bin", "qp-splash.exe");
+  const updateScreen =
+    native && helperForUpdates && existsSync(splashExe)
+      ? new UpdateScreen({
+          dir: updateScreenDir(env),
+          splashExe,
+          statusFile: path.join(installContext.dirs.updates, UPDATE_FILES.status),
+          helper: helperForUpdates,
+          log: { warn: (m) => log.warn(m) },
+        })
+      : null;
   const updates = new UpdateService({
+    screen: updateScreen,
     currentVersion: DAEMON_VERSION,
     installMode: installContext.mode,
     simulate,
@@ -1147,6 +1163,10 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       })
     : null;
 
+  // Without real windows (simulate, not Windows) there is nothing to check.
+  const launcherWindow = (): WindowPresence =>
+    native || options.windows ? appManager.windowPresence("launcher") : "front";
+
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
   const tlsConfig = config.server.tls;
@@ -1166,6 +1186,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ...options.apiOptions,
       state,
       apps: { launch: openApp },
+      launcherWindow,
       ...(jellyfin.router ? { jellyfinApp: jellyfin.router } : {}),
       steam: steam.switcher,
       input: inputRouter,
@@ -1586,6 +1607,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     mqtt,
     mdns,
     api,
+    launcherScreen: { uiReady: () => api.launcherUiReady(), window: launcherWindow },
     apiToken: {
       source: tokenInfo.source,
       ...(tokenInfo.path !== undefined ? { path: tokenInfo.path } : {}),

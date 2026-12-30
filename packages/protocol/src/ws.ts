@@ -26,6 +26,7 @@ import { type SystemState, systemStateSchema } from "./state.js";
  *                                                    daemon → `EVENT { name, payload, ts }` (e.g. `ui_command`)
  *                                                    daemon → `BYE { reason }` before it closes the socket
  *   client → `UI_ACK { request_id }`                 (answers a UI command with `request_id`, e.g. PREVIEW_RELEASE)
+ *   client → `UI_READY`                              (launcher: the first page is rendered and on the screen)
  *
  * `seq` grows by one per state change; a PATCH whose `base_seq` differs from the client's last `seq` means a
  * message was lost: the client re-sends `SUBSCRIBE` (every SUBSCRIBE that includes `state` answers with a fresh
@@ -75,6 +76,14 @@ export const uiActivityMessageSchema = z.object({
   type: z.literal("UI_ACTIVITY"),
 });
 
+/**
+ * The launcher has rendered its first page with the daemon's state. Until then the native launch screen (and the
+ * update screen) stay in front. Needs a negotiated v2 connection and is sent again on every new one. No reply.
+ */
+export const uiReadyMessageSchema = z.object({
+  type: z.literal("UI_READY"),
+});
+
 /** Correlates a UI command that expects an acknowledgement (`PREVIEW_RELEASE`) with its `UI_ACK`. */
 export const uiCommandRequestIdSchema = shortString(64);
 
@@ -96,6 +105,7 @@ export const clientControlMessageSchema = z.discriminatedUnion("type", [
   pingMessageSchema,
   uiActivityMessageSchema,
   uiAckMessageSchema,
+  uiReadyMessageSchema,
 ]);
 
 /** Every message a client may send (v2 control messages + the v1 command messages). */
@@ -125,15 +135,26 @@ export interface PingMessage {
 export interface UiActivityMessage {
   type: "UI_ACTIVITY";
 }
+export interface UiReadyMessage {
+  type: "UI_READY";
+}
 export interface UiAckMessage {
   type: "UI_ACK";
   request_id: string;
   command?: UiCommand;
 }
 export type ClientControlMessage =
-  HelloMessage | SubscribeMessage | RequestMessage | PingMessage | UiActivityMessage | UiAckMessage;
+  HelloMessage | SubscribeMessage | RequestMessage | PingMessage | UiActivityMessage | UiAckMessage | UiReadyMessage;
 export type ClientMessage = ClientControlMessage | CommandMessage;
-export const CLIENT_CONTROL_MESSAGE_TYPES = ["HELLO", "SUBSCRIBE", "REQUEST", "PING", "UI_ACTIVITY", "UI_ACK"] as const;
+export const CLIENT_CONTROL_MESSAGE_TYPES = [
+  "HELLO",
+  "SUBSCRIBE",
+  "REQUEST",
+  "PING",
+  "UI_ACTIVITY",
+  "UI_ACK",
+  "UI_READY",
+] as const;
 
 /**
  * Methods of `REQUEST` (v2 RPC). Params mirror the REST bodies; results mirror the REST responses.

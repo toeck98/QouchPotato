@@ -71,6 +71,8 @@ UsedUserAreasWarning=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
+; Setup must not close anything: the update screen (qp-splash --update) stays up during a self-update. It runs from
+; a copy below %LOCALAPPDATA%, so it does not hold {app}\bin\qp-splash.exe open either.
 CloseApplications=no
 RestartApplications=no
 SetupLogging=yes

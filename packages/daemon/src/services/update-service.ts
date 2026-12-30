@@ -15,6 +15,7 @@ import {
 } from "@qouchpotato/protocol";
 import { z } from "zod";
 import { GITHUB_REPO_PATTERN } from "../config/schema.js";
+import type { UpdateScreenControl } from "../core/update-screen.js";
 import type { BrokerClient } from "../platform/broker-client.js";
 import type { WinHelperClient } from "../platform/win-helper-client.js";
 import type { ActivityTracker, HardInhibitor, SoftInhibitor } from "./activity-tracker.js";
@@ -617,6 +618,8 @@ export interface UpdateServiceOptions {
    * the daemon.
    */
   requestShutdown?: () => Promise<void> | void;
+  /** Full screen native update screen (installed Windows only). */
+  screen?: UpdateScreenControl | null;
   log?: UpdateServiceLogger;
   /** Overrides of the timing constants (tests). */
   timing?: Partial<UpdateTiming>;
@@ -757,6 +760,8 @@ export class UpdateService {
 
   /** Clears every timer and the settings subscription. Idempotent. */
   stop(): void {
+    // Stopped for another reason while the updater still downloads: nobody would take the screen away.
+    if (this.handoff === "running") this.opts.screen?.close();
     this.stopped = true;
     this.clearCheckTimer();
     this.clearRetryTimer();
@@ -1078,6 +1083,8 @@ export class UpdateService {
     this.opts.log?.info(
       `[updates] updater started for ${release.version} (${this.opts.installMode} mode, trigger ${trigger}); waiting for its verification`,
     );
+    await this.opts.screen?.show(release.version);
+    if (this.stopped) this.opts.screen?.close();
     this.watchHandoff(handoff);
   }
 
@@ -1120,8 +1127,26 @@ export class UpdateService {
     } else if (elapsed >= this.timing.handoffTimeoutMs) {
       this.failHandoff(UPDATE_REASONS.handoffTimeout);
     } else {
+      this.followScreen(handoff);
       this.watchHandoff(handoff);
     }
+  }
+
+  /**
+   * During the download the screen stays, unless somebody starts using the appliance and the request did not come
+   * from the TV itself: the screen must not cover a film. It comes back if the install goes ahead.
+   */
+  private followScreen({ trigger }: Handoff): void {
+    const screen = this.opts.screen;
+    if (!screen) return;
+    if (trigger !== "launcher") {
+      const gate = this.gate.evaluateActivity(trigger === "auto" ? "auto" : "manual", this.idleThresholdMs());
+      if (!gate.ok) {
+        screen.close();
+        return;
+      }
+    }
+    screen.keepAlive();
   }
 
   /** `status.json` if it was written by this run (same target, not older than the start). */
@@ -1152,6 +1177,7 @@ export class UpdateService {
     const message = reason.slice(0, 512);
     this.opts.log?.warn(`[updates] ${message}`);
     this.setState("failed", message);
+    this.opts.screen?.fail(message);
     this.scheduleChecks();
   }
 
@@ -1168,6 +1194,7 @@ export class UpdateService {
         this.setState(trigger === "auto" ? "waiting_idle" : "deferred", gate.reason);
         this.scheduleRetry();
         this.scheduleChecks();
+        this.opts.screen?.close();
         this.opts.log?.info(`[updates] install of ${handoff.version} postponed: ${gate.reason}`);
         return;
       }
@@ -1175,12 +1202,24 @@ export class UpdateService {
     this.handoff = "done";
     this.setState("installing", UPDATE_REASONS.handedOff);
     this.opts.log?.info(`[updates] ${handoff.version} verified; shutting down for the install`);
-    const timer = setTimeout(() => {
-      Promise.resolve()
-        .then(() => this.opts.requestShutdown?.())
-        .catch((e) => this.opts.log?.warn(`[updates] shutdown after handoff failed: ${errMsg(e)}`));
-    }, this.timing.shutdownDelayMs);
-    (timer as { unref?: () => void }).unref?.();
+    const shutdownLater = (): void => {
+      const timer = setTimeout(() => {
+        Promise.resolve()
+          .then(() => this.opts.requestShutdown?.())
+          .catch((e) => this.opts.log?.warn(`[updates] shutdown after handoff failed: ${errMsg(e)}`));
+      }, this.timing.shutdownDelayMs);
+      (timer as { unref?: () => void }).unref?.();
+    };
+    const screen = this.opts.screen;
+    if (!screen) {
+      shutdownLater();
+      return;
+    }
+    // It has to be up before the daemon (and with it the helper that starts it) goes away.
+    void screen.show(handoff.version).then(() => {
+      screen.keepAlive();
+      shutdownLater();
+    });
   }
 
   /** User mode: copy `qp-updater.exe` out of the app directory and start it outside the helper's job. */
