@@ -268,7 +268,7 @@ describe("AppManager", () => {
     expect(state.getState().active_app).toBe("jellyfin");
     expect(runner.spawned).toHaveLength(3);
     expect((["launcher", "jellyfin"] as AppId[]).every((a) => mgr.isRunning(a))).toBe(true);
-    expect(mgr.isRunning("youtube")).toBe(false);
+    expect(mgr.isRunning("youtube")).toBe(false); // closed on leave, so no video keeps playing behind
     expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("jellyfin")!));
     await mgr.switchTo("launcher");
     expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("launcher")!));

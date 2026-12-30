@@ -84,6 +84,20 @@ Menünamen können je nach Modell abweichen.
   QouchPotato hilft mit: Feste Elemente wandern um wenige Pixel, das Menü blendet sich über Trailern aus, und nach zehn
   Minuten startet der Bildschirmschoner.
 
+### Bild und Ton: HDR, Dolby Vision, Dolby Atmos
+
+Gilt für den eingebauten mpv-Player.
+
+- **HDR10:** funktioniert, wenn in Windows HDR eingeschaltet ist.
+- **Dolby Vision:** wird als **HDR10** ausgegeben, der Fernseher zeigt kein Dolby-Vision-Logo. Profil 5 und 8 werden dabei
+  anhand der Dolby-Vision-Metadaten (RPU) umgerechnet, bei Profil 7 wird die Basisschicht genutzt. Für echtes Dolby Vision
+  die Jellyfin-App auf dem LG-TV verwenden.
+- **Dolby Atmos:** wird unverändert weitergereicht (Bitstreaming). TrueHD Atmos braucht HDMI direkt zum AV-Receiver oder
+  eARC, E-AC3 Atmos geht auch über ARC. In Windows muss für den Ausgang der Exklusivmodus erlaubt sein.
+
+`config\mpv.conf` gilt nur für Jellyfin Media Player. Den eingebauten Player stellst du unter `player.mpv` in der
+Konfiguration ein.
+
 ### Portables ZIP
 
 `QouchPotato-X.Y.Z-win-x64.zip` entpacken und `.\node.exe packages\daemon\dist\main.js` starten. Autostart und
@@ -133,5 +147,10 @@ works on your PC under "System → Funktionen".
 - **Getting started:** on the first start the launcher walks you through the optional apps and accounts; every step can be
   skipped, and it can be opened again from the settings.
 - **TV (LG OLED):** enable SIMPLINK and, for a soundbar, eARC. Keep screen shift and logo luminance adjustment switched on.
+- **HDR and Dolby (built-in player):** HDR10 needs Windows HDR. Dolby Vision is output as HDR10 (profiles 5 and 8 are
+  converted using their metadata, profile 7 uses the base layer); for real Dolby Vision use the Jellyfin app on the TV.
+  Atmos is bitstreamed: TrueHD needs a direct HDMI connection to the receiver or eARC, E-AC3 also works over ARC, and
+  Windows must allow exclusive mode. `config\mpv.conf` applies to Jellyfin Media Player only.
+- **Leaving an app:** press Home or hold Back on the TV remote.
 - **Repair:** `.\node.exe packages\daemon\dist\main.js repair` in the program folder.
 - **Uninstall:** keeps your data; `unins000.exe /PURGEDATA` deletes it as well.

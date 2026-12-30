@@ -3,7 +3,8 @@ import type { CatalogImage, CatalogItem, CatalogRowLayout } from "@qouchpotato/p
 /** Presentation of catalog items shared by launcher and phone (German texts). */
 
 const BADGE_LABELS: Readonly<Record<string, string>> = {
-  DV: "Dolby Vision",
+  // Both players (mpv) put Dolby Vision out as HDR10.
+  DV: "Dolby Vision (als HDR10)",
   ATMOS: "Dolby Atmos",
   TRUEHD: "TrueHD",
   CONTROLLER_FULL: "Controller",
