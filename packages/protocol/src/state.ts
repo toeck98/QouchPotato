@@ -165,6 +165,8 @@ export const TRAILER_SYNC_PHASES = ["idle", "scanning", "resolving", "downloadin
 export type TrailerSyncPhase = (typeof TRAILER_SYNC_PHASES)[number];
 export const TRAILER_PAUSE_REASONS = ["gaming", "foreground_media", "vpn", "app", "disk", "manual"] as const;
 export type TrailerPauseReason = (typeof TRAILER_PAUSE_REASONS)[number];
+export const TRAILER_WAIT_REASONS = ["hourly_limit", "daily_limit", "network"] as const;
+export type TrailerWaitReason = (typeof TRAILER_WAIT_REASONS)[number];
 
 /** Background download of the dashboard trailers. */
 export interface TrailerSyncState {
@@ -176,6 +178,8 @@ export interface TrailerSyncState {
   /** Titles without a trailer that works. */
   failed: number;
   youtube_breaker: { state: "closed" | "open" | "half_open"; until: string | null; reason: string | null };
+  /** Downloads are due but held back by a limit or after network failures; absent on older daemons. */
+  waiting?: { reason: TrailerWaitReason; until: string } | null;
   disk_used_mb: number;
   disk_budget_mb: number;
   /** Media tools the daemon loads itself (Windows); absent elsewhere and until the first attempt. */
@@ -356,6 +360,10 @@ export const trailerSyncStateSchema = z.object({
     until: nullableString,
     reason: nullableString,
   }),
+  waiting: z
+    .object({ reason: z.enum(TRAILER_WAIT_REASONS), until: z.string() })
+    .nullable()
+    .optional(),
   disk_used_mb: wholeNumber,
   disk_budget_mb: wholeNumber,
   tools: z.enum(["installing", "ready", "failed"]).optional(),

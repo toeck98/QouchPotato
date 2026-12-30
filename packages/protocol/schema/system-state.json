@@ -781,6 +781,33 @@
           ],
           "type": "string"
         },
+        "waiting": {
+          "anyOf": [
+            {
+              "properties": {
+                "reason": {
+                  "enum": [
+                    "hourly_limit",
+                    "daily_limit",
+                    "network"
+                  ],
+                  "type": "string"
+                },
+                "until": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "until"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "youtube_breaker": {
           "properties": {
             "reason": {

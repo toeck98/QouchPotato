@@ -38,8 +38,6 @@ export const TRAILER_SYNC_TIMINGS = {
   minDistanceMs: 5 * MINUTE_MS,
   /** Time without the reason for a pause before work goes on. */
   resumeMs: 30_000,
-  /** Starting an app: a job that is nearly done may finish. */
-  graceMs: 15_000,
   pollMs: 30_000,
   publishMs: 1000,
 };
@@ -64,6 +62,9 @@ const BLOCK_MS: Partial<Record<TrailerErrorCode, number>> = {
   UNSUITABLE: 90 * DAY_MS,
   FAILED: 7 * DAY_MS,
 };
+
+/** The card somebody looks at does not wait for the normal pace of YouTube; kept small because of bot checks. */
+const YOUTUBE_URGENT = { minGapMs: 5000, perHour: 10 };
 
 const UNLIMITED = { perHour: 1000, perDay: 10_000 };
 const LIMITS: Record<"jellyfin" | "steam", LaneLimits> = {
@@ -139,6 +140,10 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private byItem = new Map<string, string>();
   /** Focused cards, latest last. */
   private readonly focused = new Set<string>();
+  /** Title of the card asked for last: the only one that may go ahead of the normal pace. */
+  private current: string | null = null;
+  /** Wait that was logged last. */
+  private loggedWait: string | null = null;
   /** Title id → cards that wait for it. */
   private readonly asked = new Map<string, Set<string>>();
   /** Reason → the pause ends then; Infinity while it applies. */
@@ -185,6 +190,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
         threshold: 3,
         openMs: 6 * HOUR_MS,
         maxOpenMs: 48 * HOUR_MS,
+        urgent: YOUTUBE_URGENT,
       }),
     };
   }
@@ -233,6 +239,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     if (id === null) return { status: "disabled" };
     const entry = this.options.index.titles.get(id);
     if (!entry) return { status: "unavailable" };
+    this.current = id;
     this.updateKey(id, entry);
     if (entry.key) {
       this.options.store.touch(entry.key);
@@ -250,6 +257,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
 
   /** Loads the trailer of a card next. */
   private prefer(id: string, itemId: string): void {
+    this.current = id;
     const waiting = this.asked.get(id) ?? new Set();
     this.asked.set(id, waiting.add(itemId));
     this.focused.delete(id);
@@ -365,11 +373,41 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       ready: this.enabled ? ready : entries,
       failed: this.enabled ? failed : 0,
       youtube_breaker: this.lanes.youtube.status(),
+      waiting: this.enabled && this.opened ? this.waiting() : null,
       disk_used_mb: Math.round(this.options.store.totalBytes() / MB),
       disk_budget_mb: Math.round(settings.max_cache_gb * 1024),
       ...this.toolStatus(),
       ...(this.lastError ? { last_error: this.lastError } : {}),
     };
+  }
+
+  /** Why nothing is loaded although something is missing and nothing else says so. */
+  private waiting(): TrailerSyncState["waiting"] {
+    const lanes = new Set<TrailerLaneId>();
+    for (const id of this.wanted.keys()) {
+      const entry = this.options.index.titles.get(id);
+      const lane = entry && this.missing(id, entry)?.lane;
+      if (lane) lanes.add(lane);
+    }
+    const youtube = lanes.has("youtube") && !this.jobs.has("youtube") ? this.lanes.youtube.limit() : null;
+    if (youtube) return { reason: youtube.reason, until: new Date(youtube.until).toISOString() };
+    for (const lane of lanes) {
+      const until = this.networkFailures.get(lane)?.restUntil ?? 0;
+      if (until > this.now()) return { reason: "network", until: new Date(until).toISOString() };
+    }
+    return null;
+  }
+
+  /** One line when a wait begins, not one per look at it. */
+  private logWait({ waiting, paused_reasons }: TrailerSyncState): void {
+    let wait: string | null = null;
+    if (waiting) wait = `${waiting.reason} until ${waiting.until}`;
+    else if (paused_reasons.includes("disk")) {
+      wait = `less than ${this.options.settings().min_free_gb} GB free on the drive`;
+    }
+    if (wait === this.loggedWait) return;
+    this.loggedWait = wait;
+    if (wait) this.options.log?.info(`[trailers] downloads wait: ${wait}`);
   }
 
   private toolStatus(): Pick<TrailerSyncState, "tools" | "tool_error"> {
@@ -597,17 +635,10 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private abortPaused(): void {
     const reasons = this.reasons();
     if (reasons.includes("vpn")) this.jobs.get("youtube")?.abort();
-    const abort = (): void => {
-      for (const job of this.jobs.values()) job.abort();
-      this.toolsAbort?.abort();
-    };
-    if (reasons.some((r) => r === "gaming" || r === "foreground_media" || r === "manual")) abort();
-    else if (reasons.includes("app")) {
-      const { graceMs } = this.timings;
-      setTimeout(() => {
-        if (this.reasons().includes("app")) abort();
-      }, graceMs).unref();
-    }
+    // Another app alone ("app") only keeps new jobs from starting: what is running is loaded to the end.
+    if (!reasons.some((r) => r === "gaming" || r === "foreground_media" || r === "manual")) return;
+    for (const job of this.jobs.values()) job.abort();
+    this.toolsAbort?.abort();
   }
 
   // ---- work --------------------------------------------------------------------
@@ -633,7 +664,9 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
         return;
       }
       if (this.pumpTimer) clearTimeout(this.pumpTimer);
-      const waits = TRAILER_LANES.map((lane) => this.lanes[lane].readyIn()).filter((ms) => ms > 0);
+      const waits = TRAILER_LANES.flatMap((l) => [this.lanes[l].readyIn(), this.lanes[l].urgentReadyIn()]).filter(
+        (ms) => ms > 0,
+      );
       this.pumpTimer = setTimeout(() => this.pump(), Math.min(this.timings.pollMs, ...waits) + 10).unref();
     };
     this.track(this.startWork().finally(done));
@@ -649,9 +682,11 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     if (!this.toolsReady) return;
     for (const lane of TRAILER_LANES) {
       if (this.jobs.has(lane) || (lane === "youtube" && reasons.includes("vpn"))) continue;
-      if (this.lanes[lane].readyIn() > 0) continue;
+      // Ahead of the normal pace only the title somebody looks at.
+      const ahead = this.lanes[lane].readyIn() > 0;
+      if (ahead && this.lanes[lane].urgentReadyIn() > 0) continue;
       if ((this.networkFailures.get(lane)?.restUntil ?? 0) > this.now()) continue;
-      const job = await this.nextJob(lane);
+      const job = await this.nextJob(lane, ahead ? this.current : undefined);
       if (job && !this.stopped.signal.aborted) this.track(this.run(lane, job));
     }
   }
@@ -728,13 +763,15 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     this.pump();
   }
 
-  private async nextJob(lane: TrailerLaneId): Promise<Job | null> {
+  /** `only`: consider this title and no other. */
+  private async nextJob(lane: TrailerLaneId, only?: string | null): Promise<Job | null> {
     const { index, store, idle } = this.options;
     const settings = this.options.settings();
     const calm = idle();
     const freeShare = 1 - store.totalBytes() / (settings.max_cache_gb * GB);
     for (const wanted of this.byImportance()) {
       const { title, priority } = wanted;
+      if (only !== undefined && title.id !== only) continue;
       const entry = index.titles.get(title.id);
       if (!entry || entry.retry_at > this.now()) continue;
       if (this.laterTitles.has(title.id) && !calm) continue;
@@ -848,7 +885,9 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     if (this.stopped.signal.aborted) return;
     this.publishTimer ??= setTimeout(() => {
       this.publishTimer = null;
-      this.options.state.setTrailers(this.status());
+      const status = this.status();
+      this.logWait(status);
+      this.options.state.setTrailers(status);
     }, this.timings.publishMs).unref();
   }
 }
