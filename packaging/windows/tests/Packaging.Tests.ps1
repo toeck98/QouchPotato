@@ -138,7 +138,9 @@ It 'shortcuts: start menu on, desktop icon off, both open the launcher with the 
     foreach ($target in @('{autoprograms}', '{autodesktop}')) {
         $line = @($issLines | Where-Object { $_.StartsWith('Name: "' + $target + '\', [StringComparison]::Ordinal) })
         Assert-True ($line.Count -eq 1) ('one shortcut in ' + $target)
-        Assert-True ($line[0].Contains('main.js"" open"')) ($target + ': must run the open command')
+        # qp-splash without arguments runs "main.js open" behind the launch screen.
+        Assert-True ($line[0].Contains('Filename: "{app}\bin\qp-splash.exe";')) ($target + ': must start qp-splash.exe')
+        Assert-True (-not $line[0].Contains('Parameters:')) ($target + ': arguments would change what qp-splash runs')
         Assert-True ($line[0].Contains('IconFilename: "{app}\qouchpotato.ico"')) ($target + ': icon missing')
     }
     Assert-True (Test-Path -LiteralPath (Join-Path $WinDir 'qouchpotato.ico') -PathType Leaf) 'qouchpotato.ico missing'
