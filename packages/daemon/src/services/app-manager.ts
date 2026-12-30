@@ -383,6 +383,8 @@ export interface AppManagerOptions {
   /** Max time to wait for an app window to appear. Default 15000 ms. */
   windowTimeoutMs?: number;
   windowPollMs?: number;
+  /** How long a kiosk may be without its window before its process is ended. Default 1000 ms. */
+  windowGoneGraceMs?: number;
   /** How long to insist on the foreground once the window is there. Default 3000 ms (then the FocusGuard goes on). */
   focusRetryMs?: number;
   /** Ends a leftover browser that still holds an app's profile. Default `process.kill`. */
@@ -585,6 +587,10 @@ interface RunningApp {
   handle: WindowHandle | null;
   stopping: boolean;
   launching: boolean;
+  /** The process has had a window of its own. */
+  shown: boolean;
+  /** Since when that window is missing (`null`: it is there). */
+  goneSince: number | null;
   /** `return_to` of the latest launch request (default: the definition's / `launcher`). */
   returnTo: AppId;
   unsubscribe: () => void;
@@ -1156,6 +1162,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     await this.takeScreen(app, resolved.type);
 
     let started = false;
+    this.dropClosedKiosk(app);
     const existing = this.running.get(app);
     if (!existing) {
       if (resolved.type === "kiosk") await this.endLeftoverBrowser(app);
@@ -1178,12 +1185,13 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       // Gaming frontends spawn games/emulators in separate windows; do not steal focus back from them.
       this.focusGuard.setTarget(null);
     } else {
-      this.focusGuard.setTarget(() => this.resolveWindow(app));
+      this.focusGuard.setTarget(() => this.guardedWindow(app));
       if (this.opts.autoStartFocusGuard !== false) this.focusGuard.start();
     }
 
     const focused = await this.focusApp(app, entry);
     entry.launching = false;
+    if (entry.type === "kiosk") entry.shown ||= this.hasOwnWindow(entry);
     await this.closeOthers(app, this.opts.closeOthersOnSwitch === true);
     return { app, started, focused, pid: entry.proc.pid };
   }
@@ -1238,6 +1246,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       handle: null,
       stopping: false,
       launching: true,
+      shown: false,
+      goneSince: null,
       returnTo,
       unsubscribe: () => {},
     };
@@ -1298,7 +1308,10 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private resolveWindow(app: AppId): WindowHandle | null {
     const entry = this.running.get(app);
     if (!entry) return null;
-    if (entry.handle !== null && this.windows.isWindowValid(entry.handle)) return entry.handle;
+    if (entry.handle !== null && this.windows.isWindowValid(entry.handle)) {
+      // A browser may only hide the window it closes.
+      if (entry.type !== "kiosk" || this.windows.getWindowInfo(entry.handle)?.visible) return entry.handle;
+    }
     entry.handle = null;
     let handle: WindowHandle | null = null;
     const pid = entry.proc.pid;
@@ -1307,6 +1320,45 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     // A window without a title may be a helper that shows up before the real one: look again next time.
     if (handle !== null && this.windows.getWindowInfo(handle)?.title) entry.handle = handle;
     return handle;
+  }
+
+  /** The window the FocusGuard keeps in front; on the way it notices a kiosk whose window was closed. */
+  private guardedWindow(app: AppId): WindowHandle | null {
+    const entry = this.running.get(app);
+    if (entry?.type === "kiosk" && !entry.launching) this.watchWindow(entry);
+    return this.resolveWindow(app);
+  }
+
+  /**
+   * Alt+F4 closes the window of a browser, not necessarily its process: Edge can stay in the background, and nothing
+   * would notice that the desktop is on screen. Such a process is ended; its exit leads back to the launcher.
+   */
+  private watchWindow(entry: RunningApp): void {
+    if (this.hasOwnWindow(entry)) {
+      entry.shown = true;
+      entry.goneSince = null;
+      return;
+    }
+    if (!entry.shown) return;
+    entry.goneSince ??= Date.now();
+    if (Date.now() - entry.goneSince < (this.opts.windowGoneGraceMs ?? 1000)) return;
+    entry.shown = false;
+    entry.proc.kill();
+  }
+
+  /** By PID only: a title can also belong to somebody else's window (e.g. the music app's "YouTube Music"). */
+  private hasOwnWindow(entry: RunningApp): boolean {
+    const { pid } = entry.proc;
+    return pid !== undefined && this.windows.findWindowByPid(pid) !== null;
+  }
+
+  /** A kiosk that lost its window while it was not on screen is started anew instead of waited for. */
+  private dropClosedKiosk(app: AppId): void {
+    const entry = this.running.get(app);
+    if (entry?.type !== "kiosk" || !entry.shown || this.hasOwnWindow(entry)) return;
+    entry.unsubscribe();
+    this.running.delete(app);
+    entry.proc.kill();
   }
 
   private async doStop(app: AppId): Promise<void> {

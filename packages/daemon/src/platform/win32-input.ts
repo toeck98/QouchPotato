@@ -52,6 +52,7 @@ export const VK = {
   VK_DOWN: 0x28,
   VK_INSERT: 0x2d,
   VK_DELETE: 0x2e,
+  VK_H: 0x48,
   VK_F1: 0x70,
   VK_F2: 0x71,
   VK_F3: 0x72,
@@ -367,7 +368,42 @@ export function createInputInjector(platform: NodeJS.Platform = process.platform
 export interface HotkeyEvent {
   vk: number;
   down: boolean;
+  /** Held modifiers (`MOD.ALT` | `MOD.CONTROL` | …); absent = none. */
+  modifiers?: number;
 }
+
+/** A virtual key, optionally together with modifiers. */
+export interface Hotkey {
+  vk: number;
+  /** `MOD.ALT` | `MOD.CONTROL` | `MOD.SHIFT` | `MOD.WIN`, 0 = the key alone. */
+  modifiers: number;
+}
+
+const MODIFIER_NAMES = ["CTRL", "ALT", "SHIFT", "WIN"] as const;
+type ModifierName = (typeof MODIFIER_NAMES)[number];
+
+/** `VK_F10`, or with modifiers in front: `CTRL+SHIFT+VK_H`. `null`: not a hotkey (e.g. a `CEC_*` entry). */
+export function parseHotkey(spec: string): Hotkey | null {
+  const parts = spec.split("+").map((p) => p.trim());
+  const key = parts.pop();
+  if (!isVirtualKeyName(key)) return null;
+  const bits: Readonly<Record<ModifierName, number>> = {
+    CTRL: MOD.CONTROL,
+    ALT: MOD.ALT,
+    SHIFT: MOD.SHIFT,
+    WIN: MOD.WIN,
+  };
+  let modifiers = 0;
+  for (const part of parts) {
+    const name = MODIFIER_NAMES.find((m) => m === part.toUpperCase());
+    if (name === undefined) return null;
+    modifiers |= bits[name];
+  }
+  return { vk: VK[key], modifiers };
+}
+
+/** Lookup key of a hotkey: virtual-key codes end at 0xfe. */
+const hotkeyId = (vk: number, modifiers = 0): number => (modifiers << 8) | vk;
 
 export interface HotkeyResult {
   /** True if the event must be swallowed (not delivered to the foreground app). */
@@ -386,9 +422,9 @@ export interface GlobalHotkeyOptions {
 }
 
 export class GlobalHotkeyListener extends EventEmitter<GlobalHotkeyEvents> {
-  private readonly actions = new Map<number, GlobalAction>();
+  private readonly actions = new Map<number, Hotkey & { action: GlobalAction }>();
   private readonly held = new Set<number>();
-  /** Config entries that are not `VK_* → ACTION_*` pairs (e.g. `CEC_*`, handled by the CEC service). */
+  /** Config entries that are not `[modifiers+]VK_* → ACTION_*` pairs (e.g. `CEC_*`, handled by the CEC service). */
   readonly ignoredEntries: string[] = [];
 
   constructor(
@@ -397,40 +433,47 @@ export class GlobalHotkeyListener extends EventEmitter<GlobalHotkeyEvents> {
   ) {
     super();
     for (const [key, action] of Object.entries(interceptKeys)) {
-      if (isVirtualKeyName(key) && isGlobalAction(action)) {
-        this.actions.set(VK[key], action);
+      const hotkey = parseHotkey(key);
+      if (hotkey && isGlobalAction(action)) {
+        this.actions.set(hotkeyId(hotkey.vk, hotkey.modifiers), { ...hotkey, action });
       } else {
         this.ignoredEntries.push(key);
       }
     }
   }
 
-  actionFor(vk: number): GlobalAction | null {
-    return this.actions.get(vk) ?? null;
+  actionFor(vk: number, modifiers = 0): GlobalAction | null {
+    return this.actions.get(hotkeyId(vk, modifiers))?.action ?? null;
   }
 
-  /** Virtual-key codes of all configured `VK_* → ACTION_*` entries (registration order of the config). */
+  /** All configured hotkeys (registration order of the config). */
+  get hotkeys(): Hotkey[] {
+    return [...this.actions.values()].map(({ vk, modifiers }) => ({ vk, modifiers }));
+  }
+
+  /** Virtual-key codes of {@link hotkeys}. */
   get interceptedKeys(): number[] {
-    return [...this.actions.keys()];
+    return this.hotkeys.map((h) => h.vk);
   }
 
-  isIntercepted(vk: number): boolean {
-    return this.actions.has(vk);
+  isIntercepted(vk: number, modifiers = 0): boolean {
+    return this.actions.has(hotkeyId(vk, modifiers));
   }
 
   /** Feed key events here (e.g. from a WH_KEYBOARD_LL hook); swallow when `intercepted`. */
   handleKeyEvent(event: HotkeyEvent): HotkeyResult {
-    const action = this.actions.get(event.vk);
+    const id = hotkeyId(event.vk, event.modifiers);
+    const action = this.actions.get(id)?.action;
     if (action === undefined) {
       this.options.onPassthrough?.(event);
       return { intercepted: false, action: null };
     }
     if (!event.down) {
-      this.held.delete(event.vk);
+      this.held.delete(id);
       return { intercepted: true, action: null };
     }
-    if (this.held.has(event.vk)) return { intercepted: true, action: null }; // auto-repeat
-    this.held.add(event.vk);
+    if (this.held.has(id)) return { intercepted: true, action: null }; // auto-repeat
+    this.held.add(id);
     this.emit("action", action, event.vk);
     return { intercepted: true, action };
   }
@@ -545,7 +588,9 @@ export function createKoffiWin32HotkeyApi(
 export interface HotkeyRegistration {
   id: number;
   vk: number;
-  /** `VK_*` name if known, else the hex code. */
+  /** `MOD.*` flags of the hotkey itself, 0 = none. */
+  modifiers: number;
+  /** `VK_*` name if known (else the hex code), with modifiers in front: `CTRL+SHIFT+VK_H`. */
   name: string;
 }
 
@@ -574,6 +619,16 @@ export interface Win32HotkeyAdapterOptions {
 
 const VK_NAMES: ReadonlyMap<number, string> = new Map(Object.entries(VK).map(([name, code]) => [code, name]));
 const vkName = (vk: number): string => VK_NAMES.get(vk) ?? `0x${vk.toString(16).padStart(2, "0")}`;
+const hotkeyName = ({ vk, modifiers }: Hotkey): string =>
+  [
+    modifiers & MOD.CONTROL ? "CTRL" : "",
+    modifiers & MOD.ALT ? "ALT" : "",
+    modifiers & MOD.SHIFT ? "SHIFT" : "",
+    modifiers & MOD.WIN ? "WIN" : "",
+    vkName(vk),
+  ]
+    .filter(Boolean)
+    .join("+");
 
 /**
  * Registers every intercepted `VK_*` key of a {@link GlobalHotkeyListener} as a system-wide hotkey (e.g. the HOME
@@ -615,11 +670,12 @@ export class Win32GlobalHotkeyAdapter extends EventEmitter<Win32HotkeyAdapterEve
     if (this.running) return { registered: this.registrations, failed: [] };
     const api = this.resolveApi();
     const result: HotkeyStartResult = { registered: [], failed: [] };
-    this.listener.interceptedKeys.forEach((vk, i) => {
-      const reg: HotkeyRegistration = { id: HOTKEY_ID_BASE + i, vk, name: vkName(vk) };
+    this.listener.hotkeys.forEach((hotkey, i) => {
+      const reg: HotkeyRegistration = { id: HOTKEY_ID_BASE + i, ...hotkey, name: hotkeyName(hotkey) };
+      const { vk } = reg;
       let ok = false;
       try {
-        ok = api.RegisterHotKey(reg.id, this.modifiers, vk);
+        ok = api.RegisterHotKey(reg.id, this.modifiers | reg.modifiers, vk);
       } catch (err) {
         this.emitError(err);
       }
@@ -685,8 +741,9 @@ export class Win32GlobalHotkeyAdapter extends EventEmitter<Win32HotkeyAdapterEve
 
   private dispatch(reg: HotkeyRegistration): void {
     try {
-      const { action } = this.listener.handleKeyEvent({ vk: reg.vk, down: true });
-      this.listener.handleKeyEvent({ vk: reg.vk, down: false });
+      const key = { vk: reg.vk, ...(reg.modifiers ? { modifiers: reg.modifiers } : {}) };
+      const { action } = this.listener.handleKeyEvent({ ...key, down: true });
+      this.listener.handleKeyEvent({ ...key, down: false });
       this.emit("hotkey", { vk: reg.vk, name: reg.name, action });
     } catch (err) {
       this.emitError(err); // a throwing action handler must not kill the polling loop

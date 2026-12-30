@@ -298,12 +298,14 @@ muss wiederholt werden.
 | Play / Pause / Stop | Medientasten                                     |
 | Kanal + / −         | Kanalwechsel, solange Twitch läuft               |
 
-**Aus einer App zurück:** `Home` drücken oder `Back` gedrückt halten. YouTube und Twitch werden dabei beendet, Steam
-und ES-DE laufen im Hintergrund weiter. Die App erhält beim Halten zuerst ein normales `Back`. Das Halten gilt nur für
-die TV-Fernbedienung (CEC), nicht für Tastatur, Gamepad oder Handy, und ist noch nicht an einem echten Fernseher
-getestet: Meldet der Fernseher das Loslassen nicht oder sofort, bleibt es beim normalen `Back`.
+**Aus einer App zurück:** `Home` drücken oder `Back` gedrückt halten, auf der Tastatur `Strg+Umschalt+H` oder
+`Alt+Pos1`. YouTube und Twitch werden dabei beendet, Steam und ES-DE laufen im Hintergrund weiter. `Alt+F4` schließt
+YouTube oder Twitch ebenfalls, danach kommt der Launcher nach vorn
+([alle Wege](docs/user/install.md#youtube-und-twitch-verlassen)). Die App erhält beim Halten zuerst ein normales `Back`.
+Das Halten gilt nur für die TV-Fernbedienung (CEC), nicht für Tastatur, Gamepad oder Handy, und ist noch nicht an einem
+echten Fernseher getestet: Meldet der Fernseher das Loslassen nicht oder sofort, bleibt es beim normalen `Back`.
 
-**Bluetooth / Gamepad** – Controller im Launcher unter _Bluetooth_ koppeln; Navigation per D-Pad/Stick, Bestätigen/Zurück per A/B. Globale Hotkeys: `Browser Home` und `F10` (Ambilight).
+**Bluetooth / Gamepad** – Controller im Launcher unter _Bluetooth_ koppeln; Navigation per D-Pad/Stick, Bestätigen/Zurück per A/B. Globale Hotkeys: `Browser Home`, `Strg+Umschalt+H` und `Alt+Pos1` (Launcher), `F10` (Ambilight).
 
 **Smartphone PWA** – im Launcher **„Handy koppeln“** wählen: der QR-Code (enthält URL und Zugangs-Token) erscheint für 60 Sekunden (Zurück/Escape schließt ihn sofort). Scannen öffnet `http://<htpc-ip>:8080/remote/` bereits authentifiziert; danach „Zum Startbildschirm hinzufügen“.
 
@@ -345,7 +347,7 @@ Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 | Problem                                                  | Lösung                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `"koffi" could not be loaded`                            | Fenster, Tasten und Hotkeys funktionieren dann nicht. Mit dem Installer: QouchPotato neu installieren. Aus dem Quellcode: `pnpm install` ohne `--no-optional` ausführen.                                                                                                                         |
-| `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Nutze `Browser Home` oder `F10`.                                                                                                                                                          |
+| `F12` löst nichts aus                                    | `F12` ist unter Windows für Debugger reserviert und kann nicht als globaler Hotkey registriert werden. Zum Launcher führen `Strg+Umschalt+H`, `Alt+Pos1` oder `Browser Home`.                                                                                                                    |
 | CEC reagiert nicht                                       | `cec.com_port` auf den COM-Port des Pulse-Eight-Adapters setzen (z. B. `COM3`; leer = Auto-Erkennung), `cec-client`-Pfad prüfen, HDMI-Port (`hdmi_port`) und SIMPLINK am TV aktivieren.                                                                                                          |
 | HDR fehlt                                                | Windows-HDR pro Display aktivieren (Win+Alt+B) und „HDR-Video streamen“ einschalten (`setup-appliance.ps1` ohne `-SkipHdr`); `player.mpv` prüfen (bei Jellyfin Media Player `config/`). Das Dolby-Vision-Logo erscheint [nicht](docs/user/install.md#bild-und-ton-hdr-dolby-vision-dolby-atmos). |
 | Kein Atmos / Bitstream                                   | Im Windows-Soundpanel **Exklusivmodus** (WASAPI Exclusive) für das HDMI-Gerät erlauben und das Ausgabeformat passend (Dolby Atmos für Heimkino) wählen.                                                                                                                                          |

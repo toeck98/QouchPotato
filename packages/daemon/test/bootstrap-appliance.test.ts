@@ -362,8 +362,8 @@ describe("createDaemon: native global hotkeys", () => {
     d.inputRouter.on("action", (a) => actions.push(a));
 
     await d.start();
-    expect([...api.registered.values()]).toEqual([VK.VK_BROWSER_HOME, VK.VK_F10]);
-    expect(log.info).toHaveBeenCalledWith("[hotkeys] registered VK_BROWSER_HOME, VK_F10");
+    expect([...api.registered.values()]).toEqual([VK.VK_BROWSER_HOME, VK.VK_H, VK.VK_HOME, VK.VK_F10]);
+    expect(log.info).toHaveBeenCalledWith("[hotkeys] registered VK_BROWSER_HOME, CTRL+SHIFT+VK_H, ALT+VK_HOME, VK_F10");
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("could not register VK_F12"));
 
     api.press(VK.VK_BROWSER_HOME);

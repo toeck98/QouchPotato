@@ -12,6 +12,7 @@ import {
   createKoffiWin32HotkeyApi,
   decodeHotkeyMessage,
   encodeHotkeyMessage,
+  parseHotkey,
   type HotkeyMessage,
   type Win32HotkeyApi,
 } from "../src/index.js";
@@ -48,6 +49,8 @@ class FakeHotkeyApi implements Win32HotkeyApi {
     this.queue.push({ id: entry[0], vk, modifiers: entry[1].modifiers });
   }
 }
+
+const ALL_NAMES = ["VK_BROWSER_HOME", "CTRL+SHIFT+VK_H", "ALT+VK_HOME", "VK_F12", "VK_F10"];
 
 const adapters: Win32GlobalHotkeyAdapter[] = [];
 afterEach(() => {
@@ -97,7 +100,38 @@ describe("WM_HOTKEY MSG encoding", () => {
 describe("GlobalHotkeyListener.interceptedKeys", () => {
   it("lists only VK_* → ACTION_* entries of the config (CEC keys are handled elsewhere)", () => {
     const listener = new GlobalHotkeyListener(defaultConfig().keymaps.global_intercept_keys);
-    expect(listener.interceptedKeys).toEqual([VK.VK_BROWSER_HOME, VK.VK_F12, VK.VK_F10]);
+    expect(listener.hotkeys).toEqual([
+      { vk: VK.VK_BROWSER_HOME, modifiers: 0 },
+      { vk: VK.VK_H, modifiers: MOD.CONTROL | MOD.SHIFT },
+      { vk: VK.VK_HOME, modifiers: MOD.ALT },
+      { vk: VK.VK_F12, modifiers: 0 },
+      { vk: VK.VK_F10, modifiers: 0 },
+    ]);
+  });
+});
+
+describe("hotkeys with modifiers", () => {
+  it("parses a key with modifiers in front and refuses anything else", () => {
+    expect(parseHotkey("VK_F10")).toEqual({ vk: VK.VK_F10, modifiers: 0 });
+    expect(parseHotkey("ctrl + Shift + VK_H")).toEqual({ vk: VK.VK_H, modifiers: MOD.CONTROL | MOD.SHIFT });
+    for (const spec of ["CTRL+H", "HYPER+VK_H", "VK_H+CTRL", "CEC_USER_CONTROL_ROOT_MENU", ""]) {
+      expect(parseHotkey(spec), spec).toBeNull();
+    }
+  });
+
+  it.each([
+    ["CTRL+SHIFT+VK_H", VK.VK_H, MOD.CONTROL | MOD.SHIFT],
+    ["ALT+VK_HOME", VK.VK_HOME, MOD.ALT],
+  ])("%s goes back to the launcher", (name, vk, modifiers) => {
+    const { api, adapter, actions, listener } = setup();
+    expect(adapter.start().registered.map((r) => r.name)).toContain(name);
+    expect([...api.registered.values()]).toContainEqual({ modifiers: modifiers | MOD.NOREPEAT, vk });
+    api.press(vk);
+    api.press(vk);
+    adapter.poll();
+    expect(actions).toEqual([ACTION_SWITCH_TO_LAUNCHER, ACTION_SWITCH_TO_LAUNCHER]);
+    // The key alone stays an ordinary key.
+    expect(listener.actionFor(vk)).toBeNull();
   });
 });
 
@@ -106,16 +140,18 @@ describe("Win32GlobalHotkeyAdapter", () => {
     const { api, adapter } = setup();
     const result = adapter.start();
     expect(result.failed).toEqual([]);
-    expect(result.registered.map((r) => r.name)).toEqual(["VK_BROWSER_HOME", "VK_F12", "VK_F10"]);
+    expect(result.registered.map((r) => r.name)).toEqual(ALL_NAMES);
     expect([...api.registered.values()]).toEqual([
       { modifiers: MOD.NOREPEAT, vk: VK.VK_BROWSER_HOME },
+      { modifiers: MOD.NOREPEAT | MOD.CONTROL | MOD.SHIFT, vk: VK.VK_H },
+      { modifiers: MOD.NOREPEAT | MOD.ALT, vk: VK.VK_HOME },
       { modifiers: MOD.NOREPEAT, vk: VK.VK_F12 },
       { modifiers: MOD.NOREPEAT, vk: VK.VK_F10 },
     ]);
-    expect(new Set(result.registered.map((r) => r.id)).size).toBe(3);
+    expect(new Set(result.registered.map((r) => r.id)).size).toBe(5);
     expect(result.registered.every((r) => r.id >= HOTKEY_ID_BASE && r.id <= 0xbfff)).toBe(true);
     expect(adapter.running).toBe(true);
-    expect(adapter.registrations).toHaveLength(3);
+    expect(adapter.registrations).toHaveLength(5);
   });
 
   it("forwards WM_HOTKEY to GlobalHotkeyListener.handleKeyEvent as a down/up pair", () => {
@@ -183,7 +219,7 @@ describe("Win32GlobalHotkeyAdapter", () => {
     api.refuse.add(VK.VK_F12);
     const result = adapter.start();
     expect(result.failed).toEqual([{ vk: VK.VK_F12, name: "VK_F12" }]);
-    expect(result.registered.map((r) => r.name)).toEqual(["VK_BROWSER_HOME", "VK_F10"]);
+    expect(result.registered.map((r) => r.name)).toEqual(ALL_NAMES.filter((n) => n !== "VK_F12"));
     api.press(VK.VK_F10);
     adapter.poll();
     expect(actions).toEqual([ACTION_TOGGLE_AMBILIGHT]);
@@ -212,9 +248,9 @@ describe("Win32GlobalHotkeyAdapter", () => {
     vi.advanceTimersByTime(500);
     expect(api.peekCalls).toBe(calls);
     adapter.stop();
-    expect(api.unregistered).toHaveLength(3);
+    expect(api.unregistered).toHaveLength(5);
 
-    expect(adapter.start().registered).toHaveLength(3);
+    expect(adapter.start().registered).toHaveLength(5);
     api.press(VK.VK_BROWSER_HOME);
     vi.advanceTimersByTime(25);
     expect(actions).toEqual([ACTION_SWITCH_TO_LAUNCHER]);
@@ -224,8 +260,8 @@ describe("Win32GlobalHotkeyAdapter", () => {
     const { api, adapter } = setup();
     adapter.start();
     const again = adapter.start();
-    expect(again.registered).toHaveLength(3);
-    expect(api.registered.size).toBe(3);
+    expect(again.registered).toHaveLength(5);
+    expect(api.registered.size).toBe(5);
   });
 
   it("creates the backend lazily: a factory is only called by start(), and its error propagates", () => {

@@ -22,6 +22,7 @@ import {
   defaultSettings,
   isGlobalAction,
   isVirtualKeyName,
+  parseHotkey,
   normalizeCecKeyName,
   type DiagnosticsReport,
 } from "../src/index.js";
@@ -47,7 +48,7 @@ describe("Contracts: keymaps in config/default.yaml", () => {
       if (key.startsWith(CEC_KEY_PREFIX)) {
         expect(knownCecTokens.has(key.slice(CEC_KEY_PREFIX.length)), key).toBe(true);
       } else {
-        expect(isVirtualKeyName(key), key).toBe(true);
+        expect(parseHotkey(key), key).not.toBeNull();
       }
     }
   });
