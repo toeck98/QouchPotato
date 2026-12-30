@@ -964,6 +964,58 @@ describe("UpdateService: updater handoff", () => {
     f.service.stop();
   });
 
+  describe("update screen", () => {
+    const fakeScreen = () => ({ show: vi.fn(async () => {}), keepAlive: vi.fn(), fail: vi.fn(), close: vi.fn() });
+
+    it("is up from the start of the download until the daemon hands over", async () => {
+      const screen = fakeScreen();
+      const f = makeService({ screen });
+      f.updater.state = "downloading";
+      await f.service.install("launcher");
+      expect(screen.show).toHaveBeenCalledWith(LATEST);
+      await vi.waitFor(() => expect(screen.keepAlive).toHaveBeenCalled());
+      expect(f.shutdown).not.toHaveBeenCalled();
+
+      report(f, "waiting_for_exit");
+      await vi.waitFor(() => expect(f.shutdown).toHaveBeenCalledTimes(1));
+      expect(screen.show.mock.invocationCallOrder.at(-1)).toBeLessThan(f.shutdown.mock.invocationCallOrder[0]!);
+      f.service.stop(); // the daemon stopping for the install leaves the screen up
+      expect(screen.close).not.toHaveBeenCalled();
+      expect(screen.fail).not.toHaveBeenCalled();
+    });
+
+    it("shows why the update did not go on", async () => {
+      const screen = fakeScreen();
+      const f = makeService({ screen });
+      f.updater.state = "downloading";
+      await f.service.install("launcher");
+      report(f, "failed", { message: "HTTP 404" });
+      await vi.waitFor(() => expect(state(f)).toBe("failed"));
+      expect(screen.fail).toHaveBeenCalledWith(f.service.status().reason);
+      f.service.stop();
+    });
+
+    it("gets out of the way of a film started during a remote install", async () => {
+      const screen = fakeScreen();
+      const f = makeService({ screen });
+      f.updater.state = "downloading";
+      await f.service.install("remote");
+      f.activity.hard.foreground_media = true;
+      await vi.waitFor(() => expect(screen.close).toHaveBeenCalled());
+      expect(state(f)).toBe("downloading");
+      f.service.stop();
+    });
+
+    it("goes away when the daemon stops while the updater still downloads", async () => {
+      const screen = fakeScreen();
+      const f = makeService({ screen });
+      f.updater.state = "downloading";
+      await f.service.install("launcher");
+      f.service.stop();
+      expect(screen.close).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("does not stop for a remote install if playback started during the download", async () => {
     const f = makeService();
     f.updater.state = "downloading";

@@ -79,6 +79,22 @@ describe("AppManager", () => {
     await mgr.dispose();
   });
 
+  it("tells whether an app's window is in front, merely there, or missing", async () => {
+    expect(mgr.windowPresence("launcher")).toBe("missing");
+    await mgr.launch("launcher");
+    expect(mgr.windowPresence("launcher")).toBe("front");
+    const other = windows.addWindow({ pid: 9999, title: "Popup" });
+    windows.stealFocus(other);
+    expect(mgr.windowPresence("launcher")).toBe("visible");
+  });
+
+  it("finds a launcher window that belongs to another process than the one it started", async () => {
+    runner.createWindow = false;
+    const handle = windows.addWindow({ pid: 4321, title: "QouchPotato Launcher", className: "Chrome_WidgetWin_1" });
+    windows.stealFocus(handle);
+    expect(mgr.windowPresence("launcher")).toBe("front");
+  });
+
   it("launches YouTube TV in kiosk mode with the Smart-TV user agent and all configured flags", async () => {
     const res = await mgr.launch("youtube");
     expect(res).toMatchObject({ app: "youtube", started: true, focused: true });

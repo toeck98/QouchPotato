@@ -120,7 +120,8 @@ Unterschiede der Installationsarten, portables ZIP, Appliance-Skript, Einstellun
 Der Installer legt eine **Startmenü-Verknüpfung** an (abwählbar) und auf Wunsch ein **Desktop-Symbol** (standardmäßig
 aus). Ein Klick zeigt sofort den Startbildschirm (`bin\qp-splash.exe`, ohne Konsolenfenster), startet den Daemon, falls
 er nicht läuft, und holt den Launcher nach vorn; derselbe Startbildschirm erscheint beim Autostart nach der Anmeldung.
-Spätestens nach 20 Sekunden verschwindet er. Klappt der Start nicht, steht der Grund in `logs\open.log` im
+Er bleibt, bis die Oberfläche des Launchers gezeichnet ist und sein Fenster vorne liegt (Sicherheitsgrenze:
+45 Sekunden; den Schließgrund protokolliert `%TEMP%\qp-splash.log`). Klappt der Start nicht, steht der Grund in `logs\open.log` im
 Datenverzeichnis.
 
 ### Linux – Entwicklung & `--simulate`

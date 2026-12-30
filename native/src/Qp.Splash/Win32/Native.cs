@@ -191,7 +191,13 @@ internal static unsafe partial class Native
     [LibraryImport("user32.dll")]
     public static partial int FillRect(nint dc, Rect* rect, nint brush);
 
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int DrawTextW(nint dc, string text, int length, Rect* rect, uint format);
+
     // ---- gdi32 ---------------------------------------------------------------------------------------------
+
+    [LibraryImport("gdi32.dll")]
+    public static partial nint CreateSolidBrush(uint color);
 
     [LibraryImport("gdi32.dll")]
     public static partial nint GetStockObject(int index);

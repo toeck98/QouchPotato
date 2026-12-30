@@ -61,6 +61,7 @@ import {
   pingMessageSchema,
   powerBodySchema,
   uiActivityMessageSchema,
+  uiReadyMessageSchema,
   uiAckMessageSchema,
   type RequestMessage,
   requestMessageSchema,
@@ -125,6 +126,7 @@ import type { ServerConfigInput } from "../config/index.js";
 import { TrustedProxies } from "../security/trusted-proxies.js";
 import { DAEMON_VERSION, type DiagnosticsReport } from "../core/diagnostics.js";
 import { SettingsValidationError } from "../core/settings-store.js";
+import type { WindowPresence } from "../core/splash-signal.js";
 import type { RemoteKey } from "../platform/win32-input.js";
 import { API_TOKEN_ENV } from "../security/api-token.js";
 import { HostAllowlist, type HostAllowlistOptions } from "../security/host-allowlist.js";
@@ -402,6 +404,8 @@ export interface DaemonApiDeps {
   diagnostics?: ApiDiagnostics;
   /** Activity tracker (`ActivityTracker`): mutating authed requests record `api`, `UI_ACTIVITY` records `ui`. */
   activity?: ApiActivity;
+  /** Where the launcher's window is (`GET /api/v1/apps/launcher`); absent = cannot tell, counts as in front. */
+  launcherWindow?: () => WindowPresence;
   /** Fastify logger (default off). */
   logger?: boolean;
   /** Optional static delivery of the built Launcher (`/`) and Mobile Remote (`/remote/`) UIs. */
@@ -941,6 +945,8 @@ interface WsClientState {
   clientName?: string;
   clientVersion?: string;
   clientKind?: string;
+  /** The launcher rendered its first page (`UI_READY`). */
+  uiReady?: boolean;
 }
 
 export interface CloseWithByeOptions {
@@ -1291,6 +1297,15 @@ export class DaemonApiServer {
   /** Whether a launcher page is up (it said HELLO). */
   launcherConnected(): boolean {
     return this.wsClientInfos().some((c) => c.clientKind === "launcher");
+  }
+
+  /** Whether a connected launcher has rendered its first page (`UI_READY`). */
+  launcherUiReady(): boolean {
+    return [...this.wss.clients].some((ws) => {
+      if (ws.readyState !== WebSocket.OPEN) return false;
+      const client = this.wsClients.get(ws);
+      return client?.clientKind === "launcher" && client.uiReady === true;
+    });
   }
 
   /**
@@ -1884,8 +1899,13 @@ export class DaemonApiServer {
 
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
-    // `open` keeps the native splash up until the launcher page is there (master token only, like unlisted routes).
-    app.get("/api/v1/apps/launcher", async () => ({ connected: this.launcherConnected() }));
+    // `open` keeps the native splash up until the launcher is there to be seen (master token only, like unlisted
+    // routes).
+    app.get("/api/v1/apps/launcher", async () => ({
+      connected: this.launcherConnected(),
+      ui_ready: this.launcherUiReady(),
+      window: this.deps.launcherWindow?.() ?? "front",
+    }));
 
     // Authenticated like every /api/v1/* route: install mode, platform and features are not for unpaired devices.
     app.get("/api/v1/capabilities", async (req) => this.resolveCapabilities(req.socket.localAddress));
@@ -2794,6 +2814,12 @@ export class DaemonApiServer {
         this.requireV2(client);
         parse(uiActivityMessageSchema, json, "");
         this.deps.activity?.recordActivity("ui");
+        return;
+      }
+      case "UI_READY": {
+        this.requireV2(client);
+        parse(uiReadyMessageSchema, json, "");
+        client.uiReady = true;
         return;
       }
       case "PING": {
