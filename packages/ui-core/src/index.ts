@@ -3,7 +3,8 @@
 // Wire types are re-exported so the UIs import everything daemon-related from one place.
 export type * from "@qouchpotato/protocol";
 export { hasTrackChoice, SETUP_STEPS, trackLabel } from "@qouchpotato/protocol";
-export { DOWNLOAD_PROGRESS_EVENT, trailerDownloadId } from "@qouchpotato/protocol";
+export { DOWNLOAD_KINDS, DOWNLOAD_PROGRESS_EVENT, trailerDownloadId } from "@qouchpotato/protocol";
+export { CACHE_CATEGORIES } from "@qouchpotato/protocol";
 export {
   resolveYoutubeUserAgent,
   YOUTUBE_UA_MAX_LENGTH,
@@ -40,6 +41,7 @@ export * from "./state-helpers.js";
 export * from "./react.js";
 export * from "./updates.js";
 export * from "./downloads.js";
+export * from "./cache.js";
 export * from "./trailers.js";
 export * from "./photos.js";
 export * from "./music.js";

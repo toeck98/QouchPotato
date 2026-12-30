@@ -151,7 +151,8 @@ export function TextField({
           }
           e.stopPropagation();
           if (e.key === "Enter") onSubmit();
-          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+          // Also BACK of the TV remote, so that it does not get stuck in the field.
+          if (["Enter", "Escape", "BrowserBack", "GoBack"].includes(e.key)) e.currentTarget.blur();
         }}
         className="w-[30rem] rounded-[1rem] bg-black/40 px-[1.2rem] py-[0.7rem] text-[1.3rem]"
       />

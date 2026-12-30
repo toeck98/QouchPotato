@@ -5,6 +5,7 @@ import {
   Film,
   FlaskConical,
   Gamepad2,
+  HardDrive,
   Image,
   Images,
   MonitorCog,
@@ -16,7 +17,6 @@ import {
   controlTrailers,
   type DaemonClient,
   daemonErrorMessage,
-  reloadImages,
   type Settings,
   type TrailerSyncState,
   trailerProblem,
@@ -31,19 +31,28 @@ import { NAV_ITEMS } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { AmbientSettingsPanel } from "./AmbientSettingsPanel";
 import { BackgroundSettings } from "./BackgroundSettings";
+import type { CacheView } from "./CachePage";
+import { CacheSettings } from "./CacheSettings";
 import { ExperimentalSettings } from "./ExperimentalSettings";
-import { backdropLoader } from "./imageLoader";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
-import { DownloadList } from "./DownloadProgress";
-import { TrailerQueue } from "./TrailerQueue";
 import { TwitchSettings } from "./TwitchSettings";
 import { SystemContent } from "./SystemPage";
 
 export type SettingsTab =
-  "display" | "system" | "jellyfin" | "steam" | "trailers" | "photos" | "music" | "twitch" | "ambient" | "experimental";
+  | "display"
+  | "system"
+  | "jellyfin"
+  | "steam"
+  | "trailers"
+  | "cache"
+  | "photos"
+  | "music"
+  | "twitch"
+  | "ambient"
+  | "experimental";
 
 const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[] = [
   { id: "display", label: "Anzeige & OLED-Schutz", icon: MonitorCog },
@@ -51,6 +60,7 @@ const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[
   { id: "jellyfin", label: "Jellyfin", icon: Clapperboard },
   { id: "steam", label: "Steam", icon: Gamepad2 },
   { id: "trailers", label: "Trailer", icon: Film },
+  { id: "cache", label: "Cache", icon: HardDrive },
   { id: "photos", label: "Fotos", icon: Image },
   { id: "music", label: "Musik", icon: Music },
   { id: "twitch", label: "Twitch", icon: Radio },
@@ -188,37 +198,6 @@ function TrailerDownloads({ client, state }: { client: DaemonClient; state: Trai
   );
 }
 
-/** For artwork that does not show up, mostly backdrops of shows. */
-function ImageReload({ client }: { client: DaemonClient }) {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
-  const reload = (): void => {
-    setBusy(true);
-    setResult("Wird nachgeladen …");
-    reloadImages(client)
-      .then(
-        ({ removed }) => {
-          backdropLoader.reset();
-          setResult(`Erledigt: ${removed} Bilder aus dem Zwischenspeicher entfernt, sie werden neu geladen.`);
-        },
-        (e: unknown) => setResult(`Fehlgeschlagen: ${daemonErrorMessage(e)}`),
-      )
-      .finally(() => setBusy(false));
-  };
-  return (
-    <SettingRow title="Bilder" description={result ?? "Falls Hintergrundbilder von Serien oder Filmen fehlen."}>
-      <Focusable
-        focusKey="SET_IMAGES_RELOAD"
-        onPress={reload}
-        disabled={busy}
-        className="rounded-[1rem] bg-white/10 px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold"
-      >
-        Hintergrundbilder nachladen
-      </Focusable>
-    </SettingRow>
-  );
-}
-
 function TrailerSettings({
   client,
   store,
@@ -247,7 +226,6 @@ function TrailerSettings({
       {trailers.enabled && (
         <>
           {state && <TrailerDownloads client={client} state={state} />}
-          <DownloadList client={client} kinds={["tool"]} name="SET_TOOLS" />
           <SettingRow
             title="Tempo"
             description="YouTube-Downloads pro Stunde/Tag: Schonend 60/300, Normal 120/600, Schnell 200/1000. Lehnt YouTube ab, gilt wieder „Schonend“."
@@ -297,21 +275,6 @@ function TrailerSettings({
               value={trailers.kinocheck ? "on" : "off"}
               options={ON_OFF}
               onChange={(value) => save({ kinocheck: value === "on" })}
-            />
-          </SettingRow>
-          <SettingRow
-            title="Frei lassen"
-            description="Ist auf dem Laufwerk weniger frei, werden keine Trailer geladen."
-          >
-            <Stepper
-              name="SET_TRAILER_MIN_FREE"
-              label="Frei lassen"
-              value={trailers.min_free_gb}
-              unit="GB"
-              min={10}
-              max={500}
-              step={10}
-              onChange={(min_free_gb) => save({ min_free_gb })}
             />
           </SettingRow>
           <SettingRow
@@ -368,18 +331,6 @@ function TrailerSettings({
               />
             </SettingRow>
           )}
-          <SettingRow title="Speicherplatz" description="So viel belegen geladene Trailer höchstens.">
-            <Stepper
-              name="SET_TRAILER_CACHE"
-              label="Speicherplatz"
-              value={trailers.max_cache_gb}
-              unit="GB"
-              min={10}
-              max={500}
-              step={10}
-              onChange={(max_cache_gb) => save({ max_cache_gb })}
-            />
-          </SettingRow>
           <SettingRow title="Bei aktivem VPN" description="YouTube sperrt VPN-Adressen häufig.">
             <Choice
               name="SET_TRAILER_VPN"
@@ -393,8 +344,6 @@ function TrailerSettings({
           </SettingRow>
         </>
       )}
-      <ImageReload client={client} />
-      {trailers.enabled && <TrailerQueue client={client} />}
     </>
   );
 }
@@ -427,6 +376,10 @@ export interface SettingsPageProps {
   /** Opens the getting-started guide again. */
   onOpenSetup?: () => void;
   youtubeRunning?: boolean;
+  /** Opens a submenu of the „Cache“ tab. */
+  onOpenCache?: (view: CacheView) => void;
+  /** Such a submenu lies on top. */
+  cacheOpen?: boolean;
 }
 
 /** „Einstellungen“ section: tabs on the left, the selected group on the right. */
@@ -437,6 +390,8 @@ export function SettingsPage({
   trailerState,
   onOpenSetup,
   youtubeRunning,
+  onOpenCache,
+  cacheOpen = false,
 }: SettingsPageProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const { ref, focusKey } = useFocusable<object, HTMLElement>({ focusKey: "SETTINGS_PAGE" });
@@ -473,6 +428,9 @@ export function SettingsPage({
               </>
             )}
             {tab === "trailers" && <TrailerSettings client={client} store={store} state={trailerState} />}
+            {tab === "cache" && (
+              <CacheSettings client={client} store={store} onOpen={(view) => onOpenCache?.(view)} covered={cacheOpen} />
+            )}
             {tab === "twitch" && <TwitchSettings client={client} />}
             {tab === "photos" && <PhotoSettings client={client} store={store} />}
             {tab === "music" && <MusicSettings store={store} />}

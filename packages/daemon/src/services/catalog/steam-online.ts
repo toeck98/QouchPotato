@@ -202,6 +202,10 @@ export class SteamOnline {
   imageProvider(): ImageProvider {
     return {
       allowedHosts: STEAM_ONLINE_IMAGE_HOSTS,
+      describe: (ref) => {
+        const title = this.gameName(ref);
+        return title ? { title } : null;
+      },
       resolve: async (ref) => {
         await this.load();
         const url = this.refs.get(ref);
@@ -494,6 +498,20 @@ export class SteamOnline {
   }
 
   // ---- cache -----------------------------------------------------------------
+
+  /** Name of the owned game an image belongs to. */
+  private gameName(ref: string): string | null {
+    const url = this.refs.get(ref);
+    if (!url) return null;
+    for (const [appid, { images }] of [...this.store, ...this.grid]) {
+      if (!Object.values(images).includes(url)) continue;
+      for (const { games } of this.owned.values()) {
+        const game = games.find((g) => g.appid === appid);
+        if (game) return game.name;
+      }
+    }
+    return null;
+  }
 
   private index(): void {
     const refs = new Map<string, string>();

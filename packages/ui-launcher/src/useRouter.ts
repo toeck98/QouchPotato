@@ -1,18 +1,23 @@
 import { useCallback, useRef, useState } from "react";
 import { doesFocusableExist, getCurrentFocusKey, setFocus } from "@noriginmedia/norigin-spatial-navigation";
 import type { CatalogItem, CatalogSection } from "@qouchpotato/ui-core";
+import type { CacheView } from "./CachePage";
 import type { NavTarget } from "./catalog-ui";
 import type { SettingsTab } from "./SettingsPage";
 import { navKeyOf } from "./TopNav";
 
 /**
  * Router stack of the launcher. Pages (sections and settings) replace each other above the start section; details,
- * Bluetooth, system and the photo gallery lie on top of the page, which stays mounted underneath and keeps its rows
- * and position.
+ * Bluetooth, system, the photo gallery and the cache submenus lie on top of the page, which stays mounted underneath
+ * and keeps its rows and position.
  */
 export type PageRoute = { name: CatalogSection } | { name: "settings"; tab?: SettingsTab };
 export type OverlayRoute =
-  { name: "details"; item: CatalogItem } | { name: "bluetooth" } | { name: "system" } | { name: "gallery" };
+  | { name: "details"; item: CatalogItem }
+  | { name: "bluetooth" }
+  | { name: "system" }
+  | { name: "gallery" }
+  | { name: "cache"; view: CacheView };
 
 type OverlayEntry = OverlayRoute & {
   /** Focused again when the overlay is closed. */

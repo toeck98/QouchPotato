@@ -260,6 +260,14 @@ export const pairingSettingsSchema = z
   })
   .strict();
 
+/** The cache menu. */
+export const cacheSettingsSchema = z
+  .object({
+    /** List entries of PIN protected accounts (titles, previews) as well. */
+    show_protected_in_cache: z.boolean().default(false),
+  })
+  .strict();
+
 /** Options still being tried out. */
 export const experimentalSettingsSchema = z
   .object({
@@ -284,6 +292,7 @@ export const settingsSchema = z
     pairing: pairingSettingsSchema.prefault({}),
     setup: setupSettingsSchema.prefault({}),
     experimental: experimentalSettingsSchema.prefault({}),
+    cache: cacheSettingsSchema.prefault({}),
   })
   .strict();
 

@@ -149,6 +149,7 @@ import {
 import { generateMediaSigningKey, loadOrCreateMediaSigningKey, MediaUrlSigner } from "./security/media-signer.js";
 import { DEVICES_FILE_NAME, DeviceStore, PairingService, pairingLimitsFromSettings } from "./security/pairing.js";
 import { ImageProxy, type ImageProxyOptions } from "./services/image-proxy.js";
+import { CacheService } from "./services/cache/cache-service.js";
 import { AudioArbiter, type MediaKey, usesOutputExclusively } from "./services/audio-arbiter.js";
 import { TvAudioOutput } from "./services/tv-audio-output.js";
 import { MusicService } from "./services/music/music-service.js";
@@ -1196,6 +1197,17 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const launcherWindow = (): WindowPresence =>
     native || options.windows ? appManager.windowPresence("launcher") : "front";
 
+  const cacheMenu = new CacheService({
+    imageProxy,
+    photoCache: photos.imageCache,
+    signer: mediaSigner,
+    settings,
+    trailers: trailers?.cache ?? null,
+    toolsDir: memoryOnly ? null : installContext.dirs.tools,
+    trailerTools: trailers?.tools ?? null,
+    mpv,
+  });
+
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
   const tlsConfig = config.server.tls;
@@ -1252,6 +1264,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ...(trailers ? { trailers: trailers.api } : {}),
       ...(immichFetch ? { photos } : {}),
       backgrounds,
+      cache: cacheMenu,
       music,
       ...(twitchFetch ? { twitch, twitchPlayer } : {}),
       ambient,
@@ -1457,6 +1470,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("playback", () => jellyfin.player?.dispose());
       await step("trailers", () => trailers?.stop());
       await step("photos", () => photos.stop());
+      await step("image-index", () => Promise.all([imageProxy.cache?.flush(), photos.imageCache?.flush()]));
       await step("twitch", () => twitch.stop());
       await step("music", () => {
         arbiter.stop();

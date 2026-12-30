@@ -22,6 +22,13 @@ import {
   CATALOG_SECTIONS,
   type CatalogInvalidatedPayload,
   catalogPlayRequestSchema,
+  CACHE_CATEGORIES,
+  type CacheActionResponse,
+  cacheActionRequestSchema,
+  type CacheClearResponse,
+  type CacheItemsResponse,
+  cacheItemsQuerySchema,
+  type CacheOverviewResponse,
   TRAILER_READY_EVENT,
   type PreviewReport,
   previewReportSchema,
@@ -169,6 +176,7 @@ import { TWITCH_PLAYER_PAGE, type TwitchPlayer } from "../services/twitch/twitch
 import type { TwitchService } from "../services/twitch/twitch-service.js";
 import type { BackgroundLibrary } from "../services/backgrounds.js";
 import { ImmichError } from "../services/photos/immich-client.js";
+import { CacheError, type CacheService } from "../services/cache/cache-service.js";
 import type { PhotoLibrary } from "../services/photos/photo-library.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
 import { ImageProxy, ImageProxyError, MAX_IMAGE_REF_LENGTH, PROVIDER_NAME_PATTERN } from "../services/image-proxy.js";
@@ -472,11 +480,15 @@ export interface DaemonApiDeps {
   twitch?: ApiTwitch;
   /** Page that plays Twitch and `/api/v1/twitch/chat`. */
   twitchPlayer?: Pick<TwitchPlayer, "registerRoutes" | "setChat">;
+  /** `/api/v1/cache*` (absent: 503 `cache_unavailable`). */
+  cache?: ApiCache;
   /** `capabilities.integrations` (absent: not reported). */
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
   wolMac?: (localAddress?: string) => string | null;
 }
+
+export type ApiCache = Pick<CacheService, "overview" | "items" | "action" | "clear">;
 
 export interface ApiYoutubeBridge {
   authorize(token: string | undefined): boolean;
@@ -679,6 +691,10 @@ export const bluetoothDeviceBodySchema = z.object({ id: z.string().trim().min(1)
 const catalogSectionParamsSchema = z.object({ section: z.enum(CATALOG_SECTIONS) });
 const catalogItemParamsSchema = z.object({ id: z.string().min(1).max(CATALOG_ITEM_ID_MAX_LENGTH) });
 const catalogQuerySchema = z.object({ profile: catalogProfileIdSchema.optional() });
+const cacheCategoryParamsSchema = z.object({ category: z.enum(CACHE_CATEGORIES) });
+const cacheItemParamsSchema = cacheCategoryParamsSchema.extend({
+  key: z.string().min(1).max(CATALOG_ITEM_ID_MAX_LENGTH),
+});
 
 const jellyfinAccountName = z.string().trim().min(1).max(128);
 const jellyfinNewAccountShape = {
@@ -822,6 +838,7 @@ export function mapError(err: unknown): MappedError {
   if (err instanceof TwitchError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImmichError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof ImageProxyError) return { status: err.status, code: err.code, message: err.message };
+  if (err instanceof CacheError) return { status: err.status, code: err.code, message: err.message };
   if (err instanceof UpdateServiceError) return { status: err.status, code: err.code, message: err.message };
   const message = err instanceof Error ? err.message : String(err);
   return { status: 500, code: "internal_error", message };
@@ -2147,12 +2164,44 @@ export class DaemonApiServer {
       return { ok: true, removed };
     });
     this.registerDownloadRoutes(app, limited);
+    this.registerCacheRoutes(app, limited);
     this.registerTrailerRoutes(app, limited);
     this.registerPhotoRoutes(app, limited);
     this.registerMusicRoutes(app, limited);
     this.registerTwitchRoutes(app, limited);
     this.registerUpdateRoutes(app, limiters?.updatesCheck ?? null);
     this.registerCatalogRoutes(app);
+  }
+
+  // ---- cache menu ----------------------------------------------------------------
+
+  private registerCacheRoutes(app: FastifyInstance, limited: (group: "settings") => RouteShorthandOptions): void {
+    const cache = (): ApiCache => {
+      if (!this.deps.cache) throw new ApiError(503, "cache_unavailable", "The cache is not available");
+      return this.deps.cache;
+    };
+
+    app.get("/api/v1/cache", async (): Promise<CacheOverviewResponse> => {
+      return { ok: true, categories: await cache().overview() };
+    });
+
+    app.get("/api/v1/cache/:category/items", async (req): Promise<CacheItemsResponse> => {
+      const { category } = parse(cacheCategoryParamsSchema, req.params, "params");
+      const query = parse(cacheItemsQuerySchema, req.query, "query");
+      return { ok: true, ...(await cache().items(category, query)) };
+    });
+
+    app.post("/api/v1/cache/:category/items/:key", limited("settings"), async (req): Promise<CacheActionResponse> => {
+      const { category, key } = parse(cacheItemParamsSchema, req.params, "params");
+      const { action } = parse(cacheActionRequestSchema, req.body);
+      return { ok: true, status: await cache().action(category, key, action) };
+    });
+
+    app.post("/api/v1/cache/:category/clear", limited("settings"), async (req): Promise<CacheClearResponse> => {
+      requireEmptyBody(req.body);
+      const { category } = parse(cacheCategoryParamsSchema, req.params, "params");
+      return { ok: true, removed: await cache().clear(category) };
+    });
   }
 
   // ---- media catalog (launcher shell v2) ---------------------------------------
@@ -2621,7 +2670,8 @@ export class DaemonApiServer {
       ) {
         throw new ApiError(403, "invalid_signature", "Missing, invalid or expired media signature");
       }
-      const image = await this.imageProxy.get(provider, ref);
+      // `preview=1` (cache menu): looking at an entry is not using it.
+      const image = await this.imageProxy.get(provider, ref, { touch: query["preview"] !== "1" });
       const maxAge = Math.min(IMAGE_MAX_AGE_S, this.mediaSigner.remainingSec(exp as string));
       return reply
         .header("Content-Type", image.contentType)

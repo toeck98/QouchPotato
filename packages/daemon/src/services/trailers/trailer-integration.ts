@@ -6,7 +6,7 @@ import type { ApiTrailers } from "../../api/server.js";
 import type { MetadataConfig, TrailersConfig } from "../../config/schema.js";
 import type { SecretKey } from "../../core/secret-store.js";
 import type { SettingsStore } from "../../core/settings-store.js";
-import { ProcessToolRunner } from "../../platform/tool-runner.js";
+import { ProcessToolRunner, type ToolName } from "../../platform/tool-runner.js";
 import type { WinHelperClient } from "../../platform/win-helper-client.js";
 import type { StateStore } from "../../state/state-store.js";
 import type { ActivityTracker } from "../activity-tracker.js";
@@ -17,12 +17,12 @@ import { JsonClient } from "../metadata/json-client.js";
 import { MetadataService } from "../metadata/metadata-service.js";
 import { pickTvDisplay } from "../player-host.js";
 import { defaultFreeDiskBytes } from "../update-service.js";
-import { ToolInstaller } from "./tool-installer.js";
+import { ToolInstaller, type ToolStatus } from "./tool-installer.js";
 import { TrailerIndex } from "./trailer-index.js";
 import { TrailerPipeline } from "./trailer-pipeline.js";
 import { TrailerResolver } from "./trailer-resolver.js";
 import { TrailerStore } from "./trailer-store.js";
-import { TrailerSync } from "./trailer-sync.js";
+import { type CachedTrailer, TrailerSync } from "./trailer-sync.js";
 
 /** Builds the trailer downloads of the daemon. */
 
@@ -52,10 +52,34 @@ export interface TrailerIntegration {
   api: ApiTrailers;
   sync: TrailerSync;
   store: TrailerStore;
+  /** The trailers in the cache menu. */
+  cache: TrailerCache;
+  /** ffmpeg, yt-dlp and deno. */
+  tools: ReloadableTools;
   start(): Promise<void>;
   stop(): Promise<void>;
   /** Operational summary for the diagnostics report. */
   summary(): Record<string, string | number | boolean | null>;
+}
+
+export interface TrailerCache {
+  list(): CachedTrailer[];
+  /** `false`: the file is in use. */
+  remove(key: string): Promise<boolean>;
+  reload(titleIds: readonly string[]): void;
+  /** These titles get no trailer any more (`trailers.overrides`), so it does not come back. */
+  block(titleIds: readonly string[]): Promise<void>;
+  /** Returns how many files were deleted. */
+  clear(): Promise<number>;
+  limits(): { bytes: number; retentionDays: number };
+}
+
+export interface ReloadableTools {
+  status(): Partial<Record<ToolName, ToolStatus>>;
+  /** `false`: nothing is loaded here (not Windows, or `trailers.tools.auto_install` off). */
+  reloadable(): boolean;
+  /** Runs in the background. */
+  reload(tool: ToolName): void;
 }
 
 export function createTrailerIntegration(options: TrailerIntegrationOptions): TrailerIntegration {
@@ -166,8 +190,50 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
     ...logging,
   });
 
+  /** Replaces the choice made by hand for these titles; the oldest choices make room. */
+  const choose = async (titles: readonly string[], video: string | null | undefined): Promise<void> => {
+    const others = settings.get().trailers.overrides.filter((o) => !titles.includes(o.title));
+    const chosen = video === undefined ? [] : titles.map((title) => ({ title, video }));
+    const overrides = [...others, ...chosen].slice(-TRAILER_MAX_OVERRIDES);
+    await settings.patch({ trailers: { overrides } }, { flush: true });
+  };
+  const reinstalling = new Set<ToolName>();
+
   let unsubscribe: (() => void) | null = null;
   return {
+    cache: {
+      list: () => sync.cached(),
+      remove: (key) => sync.remove(key),
+      reload: (ids) => sync.reload(ids),
+      block: async (ids) => {
+        await choose(ids, null);
+        sync.dropped(ids);
+      },
+      clear: async () => {
+        const before = store.entries().size;
+        await sync.clear();
+        return before - store.entries().size;
+      },
+      limits: () => {
+        const { max_cache_gb, retention_days } = settings.get().trailers;
+        return { bytes: Math.round(max_cache_gb * 1024 ** 3), retentionDays: retention_days };
+      },
+    },
+    tools: {
+      status: () => installer?.status() ?? {},
+      reloadable: () => installer !== null,
+      reload: (tool) => {
+        if (!installer || reinstalling.has(tool)) return;
+        reinstalling.add(tool);
+        void installer
+          .reinstall(tool, stopped.signal)
+          .then((ok) => {
+            if (ok && tool === "yt-dlp") sync.ytDlpUpdated();
+          })
+          .catch((e: unknown) => options.log?.warn(`[tools] reloading ${tool} failed: ${String(e)}`))
+          .finally(() => reinstalling.delete(tool));
+      },
+    },
     api: {
       preview: async (itemId, codecs) => {
         if (codecs) decoders = codecs;
@@ -190,11 +256,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
       override: async (itemId, video) => {
         const { title } = await sync.describe(itemId);
         if (title === null) return null;
-        const others = settings.get().trailers.overrides.filter((o) => o.title !== title);
-        const chosen = video === undefined ? [] : [{ title, video }];
-        // The oldest choice makes room.
-        const overrides = [...others, ...chosen].slice(-TRAILER_MAX_OVERRIDES);
-        await settings.patch({ trailers: { overrides } }, { flush: true });
+        await choose([title], video);
         sync.chosen(title, itemId);
         const { title: _title, ...info } = await sync.describe(itemId);
         return info;

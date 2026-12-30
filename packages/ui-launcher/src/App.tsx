@@ -20,6 +20,8 @@ import {
 import type { LaunchableApp } from "./AppsRow";
 import { AmbientScreen } from "./AmbientScreen";
 import { BluetoothPage } from "./BluetoothPage";
+import type { CacheControls } from "./CacheBrowser";
+import { CachePage, type CacheView } from "./CachePage";
 import { CinemaHint } from "./CinemaHint";
 import { type NavTarget, primaryAction } from "./catalog-ui";
 import { DetailsPage } from "./DetailsPage";
@@ -196,6 +198,7 @@ const OVERLAY_KEYS: Record<OverlayRoute["name"], string> = {
   bluetooth: "BT_PAGE",
   system: "SYSTEM_PAGE",
   gallery: "GALLERY_PAGE",
+  cache: "CACHE_PAGE",
 };
 
 interface SteamAsk {
@@ -352,9 +355,10 @@ export default function App() {
   };
 
   const gallery = useRef<GalleryControls>(null);
+  const cache = useRef<CacheControls>(null);
   const goBack = (): boolean => {
-    // A photo over the whole screen goes back to the grid first.
-    if (gallery.current?.back()) return true;
+    // A photo over the whole screen goes back to the grid first, a cache entry to its list.
+    if (gallery.current?.back() || cache.current?.back()) return true;
     // The System page has its own update state, see above.
     if (live.current.overlay?.name === "system") void live.current.updates.refresh();
     return back();
@@ -433,6 +437,7 @@ export default function App() {
   const [selection, setSelection] = useState(false);
   const openDetails = useCallback((item: CatalogItem) => open({ name: "details", item }), [open]);
   const openGallery = useCallback(() => open({ name: "gallery" }), [open]);
+  const openCache = useCallback((view: CacheView) => open({ name: "cache", view }), [open]);
   /** PLAY_PAUSE / gamepad X: starts the item on screen; `false` if there is none. */
   const playCurrent = (): boolean => {
     const { overlay: top, panel: openPanel, pairOpen: pairing, pickerOpen: picking } = live.current;
@@ -604,6 +609,8 @@ export default function App() {
             store={settings}
             trailerState={state?.trailers}
             onOpenSetup={openSetup}
+            onOpenCache={openCache}
+            cacheOpen={overlay?.name === "cache"}
             {...(page.tab ? { initialTab: page.tab } : {})}
           />
         ) : page.name === "photos" ? (
@@ -667,6 +674,15 @@ export default function App() {
           />
         )}
         {overlay?.name === "system" && <SystemPage client={client} onClose={goBack} />}
+        {overlay?.name === "cache" && (
+          <CachePage
+            ref={cache}
+            client={client}
+            view={overlay.view}
+            accounts={state?.profiles?.jellyfin_accounts}
+            onClose={goBack}
+          />
+        )}
         {overlay?.name === "gallery" && (
           <PhotoGallery
             ref={gallery}

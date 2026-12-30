@@ -528,6 +528,20 @@ describe("catalog", () => {
     expect(row(await section("series"), "continue_watching").map((i) => i.id)).toEqual(["jf:e1", "jf:e1"]);
   });
 
+  it("names every card image and its accounts for the cache menu", async () => {
+    await startDaemon();
+    const ids = await loginAll();
+    await section("home");
+    const describeImage = (ref: string) => daemon.imageProxy.describe("jf", ref);
+    expect(describeImage("m1~Primary~p1")).toMatchObject({ title: "Shared Movie" });
+    expect([...(describeImage("m1~Primary~p1")?.profileIds ?? [])].sort()).toEqual(Object.values(ids).sort());
+    // Episodes go by the name of their series.
+    expect(describeImage("e1~Primary~still")).toMatchObject({ title: "The Show" });
+    expect([...(describeImage("e1~Primary~still")?.profileIds ?? [])].sort()).toEqual([ids.alice, ids.bob].sort());
+    expect(describeImage("u-alice~User~pa")).toEqual({ title: "alice", profileIds: [ids.alice] });
+    expect(describeImage("m9~Primary~x")).toBeNull();
+  });
+
   it("filters to one account and can keep shared rows separate", async () => {
     await startDaemon((c) => {
       c.jellyfin.dashboard.dedupe_shared = false;
