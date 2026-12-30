@@ -3,7 +3,8 @@ import type { TrailerErrorCode } from "./trailer-types.js";
 
 /**
  * Pace of one trailer source: distance between jobs, upper limits, and a circuit breaker. After several rejections in
- * a row the source rests; then a single job tests whether it works again.
+ * a row the source rests; then a single job tests whether it works again. An urgent job (somebody looks at the card)
+ * may skip the distance and the hourly limit, within its own small allowance.
  */
 
 const HOUR_MS = 3_600_000;
@@ -18,11 +19,15 @@ export interface LaneLimits {
   threshold: number;
   openMs: number;
   maxOpenMs: number;
+  /** Allowance of urgent jobs beyond the normal pace; absent: none. */
+  urgent?: { minGapMs: number; perHour: number };
 }
 
 /** Survives a restart, otherwise restarting the daemon would get around the limits. */
 export const laneStateSchema = z.object({
   starts: z.array(z.number()).catch([]),
+  /** Those of `starts` that were ahead of the normal pace. */
+  urgent: z.array(z.number()).catch([]),
   rejections: z.number().int().min(0).catch(0),
   opens: z.number().int().min(0).catch(0),
   open_until: z.number().catch(0),
@@ -59,6 +64,7 @@ export class TrailerLane {
     this.state = {
       ...state,
       starts: state.starts.filter((at) => at <= now && now - at < DAY_MS),
+      urgent: state.urgent.filter((at) => at <= now && now - at < HOUR_MS),
       open_until: Math.min(state.open_until, now + this.limits.maxOpenMs),
     };
     const last = this.state.starts.at(-1);
@@ -66,29 +72,54 @@ export class TrailerLane {
   }
 
   snapshot(): LaneState {
-    return { ...this.state, starts: [...this.state.starts] };
+    return { ...this.state, starts: [...this.state.starts], urgent: [...this.state.urgent] };
   }
 
   /** Milliseconds until the next job may start, 0 = now. */
   readyIn(): number {
     const now = this.now();
-    const { starts, open_until } = this.state;
-    const limit = (count: number, windowMs: number): number => {
-      const oldest = starts.filter((at) => now - at < windowMs).at(-count);
-      return oldest === undefined ? 0 : oldest + windowMs;
-    };
     const at = Math.max(
       this.nextAt,
-      open_until,
-      limit(this.limits.perHour, HOUR_MS),
-      limit(this.limits.perDay, DAY_MS),
+      this.state.open_until,
+      this.freeAt(this.state.starts, this.limits.perHour, HOUR_MS),
+      this.freeAt(this.state.starts, this.limits.perDay, DAY_MS),
     );
     return Math.max(at - now, 0);
   }
 
+  /**
+   * The same for an urgent job. The daily limit and the breaker still apply, and after a rejection nothing is allowed
+   * ahead of the normal pace until a job succeeds. `Infinity`: only the normal pace.
+   */
+  urgentReadyIn(): number {
+    const { urgent, perDay } = this.limits;
+    const { starts, rejections, opens, open_until } = this.state;
+    if (!urgent || rejections > 0 || opens > 0) return Number.POSITIVE_INFINITY;
+    const last = starts.at(-1);
+    const at = Math.max(
+      open_until,
+      last === undefined ? 0 : last + urgent.minGapMs,
+      this.freeAt(this.state.urgent, urgent.perHour, HOUR_MS),
+      this.freeAt(starts, perDay, DAY_MS),
+    );
+    return Math.min(Math.max(at - this.now(), 0), this.readyIn());
+  }
+
+  /** The hourly or daily limit that holds back the next job, `null` = neither does. */
+  limit(): { reason: "hourly_limit" | "daily_limit"; until: number } | null {
+    const hour = this.freeAt(this.state.starts, this.limits.perHour, HOUR_MS);
+    const day = this.freeAt(this.state.starts, this.limits.perDay, DAY_MS);
+    const until = Math.max(hour, day);
+    if (until <= this.now()) return null;
+    return { reason: day >= hour ? "daily_limit" : "hourly_limit", until };
+  }
+
   started(): void {
     const now = this.now();
+    const ahead = this.readyIn() > 0;
     this.state.starts = [...this.state.starts.filter((at) => now - at < DAY_MS), now];
+    this.state.urgent = this.state.urgent.filter((at) => now - at < HOUR_MS);
+    if (ahead) this.state.urgent.push(now);
     const { minGapMs, maxGapMs } = this.limits;
     this.nextAt = now + minGapMs + this.random() * Math.max(maxGapMs - minGapMs, 0);
   }
@@ -124,6 +155,13 @@ export class TrailerLane {
       until: open ? new Date(open_until).toISOString() : null,
       reason,
     };
+  }
+
+  /** When the window has room for another of these starts. */
+  private freeAt(starts: readonly number[], count: number, windowMs: number): number {
+    const now = this.now();
+    const oldest = starts.filter((at) => now - at < windowMs).at(-count);
+    return oldest === undefined ? 0 : oldest + windowMs;
   }
 
   private open(reason: TrailerErrorCode): true {

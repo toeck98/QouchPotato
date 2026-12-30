@@ -7,6 +7,7 @@ import {
   type TrailerPreviewResponse,
   type TrailerSyncAction,
   type TrailerSyncState,
+  type TrailerWaitReason,
   trailerReadyPayloadSchema,
 } from "@qouchpotato/protocol";
 import type { DaemonClient } from "./client.js";
@@ -81,6 +82,17 @@ const PAUSED_BY: Readonly<Record<TrailerPauseReason, string>> = {
   manual: "von Hand angehalten",
 };
 
+const WAITS_FOR: Readonly<Record<TrailerWaitReason, string>> = {
+  hourly_limit: "Stundenlimit für YouTube erreicht",
+  daily_limit: "Tageslimit für YouTube erreicht",
+  network: "Pause nach Netzwerkfehlern",
+};
+
+function waitLabel({ reason, until }: NonNullable<TrailerSyncState["waiting"]>): string {
+  const time = new Date(until).toLocaleTimeString("de-DE", { timeStyle: "short" });
+  return `${WAITS_FOR[reason]}, weiter um ${time}`;
+}
+
 /** One line about the downloads. */
 export function trailerSyncLabel(state: TrailerSyncState): string {
   const reasons = state.paused_reasons.filter((reason) => reason !== "vpn").map((reason) => PAUSED_BY[reason]);
@@ -95,7 +107,8 @@ export function trailerSyncLabel(state: TrailerSyncState): string {
     case "resolving":
       return "Trailer werden gesucht";
     default:
-      return state.queued > 0 ? "Wartet auf den nächsten Download" : "Alles geladen";
+      if (state.queued === 0) return "Alles geladen";
+      return state.waiting ? waitLabel(state.waiting) : "Wartet auf den nächsten Download";
   }
 }
 

@@ -2,10 +2,12 @@
 import { bootstrapDaemon, isSimulateEnv } from "./bootstrap.js";
 import { type CliArgs, parseArgs, USAGE } from "./cli.js";
 import { createIcaclsAclRepairHook, formatRepairSummary, runRepair } from "./core/repair.js";
+import { openFromShortcut } from "./open.js";
 
 /**
  * CLI entrypoint:
  * `node dist/main.js [--config <file>] [--data-dir <dir>] [--install-mode <system|user|dev>] [--simulate]`
+ * `node dist/main.js open` (the start menu / desktop shortcut, see `open.ts`)
  * `node dist/main.js repair [--data-dir <dir>] [--install-mode <system|user|dev>] [--json]`
  * (env: QOUCHPOTATO_CONFIG, QOUCHPOTATO_DATA_DIR, QOUCHPOTATO_INSTALL_MODE, QOUCHPOTATO_SIMULATE=1,
  * QOUCHPOTATO_LOG_LEVEL, QOUCHPOTATO_LOG_FILE).
@@ -32,6 +34,10 @@ async function main(): Promise<void> {
   }
   if (args.command === "repair") {
     process.exitCode = await repair(args);
+    return;
+  }
+  if (args.command === "open") {
+    process.exitCode = await openFromShortcut(args);
     return;
   }
   const daemon = await bootstrapDaemon({

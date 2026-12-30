@@ -1,6 +1,6 @@
 /* QouchPotato Remote service worker: app-shell cache, network-first for navigation, never caches API/WS. */
-const CACHE = "qouchpotato-remote-v1";
-const SHELL = ["/remote/", "/remote/manifest.webmanifest", "/remote/icon.svg"];
+const CACHE = "qouchpotato-remote-v2";
+const SHELL = ["/remote/", "/remote/manifest.webmanifest", "/remote/icon.svg", "/remote/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
