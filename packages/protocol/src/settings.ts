@@ -148,6 +148,8 @@ export const ambientSettingsSchema = z
         location: z.boolean().default(true),
         taken_at: z.boolean().default(true),
         now_playing: z.boolean().default(true),
+        /** World map with a pin where the photo was taken; only for photos with a position. */
+        map: z.boolean().default(true),
       })
       .strict()
       .prefault({}),

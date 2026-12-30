@@ -106,6 +106,7 @@ Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört si
 | POST    | `/api/v1/ambient`          | Bildschirmschoner starten oder beenden      |   ✓   |  ✓  |
 | POST    | `/api/v1/ambient/color`    | Farbe des aktuellen Fotos für das Ambilight |   –   |  –  |
 | GET     | `/api/v1/photos/playlist`  | Nächste Fotos                               |   –   |  –  |
+| GET     | `/api/v1/photos/gallery`   | Eine Seite der Galerie am TV                |   –   |  –  |
 | GET     | `/api/v1/immich/status`    | Verbindung zu Immich                        |   ✓   |  –  |
 | POST    | `/api/v1/immich/connect`   | Immich verbinden                            |   –   |  –  |
 | DELETE  | `/api/v1/immich/connect`   | Verbindung trennen                          |   –   |  –  |

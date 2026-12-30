@@ -62,6 +62,8 @@ export interface ImmichPhoto {
   takenAt: string | null;
   city: string | null;
   country: string | null;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface ImmichMemory {
@@ -86,6 +88,13 @@ const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !
 const pixels = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.round(v) : null;
 const assetId = (v: unknown): string | null => (typeof v === "string" && ASSET_ID.test(v) ? v : null);
+
+/** Both `null` for photos without GPS. Exactly 0/0 is what some devices write instead of nothing. */
+function position(latitude: unknown, longitude: unknown): Pick<ImmichPhoto, "latitude" | "longitude"> {
+  const within = (v: unknown, max: number): v is number => typeof v === "number" && Math.abs(v) <= max;
+  const known = within(latitude, 90) && within(longitude, 180) && (latitude !== 0 || longitude !== 0);
+  return known ? { latitude, longitude } : { latitude: null, longitude: null };
+}
 
 /** Base URL from what people paste: a trailing `/`, `/api` or `/photos` is dropped. */
 export function parseImmichUrl(value: string): string {
@@ -127,6 +136,7 @@ function toPhoto(asset: Json): ImmichPhoto | null {
     takenAt: typeof taken === "string" && !Number.isNaN(Date.parse(taken)) ? new Date(taken).toISOString() : null,
     city: text(exif["city"]),
     country: text(exif["country"]),
+    ...position(exif["latitude"], exif["longitude"]),
   };
 }
 

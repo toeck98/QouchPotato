@@ -22,6 +22,14 @@ export function readGamepadDirection(gp: Gamepad): Direction | null {
   return ay > 0 ? "down" : "up";
 }
 
+/** Cancelable: a view that uses the directions itself (the photo viewer) keeps the focus where it is. */
+export const GAMEPAD_DIRECTION_EVENT = "qp-gamepad-direction";
+
+function move(direction: Direction): void {
+  const event = new CustomEvent(GAMEPAD_DIRECTION_EVENT, { detail: direction, cancelable: true });
+  if (window.dispatchEvent(event)) navigateByDirection(direction, {});
+}
+
 function dispatchSyntheticKey(key: "Enter" | "Escape" | "MediaPlay" | "m"): void {
   const target = document.activeElement instanceof HTMLElement ? document.activeElement : window;
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
@@ -80,11 +88,11 @@ export function useGamepadNavigation(gate?: InputGate, enabled = true): void {
       if (dir !== lastDir) {
         lastDir = dir;
         if (dir) {
-          navigateByDirection(dir, {});
+          move(dir);
           nextRepeatAt = now + INITIAL_REPEAT_MS;
         }
       } else if (dir && now >= nextRepeatAt) {
-        navigateByDirection(dir, {});
+        move(dir);
         nextRepeatAt = now + REPEAT_INTERVAL_MS;
       }
 

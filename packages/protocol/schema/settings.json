@@ -59,6 +59,10 @@
               "default": true,
               "type": "boolean"
             },
+            "map": {
+              "default": true,
+              "type": "boolean"
+            },
             "now_playing": {
               "default": true,
               "type": "boolean"
@@ -74,7 +78,8 @@
             "album",
             "location",
             "taken_at",
-            "now_playing"
+            "now_playing",
+            "map"
           ],
           "type": "object"
         },

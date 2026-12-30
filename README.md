@@ -236,6 +236,12 @@ beendet ihn, ohne sonst etwas auszulösen. Ein laufender Trailer darf vorher zu 
   `asset.view` und `memory.read`. Er liegt im Secret-Store und wird nie an Launcher oder Handy ausgegeben.
 - **Auswahl:** Alben wählst du unter „Fotos“ oder in der PWA unter „System“. Dazu kommen auf Wunsch die Erinnerungen
   des Tages. Videos werden ausgelassen.
+- **Galerie:** „Fotos → Galerie“ am TV zeigt alle Fotos der Diashow, neueste zuerst, oder ein einzelnes Album. OK öffnet
+  ein Foto im Vollbild: Links/Rechts blättert, OK startet oder stoppt die Diashow ab diesem Foto, „Zurück“ führt ins
+  Raster. Wird nichts gedrückt, übernimmt auch hier nach der eingestellten Zeit der Bildschirmschoner.
+- **Weltkarte:** Kennt Immich den Aufnahmeort eines Fotos (GPS), zeigt der Bildschirmschoner ihn oben rechts auf einer
+  kleinen Weltkarte. Die Karte ist eingebaut; es wird kein Kartendienst aufgerufen. Abschaltbar unter
+  „Einblenden → Weltkarte“.
 - **Scharf in 4K:** QouchPotato zeigt die Vorschaubilder von Immich. Für einen 4K-Fernseher dort unter
   „Administration → Einstellungen → Bilder“ die Vorschaugröße auf 2160p stellen.
 - **Anpassen:** Startzeit, Fotowechsel, Hochformat, Einblendungen, Ambilight und das Ausschalten des Fernsehers stehen
