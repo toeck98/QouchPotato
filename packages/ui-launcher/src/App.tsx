@@ -43,7 +43,7 @@ import type { SystemState } from "./types";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateOverlay } from "./UpdateOverlay";
 import { ERROR_CLEAR_MS, useDaemon } from "./useDaemon";
-import { fadeOutTrailers, releaseMedia } from "./trailer-player";
+import { fadeOutTrailers, hasAudibleTrailer, releaseMedia } from "./trailer-player";
 import { useAmbient } from "./useAmbient";
 import { useGamepadNavigation } from "./useGamepadNavigation";
 import { useTrailerSession } from "./useTrailerSession";
@@ -51,6 +51,9 @@ import { OledProtection } from "./useOledProtection";
 import { focusLater, type OverlayRoute, useRouter } from "./useRouter";
 
 export { PAIR_QR_TIMEOUT_MS, remoteQrUrl } from "./PairPhoneOverlay";
+
+/** Below the 300 ms the daemon waits for the acknowledgement before it starts an app. */
+const APP_FADE_MS = 200;
 
 /**
  * PREVIEW_RELEASE (an app is about to start): stop every playing video/audio preview so the decoder and the
@@ -204,7 +207,9 @@ export default function App() {
     onUiCommand: (command, { fadeMs }) => {
       if (command === "toggle_vpn_overlay") togglePanel("vpn");
       else if (command === "PREVIEW_RELEASE") {
-        if (fadeMs) return fadeOutTrailers(fadeMs).then(() => void releasePreviews());
+        // Before an app starts the daemon names no time; a trailer with sound still gets a short fade.
+        const ms = fadeMs ?? (hasAudibleTrailer() ? APP_FADE_MS : 0);
+        if (ms) return fadeOutTrailers(ms).then(() => void releasePreviews());
         releasePreviews();
       } else if (command === "UI_REVEAL") trailers.cinema.gate.reveal();
       else if (command === "PREVIEW_MUTE") trailers.mute();

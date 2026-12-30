@@ -18,7 +18,7 @@ export const TRAILER_TIMINGS: TrailerPlayerTimings = {
   leaveMs: 200,
   endMs: 800,
   soundInMs: 800,
-  soundOutMs: 300,
+  soundOutMs: 600,
 };
 
 export type TrailerPlayerPhase = "idle" | "loading" | "playing";
@@ -29,11 +29,18 @@ export interface TrailerPlayerOptions {
   onVisible: (visible: boolean, fadeMs: number) => void;
   /** The file itself cannot be decoded. */
   onBroken: (url: string) => void;
+  /** Whether the element can be heard right now: from the start of a fade in until the end of a fade out. */
+  onAudible?: (audible: boolean) => void;
   timings?: Partial<TrailerPlayerTimings>;
 }
 
 const FADE_STEP_MS = 40;
 const players = new Set<TrailerPlayer>();
+
+/** A trailer can be heard right now. */
+export function hasAudibleTrailer(): boolean {
+  return [...players].some((player) => player.isAudible);
+}
 
 /** Fades out what is playing. Resolves once the picture is gone, right away if there is none. */
 export async function fadeOutTrailers(ms: number): Promise<void> {
@@ -48,6 +55,7 @@ export class TrailerPlayer {
   private phase: TrailerPlayerPhase = "idle";
   private url: string | null = null;
   private sound = false;
+  private audible = false;
   /** Raised with every new trailer: whatever belongs to an older one is ignored. */
   private run = 0;
   private startTimer: number | undefined;
@@ -67,6 +75,10 @@ export class TrailerPlayer {
 
   get isPlaying(): boolean {
     return this.phase === "playing";
+  }
+
+  get isAudible(): boolean {
+    return this.audible;
   }
 
   play(url: string, sound: boolean): void {
@@ -130,6 +142,13 @@ export class TrailerPlayer {
     window.clearInterval(this.fadeTimer);
     this.url = null;
     releaseMedia(this.video);
+    this.setAudible(false);
+  }
+
+  private setAudible(audible: boolean): void {
+    if (this.audible === audible) return;
+    this.audible = audible;
+    this.options.onAudible?.(audible);
   }
 
   private setPhase(phase: TrailerPlayerPhase): void {
@@ -142,10 +161,18 @@ export class TrailerPlayer {
     const { video, timings } = this;
     if (this.sound) {
       video.muted = false;
+      // A browser that forbids sound without a user gesture pauses the video on unmuting: play on without sound.
+      if (video.paused) {
+        video.muted = true;
+        video.play()?.catch(() => this.leave(0));
+        return;
+      }
+      this.setAudible(true);
       this.fade(1, timings.soundInMs);
     } else {
       this.fade(0, timings.soundOutMs, () => {
         video.muted = true;
+        this.setAudible(false);
       });
     }
   }

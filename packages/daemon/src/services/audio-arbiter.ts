@@ -26,6 +26,8 @@ export const usesOutputExclusively = (app: AppId): boolean => AUDIO_CLASS[app] =
 export const PREVIEW_MUTED_MS = 800;
 /** The trailer is over or the focus moved on. The next one with sound often follows, no music in between. */
 export const PREVIEW_ENDED_MS = 3000;
+/** … and time to load it, on top of the delay before a trailer starts. */
+export const PREVIEW_GAP_MS = 1500;
 
 /** A trailer in the launcher can be heard. */
 const isPreviewAudible = ({ active_app, preview }: DaemonState): boolean =>
@@ -99,7 +101,9 @@ export class AudioArbiter implements AudioArbiterHook {
     } else if (!audible && this.previewHolds) {
       this.previewHolds = false;
       const muted = now.preview !== undefined && now.preview.phase !== "idle";
-      if (!this.appHolds) music.release("auto", muted ? PREVIEW_MUTED_MS : PREVIEW_ENDED_MS);
+      // The next trailer only starts after the focus has rested on its card.
+      const ended = Math.max(PREVIEW_ENDED_MS, this.options.settings.get().trailers.debounce_ms + PREVIEW_GAP_MS);
+      if (!this.appHolds) music.release("auto", muted ? PREVIEW_MUTED_MS : ended);
     }
   }
 

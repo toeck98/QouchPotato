@@ -458,8 +458,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "cinema_sound": {
+          "default": false,
+          "type": "boolean"
+        },
         "debounce_ms": {
-          "default": 800,
+          "default": 3000,
           "maximum": 10000,
           "minimum": 0,
           "type": "integer"
@@ -540,6 +544,7 @@
         "min_free_gb",
         "retention_days",
         "start_muted",
+        "cinema_sound",
         "debounce_ms",
         "cinema_idle_s",
         "pause_on_vpn",

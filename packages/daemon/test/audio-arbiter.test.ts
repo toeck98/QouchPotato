@@ -13,6 +13,7 @@ import {
   MusicService,
   pickTvAudioEndpoint,
   PREVIEW_ENDED_MS,
+  PREVIEW_GAP_MS,
   PREVIEW_MUTED_MS,
   SettingsStore,
   SimulatedInputInjector,
@@ -253,7 +254,10 @@ describe("AudioArbiter", () => {
       await vi.advanceTimersByTimeAsync(PREVIEW_ENDED_MS);
       expect(now()?.state).toBe("paused");
       trailer("idle");
-      await vi.advanceTimersByTimeAsync(PREVIEW_ENDED_MS);
+      // Longer than the delay before the next trailer starts.
+      await vi.advanceTimersByTimeAsync(settings.get().trailers.debounce_ms);
+      expect(now()?.state).toBe("paused");
+      await vi.advanceTimersByTimeAsync(PREVIEW_GAP_MS);
       expect(now()?.state).toBe("playing");
     });
 

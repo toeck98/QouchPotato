@@ -166,6 +166,18 @@ describe("migrations", () => {
     expect(onDisk().lang).toBeUndefined();
   });
 
+  it("replaces the old trailer delay that nobody chose, and keeps a chosen one", async () => {
+    const load = async (trailers: object): Promise<number> => {
+      writeRaw({ schema_version: 1, trailers: { min_free_gb: 100, ...trailers } });
+      const s = make();
+      await s.load();
+      return s.get().trailers.debounce_ms;
+    };
+    expect(await load({ debounce_ms: 800 })).toBe(3000);
+    expect(await load({ debounce_ms: 1500 })).toBe(1500);
+    expect(await load({ debounce_ms: 800, cinema_sound: false })).toBe(800);
+  });
+
   it("a file from a newer version is backed up and not lost", async () => {
     writeRaw({ schema_version: 7, ui: { language: "en" } });
     const s = make();
