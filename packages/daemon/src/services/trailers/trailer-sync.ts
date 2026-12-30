@@ -1,12 +1,16 @@
 import { EventEmitter } from "node:events";
-import type {
-  CatalogSection,
-  SystemState,
-  TrailerItemResponse,
-  TrailerPauseReason,
-  TrailerSettings,
-  TrailerStatus,
-  TrailerSyncState,
+import {
+  type CatalogSection,
+  type SystemState,
+  TRAILER_QUEUE_LIMIT,
+  TRAILER_QUEUE_STATUSES,
+  type TrailerItemResponse,
+  type TrailerPauseReason,
+  type TrailerQueueItem,
+  type TrailerQueueResponse,
+  type TrailerSettings,
+  type TrailerStatus,
+  type TrailerSyncState,
 } from "@qouchpotato/protocol";
 import type { TrailersConfig } from "../../config/schema.js";
 import type { CatalogService } from "../catalog/catalog-service.js";
@@ -134,6 +138,10 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private readonly now: () => number;
   private readonly lanes: Record<TrailerLaneId, TrailerLane>;
   private readonly jobs = new Map<TrailerLaneId, AbortController>();
+  /** What the running job of a source loads. */
+  private readonly loading = new Map<TrailerLaneId, WantedTrailer>();
+  /** Title id → why its last download failed (for the queue, until the next restart). */
+  private readonly errors = new Map<string, TrailerErrorCode>();
   /** Title id → wanted trailer, most important first. */
   private wanted = new Map<string, WantedTrailer>();
   /** Card → title id. */
@@ -296,6 +304,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     // The video may have failed before; whoever chooses it wants another attempt.
     for (const candidate of this.choice(id) ?? []) this.options.index.unblock(candidate);
     Object.assign(entry, { failures: 0, retry_at: 0, bytes: 0 });
+    this.errors.delete(id);
     this.updateKey(id, entry);
     this.options.index.changed();
     if (!entry.key && !this.hopeless(id, entry)) this.prefer(id, itemId);
@@ -379,6 +388,85 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       ...this.toolStatus(),
       ...(this.lastError ? { last_error: this.lastError } : {}),
     };
+  }
+
+  /** Everything that is not in the cache yet: running first, then by importance. */
+  queue(limit = TRAILER_QUEUE_LIMIT): Omit<TrailerQueueResponse, "ok"> {
+    const counts = { running: 0, queued: 0, waiting: 0, failed: 0 };
+    if (!this.enabled || !this.opened) return { enabled: this.enabled, counts, items: [] };
+    const reasons = this.reasons();
+    const items: TrailerQueueItem[] = [];
+    const running = new Set<string>();
+    for (const [lane, wanted] of this.loading) {
+      running.add(wanted.title.id);
+      items.push(this.queueItem(wanted, { status: "running", source: lane }));
+    }
+    for (const wanted of this.byImportance()) {
+      const { id } = wanted.title;
+      const entry = this.options.index.titles.get(id);
+      // Somebody chose to have no trailer: nothing is outstanding.
+      if (!entry || entry.key || running.has(id) || this.choice(id)?.length === 0) continue;
+      const next = this.missing(id, entry);
+      const error = this.errors.get(id) ?? null;
+      if (!next && entry.resolve_at !== 0) {
+        const code = error ?? (this.candidates(id, entry).length === 0 ? "NOT_FOUND" : "FAILED");
+        items.push(this.queueItem(wanted, { status: "failed", error: code }));
+        continue;
+      }
+      const source = next?.lane ?? null;
+      const wait = this.waitOf(wanted, entry, source, reasons);
+      const status = wait.wait ? "waiting" : "queued";
+      items.push(this.queueItem(wanted, { status, source, error, ...wait }));
+    }
+    for (const { status } of items) counts[status] += 1;
+    const rank = (item: TrailerQueueItem): number => TRAILER_QUEUE_STATUSES.indexOf(item.status);
+    // The sort is stable: within a status the order of importance stays.
+    return { enabled: true, counts, items: items.sort((a, b) => rank(a) - rank(b)).slice(0, limit) };
+  }
+
+  private queueItem(
+    { title, priority }: WantedTrailer,
+    patch: Pick<TrailerQueueItem, "status"> & Partial<TrailerQueueItem>,
+  ): TrailerQueueItem {
+    return {
+      id: title.id,
+      title: title.name,
+      season: title.season ?? null,
+      provider: title.provider,
+      source: null,
+      priority,
+      wait: null,
+      until: null,
+      error: null,
+      ...patch,
+    };
+  }
+
+  /** Why the title is not simply next in line. */
+  private waitOf(
+    { title, priority }: WantedTrailer,
+    entry: TitleEntry,
+    lane: TrailerLaneId | null,
+    reasons: readonly Reason[],
+  ): Pick<TrailerQueueItem, "wait" | "until"> {
+    const now = this.now();
+    const wait = (reason: TrailerQueueItem["wait"], until?: number) => ({
+      wait: reason,
+      until: until === undefined ? null : new Date(until).toISOString(),
+    });
+    if (reasons.some((r) => r !== "vpn")) return wait("paused");
+    if (lane === null) return wait(null);
+    if (lane === "youtube" && reasons.includes("vpn")) return wait("vpn");
+    if (!this.toolsReady) return wait("tools");
+    if (entry.retry_at > now) return wait("retry", entry.retry_at);
+    const breaker = this.lanes[lane].status();
+    if (breaker.state === "open" && breaker.until) return wait("source_blocked", Date.parse(breaker.until));
+    const limit = this.lanes[lane].limit();
+    if (limit) return wait(limit.reason, limit.until);
+    const rest = this.networkFailures.get(lane)?.restUntil ?? 0;
+    if (rest > now) return wait("network", rest);
+    if (this.laterTitles.has(title.id) && !this.options.idle()) return wait("later");
+    return wait(priority === 4 && !this.options.idle() ? "idle_only" : null);
   }
 
   /** Why nothing is loaded although something is missing and nothing else says so. */
@@ -791,6 +879,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     const { id } = wanted.title;
     const abort = new AbortController();
     this.jobs.set(lane, abort);
+    this.loading.set(lane, wanted);
     this.lanes[lane].started();
     this.saveLane(lane);
     this.publish();
@@ -800,6 +889,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       Object.assign(entry, { bytes: file.bytes, failures: 0, retry_at: 0 });
       this.lastError = null;
       this.laterTitles.delete(id);
+      this.errors.delete(id);
       this.focused.delete(id);
     } catch (e) {
       code = e instanceof TrailerError ? e.code : "FAILED";
@@ -810,6 +900,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       this.failed(id, entry, candidate, code);
     } finally {
       this.jobs.delete(lane);
+      this.loading.delete(lane);
     }
     if (this.lanes[lane].finished(code)) {
       const { until } = this.lanes[lane].status();
@@ -841,6 +932,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private failed(id: string, entry: TitleEntry, candidate: StoredCandidate, code: TrailerErrorCode): void {
     const now = this.now();
     const block = BLOCK_MS[code];
+    if (code !== "ABORTED") this.errors.set(id, code);
     if (block !== undefined) {
       this.options.index.block(candidate, block);
       return;

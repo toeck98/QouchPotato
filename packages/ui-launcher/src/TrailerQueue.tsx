@@ -1,0 +1,110 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type DaemonClient, daemonErrorMessage, fetchTrailerQueue, trailerQueueDetail } from "@qouchpotato/ui-core";
+import { Focusable } from "./Focusable";
+
+type Queue = Awaited<ReturnType<typeof fetchTrailerQueue>>;
+
+const STATUS = {
+  running: { label: "Lädt", className: "bg-indigo-600/70" },
+  queued: { label: "Eingereiht", className: "bg-white/15" },
+  waiting: { label: "Wartet", className: "bg-amber-600/50" },
+  failed: { label: "Fehlgeschlagen", className: "bg-red-800/70" },
+} as const;
+
+/** The trailers that are still to be loaded. Read on demand; every row takes the focus so the D-pad can scroll. */
+export function TrailerQueue({ client }: { client: DaemonClient }) {
+  const [queue, setQueue] = useState<Queue | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  /** Only the answer of the latest request counts. */
+  const latest = useRef(0);
+
+  const load = useCallback((): void => {
+    const request = ++latest.current;
+    setLoading(true);
+    fetchTrailerQueue(client).then(
+      (result) => {
+        if (request !== latest.current) return;
+        setQueue(result);
+        setError(null);
+        setLoading(false);
+      },
+      (e: unknown) => {
+        if (request !== latest.current) return;
+        setError(daemonErrorMessage(e));
+        setLoading(false);
+      },
+    );
+  }, [client]);
+
+  useEffect(() => {
+    load();
+    return () => {
+      latest.current++;
+    };
+  }, [load]);
+
+  const items = queue?.items ?? [];
+  const counts = queue?.counts;
+  const total = counts ? counts.running + counts.queued + counts.waiting + counts.failed : 0;
+  const summary = counts
+    ? `${counts.running} lädt · ${counts.queued} eingereiht · ${counts.waiting} wartet · ${counts.failed} fehlgeschlagen`
+    : null;
+
+  return (
+    <section aria-label="Warteschlange" className="flex flex-col gap-[0.6rem]">
+      <div className="flex items-center justify-between gap-[2rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10">
+        <div className="min-w-0">
+          <h3 className="text-[1.5rem] font-bold">Warteschlange</h3>
+          <p className="text-[1.15rem] leading-snug text-slate-400">
+            {loading ? "Wird geladen …" : (summary ?? "Noch nicht geladen")}
+          </p>
+        </div>
+        <Focusable
+          focusKey="SET_TRAILER_QUEUE_REFRESH"
+          onPress={load}
+          className="shrink-0 rounded-[1rem] bg-white/10 px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold"
+        >
+          Aktualisieren
+        </Focusable>
+      </div>
+      {error && (
+        <p role="alert" className="rounded-[1.2rem] bg-red-800/80 px-[1.6rem] py-[0.9rem] text-[1.3rem]">
+          Warteschlange: {error}
+        </p>
+      )}
+      {queue && total === 0 && !error && (
+        <p className="px-[1.8rem] py-[0.6rem] text-[1.3rem] text-slate-400">
+          {queue.enabled ? "Die Warteschlange ist leer." : "Trailer-Downloads sind abgeschaltet."}
+        </p>
+      )}
+      {items.length > 0 && (
+        <ul className="flex flex-col gap-[0.5rem]">
+          {items.map((item) => (
+            <li key={item.id}>
+              <Focusable
+                focusKey={`SET_TRAILER_QUEUE_${item.id}`}
+                className="flex items-center gap-[1.4rem] rounded-[1.2rem] bg-white/5 px-[1.8rem] py-[0.8rem]"
+              >
+                <span
+                  className={`w-[13rem] shrink-0 rounded-[0.8rem] py-[0.3rem] text-center text-[1.1rem] font-semibold ${STATUS[item.status].className}`}
+                >
+                  {STATUS[item.status].label}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[1.35rem] font-bold">
+                    {item.season ? `${item.title} (Staffel ${item.season})` : item.title}
+                  </span>
+                  <span className="block truncate text-[1.1rem] text-slate-400">{trailerQueueDetail(item)}</span>
+                </span>
+              </Focusable>
+            </li>
+          ))}
+        </ul>
+      )}
+      {total > items.length && (
+        <p className="px-[1.8rem] text-[1.2rem] text-slate-400">und {total - items.length} weitere</p>
+      )}
+    </section>
+  );
+}

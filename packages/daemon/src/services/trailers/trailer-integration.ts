@@ -197,6 +197,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
         else if (action === "clear") await sync.clear();
         else sync.pause(action === "pause");
       },
+      queue: () => sync.queue(),
       youtube: config.youtube.enabled,
       onReady: (listener) => {
         sync.on("ready", listener);

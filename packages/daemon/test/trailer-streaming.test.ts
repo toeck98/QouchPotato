@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { trailerPreviewResponseSchema } from "@qouchpotato/protocol";
+import { trailerPreviewResponseSchema, trailerQueueResponseSchema } from "@qouchpotato/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type ApiTrailers,
@@ -60,6 +60,24 @@ describe("trailer routes", () => {
   const signer = new MediaUrlSigner(Buffer.alloc(32, 7));
   const auth = { authorization: `Bearer ${TOKEN}`, host: "localhost" };
 
+  const QUEUE = {
+    enabled: true,
+    counts: { running: 1, queued: 0, waiting: 0, failed: 0 },
+    items: [
+      {
+        id: "jf:1",
+        title: "Film",
+        season: null,
+        provider: "jellyfin" as const,
+        source: "youtube" as const,
+        status: "running" as const,
+        priority: 1,
+        wait: null,
+        until: null,
+        error: null,
+      },
+    ],
+  };
   const create = (deps: { trailers?: ApiTrailers; pairing?: PairingService; activity?: object }) =>
     new DaemonApiServer(
       { server: { host: "127.0.0.1", port: 0, auth_token: TOKEN } } as never,
@@ -88,6 +106,7 @@ describe("trailer routes", () => {
       item: vi.fn(async () => ITEM),
       override: vi.fn(async (id) => (id === "jf:1" ? { ...ITEM, choice: "video" as const } : null)),
       sync: vi.fn(async () => {}),
+      queue: vi.fn(() => QUEUE),
       youtube: true,
       onReady: (listener) => {
         trailers.ready = listener;
@@ -125,6 +144,19 @@ describe("trailer routes", () => {
     // The same address for a while, so that the browser can use its cache.
     expect((await preview({ item_id: "jf:1" })).json().trailer.url).toBe(body.trailer?.url);
     expect((await preview({ item_id: "jf:2" })).json()).toEqual({ ok: true, status: "pending" });
+  });
+
+  it("lists the queue for the settings, with the token only", async () => {
+    const url = "/api/v1/trailers/queue";
+    const response = await api.app.inject({ method: "GET", url, headers: auth });
+    expect(trailerQueueResponseSchema.parse(response.json())).toEqual({ ok: true, ...QUEUE });
+    expect((await api.app.inject({ method: "GET", url, headers: { host: "localhost" } })).statusCode).toBe(401);
+    const without = create({});
+    expect((await without.app.inject({ method: "GET", url, headers: auth })).json()).toMatchObject({
+      enabled: false,
+      items: [],
+    });
+    await without.stop();
   });
 
   it("answers byte ranges", async () => {

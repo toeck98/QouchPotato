@@ -549,3 +549,27 @@ describe("DNS pinning", () => {
     }
   });
 });
+
+describe("POST /api/v1/images/reload", () => {
+  const COVER = "https://img.example.com/a.png";
+  const headers = { authorization: `Bearer ${MASTER}`, host: "localhost" };
+
+  it("empties the cache, so that the image is fetched again", async () => {
+    const { proxy, upstream } = makeProxy({ [COVER]: image(PNG) });
+    proxy.registerProvider("web", urlProvider(["img.example.com"]));
+    const target = makeApi(proxy);
+    await proxy.get("web", COVER);
+    expect((await proxy.get("web", COVER)).fromCache).toBe(true);
+    const reload = () => target.app.inject({ method: "POST", url: "/api/v1/images/reload", headers });
+    expect((await reload()).json()).toEqual({ ok: true, removed: 1 });
+    expect((await proxy.get("web", COVER)).fromCache).toBe(false);
+    expect(upstream.calls).toHaveLength(2);
+  });
+
+  it("needs a token and works without a disk cache", async () => {
+    const target = makeApi(new ImageProxy({ cacheDir: null }));
+    const url = "/api/v1/images/reload";
+    expect((await target.app.inject({ method: "POST", url, headers: { host: "localhost" } })).statusCode).toBe(401);
+    expect((await target.app.inject({ method: "POST", url, headers })).json()).toEqual({ ok: true, removed: 0 });
+  });
+});

@@ -45,6 +45,8 @@ export interface CatalogProvider {
   rows(ctx: CatalogProviderContext): Promise<DashboardRow[]>;
   detail(itemId: string, ctx: { profileId?: string }): Promise<CatalogItemDetail | null>;
   play(itemId: string, opts: CatalogPlayOptions): Promise<CatalogPlayResult>;
+  /** Forgets remembered artwork and changes the image addresses, so that clients load them again. */
+  resetImages?(): void;
 }
 
 /** Item id prefix → owning provider. */
@@ -242,6 +244,12 @@ export class CatalogService extends EventEmitter<CatalogServiceEvents> {
       ...(provider !== undefined ? { provider } : {}),
       ...(profile !== undefined ? { profile } : {}),
     });
+  }
+
+  /** Fetches everything again, with new image addresses where a provider supports that. */
+  reloadImages(): void {
+    for (const provider of this.providers.values()) provider.resetImages?.();
+    this.invalidate();
   }
 
   /** The set of providers changed: no cached entry knows the new one, so everything goes. */

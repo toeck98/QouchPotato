@@ -386,6 +386,11 @@ export class ImageProxy {
     return job;
   }
 
+  /** Empties the shared disk cache (not the caches providers keep for themselves); returns how many images. */
+  async clearCache(): Promise<number> {
+    return (await this.cache?.clear()) ?? 0;
+  }
+
   /** A file of a local provider. It is local already, so it never goes through the disk cache. */
   private async loadLocal(provider: LocalImageProvider, ref: string): Promise<ProxiedImage> {
     const notFound = (): ImageProxyError => new ImageProxyError("not_found", "Image not found");
@@ -737,10 +742,12 @@ export class DiskImageCache {
     await this.evict();
   }
 
-  /** Deletes every image. */
-  async clear(): Promise<void> {
+  /** Deletes every image; returns how many there were. */
+  async clear(): Promise<number> {
     await this.init();
+    const count = this.index.size;
     await this.evict(-1);
+    return count;
   }
 
   private async evict(maxBytes = this.maxBytes): Promise<void> {

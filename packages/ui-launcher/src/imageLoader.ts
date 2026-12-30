@@ -57,6 +57,11 @@ export class ImageLoader {
     return this.decoded.size;
   }
 
+  /** Forgets every decoded picture, so that each one is requested again (also those that failed before). */
+  reset(): void {
+    this.decoded.clear();
+  }
+
   /** True if the image is decoded already (and marks it as recently used). */
   has(url: string): boolean {
     const image = this.decoded.get(url);

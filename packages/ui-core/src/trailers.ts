@@ -5,6 +5,8 @@ import {
   type TrailerItemResponse,
   type TrailerPauseReason,
   type TrailerPreviewResponse,
+  type TrailerQueueItem,
+  type TrailerQueueResponse,
   type TrailerSyncAction,
   type TrailerSyncState,
   type TrailerWaitReason,
@@ -67,6 +69,11 @@ export function overrideTrailer(
 ): Promise<TrailerItemResponse> {
   const body = { item_id: itemId, ...(video === undefined ? {} : { video }) };
   return client.http.post<TrailerItemResponse>("/api/v1/trailers/override", body);
+}
+
+/** What is still to be loaded. */
+export function fetchTrailerQueue(client: TrailerHttp): Promise<TrailerQueueResponse> {
+  return client.http.get<TrailerQueueResponse>("/api/v1/trailers/queue");
 }
 
 export function controlTrailers(client: TrailerHttp, action: TrailerSyncAction): Promise<unknown> {
@@ -142,4 +149,48 @@ export function trailerProblem(state: TrailerSyncState): string | null {
   }
   if (!state.last_error) return null;
   return `Der letzte Download ist fehlgeschlagen: ${FAILED_BY[state.last_error] ?? state.last_error}.`;
+}
+
+const SOURCES: Readonly<Record<NonNullable<TrailerQueueItem["source"]>, string>> = {
+  jellyfin: "Jellyfin",
+  steam: "Steam",
+  youtube: "YouTube",
+};
+
+const ITEM_WAITS: Readonly<Record<NonNullable<TrailerQueueItem["wait"]>, string>> = {
+  paused: "Downloads angehalten",
+  vpn: "VPN ist aktiv",
+  tools: "Werkzeuge fehlen noch",
+  retry: "neuer Versuch später",
+  later: "wird umgewandelt, wenn niemand schaut",
+  source_blocked: "Quelle lehnt gerade ab",
+  hourly_limit: "Stundenlimit erreicht",
+  daily_limit: "Tageslimit erreicht",
+  network: "Pause nach Netzwerkfehlern",
+  idle_only: "Vorrat, wird in Ruhezeiten geladen",
+};
+
+const ITEM_ERRORS: Readonly<Record<string, string>> = {
+  ...FAILED_BY,
+  NOT_FOUND: "kein Trailer gefunden",
+  GONE: "Video nicht mehr verfügbar",
+  AGE_GATE: "Video hat eine Altersbeschränkung",
+  GEO: "Video ist hier gesperrt",
+  UNSUITABLE: "Video ist ungeeignet",
+  ENCODE_LATER: "wartet auf Umwandlung",
+};
+
+/** Source, reason and last failure of a queue entry, in one line. */
+export function trailerQueueDetail(item: TrailerQueueItem): string {
+  const provider = SOURCES[item.provider];
+  const parts = [item.source ? SOURCES[item.source] : item.status === "failed" ? provider : "Quelle wird gesucht"];
+  if (item.priority === 0 && item.status !== "failed") parts.push("bevorzugt");
+  if (item.wait) {
+    const until = item.until
+      ? ` bis ${new Date(item.until).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}`
+      : "";
+    parts.push(`${ITEM_WAITS[item.wait]}${until}`);
+  }
+  if (item.error) parts.push(ITEM_ERRORS[item.error] ?? item.error);
+  return parts.join(" · ");
 }

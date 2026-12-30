@@ -73,6 +73,7 @@ Der Stand des Einrichtungs-Assistenten steht in den Einstellungen unter `setup` 
 | GET     | `/api/v1/catalog/:section`                          | Reihen eines Bereichs                                                  |   ✓   |  ✓  |
 | GET     | `/api/v1/catalog/item/:id`                          | Details eines Eintrags                                                 |   ✓   |  ✓  |
 | POST    | `/api/v1/catalog/play`                              | Eintrag abspielen; das Konto wählt der Daemon, wenn keines genannt ist |   ✓   |  ✓  |
+| POST    | `/api/v1/images/reload`                             | Bild-Zwischenspeicher leeren, Bildadressen erneuern                    |   –   |  –  |
 | GET     | `/api/v1/jellyfin/profiles`                         | Jellyfin-Konten                                                        |   ✓   |  ✓  |
 | POST    | `/api/v1/jellyfin/profiles/quickconnect`            | Konto per Quick Connect hinzufügen                                     |   ✓   |  –  |
 | GET     | `/api/v1/jellyfin/profiles/quickconnect/:sessionId` | Stand der Quick-Connect-Anmeldung                                      |   ✓   |  –  |
@@ -93,6 +94,7 @@ Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört si
 | Methode | Pfad                        | Zweck                                        | Handy | HA  |
 | ------- | --------------------------- | -------------------------------------------- | :---: | :-: |
 | GET     | `/api/v1/trailers/item/:id` | Gefundene Trailer eines Titels               |   ✓   |  ✓  |
+| GET     | `/api/v1/trailers/queue`    | Ausstehende Downloads (höchstens 50)         |   ✓   |  ✓  |
 | POST    | `/api/v1/trailers/override` | Anderen Trailer festlegen                    |   ✓   |  ✓  |
 | POST    | `/api/v1/trailers/sync`     | Downloads anhalten, fortsetzen, Cache leeren |   ✓   |  ✓  |
 | POST    | `/api/v1/trailers/preview`  | Trailer der ausgewählten Karte anfordern     |   –   |  –  |

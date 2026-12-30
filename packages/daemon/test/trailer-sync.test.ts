@@ -9,6 +9,7 @@ import {
   type CatalogSection,
   defaultSettings,
   type TrailerSettings,
+  trailerQueueResponseSchema,
   trailerSyncStateSchema,
 } from "@qouchpotato/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -249,6 +250,46 @@ const VIDEO = "aqz-KE-bpKQ";
 const playing = { state: "playing", source: "mpv" } as const;
 
 describe("TrailerSync", () => {
+  it("lists what is still to be loaded: running first, then waiting and failed", async () => {
+    let release = (_megabytes: number) => {};
+    const t = await setup({
+      views: { home: view("home", [movie("slow"), movie("next"), movie("none")]) },
+      candidates: (title) => ({
+        candidates: title.ref === "none" ? [] : [{ lane: "jellyfin", ref: title.ref }],
+        complete: true,
+      }),
+      result: (c) => (c.ref === "slow" ? new Promise<number>((resolve) => (release = resolve)) : 1),
+    });
+    await waitFor(() => t.sync.queue().counts.failed === 1 && t.sync.queue().counts.running === 1);
+    const queue = trailerQueueResponseSchema.parse({ ok: true, ...t.sync.queue() });
+    expect(queue.counts).toEqual({ running: 1, queued: 1, waiting: 0, failed: 1 });
+    expect(queue.items.map(({ title, status, source, error }) => [title, status, source, error])).toEqual([
+      ["slow", "running", "jellyfin", null],
+      ["next", "queued", "jellyfin", null],
+      ["none", "failed", null, "NOT_FOUND"],
+    ]);
+    // The limit cuts the list, not the counts.
+    expect(t.sync.queue(1)).toMatchObject({ counts: { queued: 1 }, items: [{ title: "slow" }] });
+    t.sync.pause(true);
+    await waitFor(() => t.sync.queue().counts.running === 0);
+    expect(t.sync.queue().items[0]).toMatchObject({ status: "waiting", wait: "paused" });
+    release(1);
+    t.sync.pause(false);
+  });
+
+  it("says why a download failed", async () => {
+    const t = await setup({ result: () => "NETWORK" });
+    await waitFor(() => t.sync.queue().counts.waiting === 1);
+    const [item] = t.sync.queue().items;
+    expect(item).toMatchObject({ status: "waiting", wait: "retry", error: "NETWORK" });
+    expect(Date.parse(item?.until ?? "")).toBeGreaterThan(Date.now());
+  });
+
+  it("has an empty queue while trailers are off", async () => {
+    const t = await setup({ settings: { enabled: false } });
+    expect(t.sync.queue()).toMatchObject({ enabled: false, items: [] });
+  });
+
   it("fills the cache in the order of importance and reports its state", async () => {
     const t = await setup({
       views: {
