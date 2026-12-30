@@ -17,6 +17,9 @@ const seconds = (v: unknown): number => (typeof v === "number" && Number.isFinit
 const at = (v: unknown, ...keys: (string | number)[]): unknown =>
   keys.reduce<unknown>((o, k) => (typeof o === "object" && o !== null ? (o as Json)[k] : undefined), v);
 
+/** Seconds between two position reports of a song that plays; more is a jump within it. */
+const MAX_STEP_SEC = 5;
+
 const REPEAT: Readonly<Record<string, MusicRepeatMode>> = { NONE: "none", ALL: "all", ONE: "one" };
 
 function songOf(song: Json): Partial<MusicPlayback> {
@@ -29,6 +32,27 @@ function songOf(song: Json): Partial<MusicPlayback> {
     artwork: typeof song["imageSrc"] === "string" && image ? song["imageSrc"] : null,
     durationSec: seconds(song["songDuration"]),
   };
+}
+
+/**
+ * The app reports a song as playing as soon as it has loaded it: the one from last time after a start stays silent,
+ * and the pause at its beginning is not reported. So "playing" counts only once something has moved.
+ */
+function prove(before: MusicPlayback, next: MusicPlayback, type: string): void {
+  const loaded = type === "PLAYER_INFO" || type === "VIDEO_CHANGED";
+  if (loaded) {
+    // The next song of music that plays already goes on playing.
+    next.unproven = next.state === "playing" && before.state !== "playing";
+    if (next.unproven) next.state = "paused";
+  } else if (type === "PLAYER_STATE_CHANGED") {
+    next.unproven = false;
+  } else if (type === "POSITION_CHANGED" && before.unproven) {
+    const step = next.positionSec - before.positionSec;
+    if (step > 0 && step <= MAX_STEP_SEC) {
+      next.unproven = false;
+      next.state = "playing";
+    }
+  }
 }
 
 /** Applies a message of the WebSocket; `null` = nothing QouchPotato knows. */
@@ -49,6 +73,7 @@ export function applyPearMessage(before: MusicPlayback, message: unknown): Music
   if (typeof muted === "boolean") next.muted = muted;
   if (typeof shuffle === "boolean") next.shuffle = shuffle;
   if (typeof repeat === "string") next.repeat = REPEAT[repeat] ?? next.repeat;
+  prove(before, next, type);
   return next;
 }
 

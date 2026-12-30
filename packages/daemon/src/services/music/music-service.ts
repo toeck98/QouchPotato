@@ -60,6 +60,8 @@ export class MusicService {
   private pending = false;
   /** An app has silenced the music; it goes on afterwards unless the user decides otherwise. */
   private interrupted = false;
+  /** An app came while it was still open whether the music plays. */
+  private unsure = false;
   /** Whatever starts to play now is too late: an app came first. */
   private held = false;
   private offered = false;
@@ -175,7 +177,9 @@ export class MusicService {
   /** An app is about to start: pauses, and remembers whether there was music. */
   async hold(): Promise<void> {
     this.cancelTimer();
-    const playing = this.options.backend.playback.state === "playing";
+    const { state, unproven } = this.options.backend.playback;
+    const playing = state === "playing";
+    this.unsure = unproven;
     this.held = true;
     if (playing || this.pending || this.offered) this.interrupted = true;
     this.offered = false;
@@ -191,6 +195,7 @@ export class MusicService {
   /** The app is gone. */
   release(policy: "ask" | "auto" | "never", delayMs = MUSIC_RESUME_DELAY_MS): void {
     this.held = false;
+    this.unsure = false;
     this.cancelTimer();
     if (!this.interrupted) return;
     if (policy === "never") {
@@ -221,6 +226,7 @@ export class MusicService {
     this.interrupted = false;
     this.offered = false;
     this.held = false;
+    this.unsure = false;
   }
 
   private later(ms: number, run: () => void): void {
@@ -282,7 +288,10 @@ export class MusicService {
   }
 
   private changed(): void {
-    if (this.held && this.interrupted && this.options.backend.playback.state === "playing") void this.silence();
+    if (this.held && (this.interrupted || this.unsure) && this.options.backend.playback.state === "playing") {
+      this.interrupted = true;
+      void this.silence();
+    }
     this.publish();
   }
 
