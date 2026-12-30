@@ -170,6 +170,14 @@ try {
     }
     Check (Test-Path -LiteralPath (Join-Path $dataDir 'updates\last-good\QouchPotato-Setup-last-good.exe') -PathType Leaf) 'last-good installer copy saved'
 
+    # Default tasks: start menu shortcut yes, desktop icon no.
+    $programs = [Environment]::GetFolderPath($(if ($system) { 'CommonPrograms' } else { 'Programs' }))
+    $desktop = [Environment]::GetFolderPath($(if ($system) { 'CommonDesktopDirectory' } else { 'DesktopDirectory' }))
+    $startMenuLink = Join-Path $programs 'QouchPotato.lnk'
+    Check (Test-Path -LiteralPath $startMenuLink -PathType Leaf) 'start menu shortcut created'
+    Check (-not (Test-Path -LiteralPath (Join-Path $desktop 'QouchPotato.lnk'))) 'no desktop icon by default'
+    Check (Test-Path -LiteralPath (Join-Path $appDir 'qouchpotato.ico') -PathType Leaf) 'qouchpotato.ico installed'
+
     $daemonTask = Get-QpTask 'Daemon'
     if ($daemonTask) {
         Check ($daemonTask.Principal.RunLevel -eq 'Limited') 'scheduled task \QouchPotato\Daemon is not elevated (RunLevel Limited)'
@@ -236,6 +244,7 @@ try {
     if (Test-Path -LiteralPath $appDir) { $leftovers = @(Get-ChildItem -LiteralPath $appDir -Recurse -Force -File) }
     Check ($leftovers.Count -eq 0) ('app dir cleaned ({0} files left)' -f $leftovers.Count)
     Check ($null -eq (Get-QpTask 'Daemon')) 'scheduled task \QouchPotato\Daemon removed'
+    Check (-not (Test-Path -LiteralPath $startMenuLink)) 'start menu shortcut removed'
     if ($system) {
         Check ($null -eq (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) ('service {0} removed' -f $ServiceName)
         Check ($null -eq (Get-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue)) 'firewall rule removed'

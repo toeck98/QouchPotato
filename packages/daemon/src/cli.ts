@@ -5,10 +5,11 @@ import { INSTALL_MODES, type InstallMode, isInstallMode } from "./core/install-c
  * runs the daemon as soon as it is imported).
  *
  * - `qouchpotato-daemon [--config <file>] [--data-dir <dir>] [--install-mode <system|user|dev>] [--simulate]`
+ * - `qouchpotato-daemon open` (start menu / desktop shortcut: start the daemon if needed, show the launcher)
  * - `qouchpotato-daemon repair [--data-dir <dir>] [--install-mode <system|user|dev>] [--json]`
  */
 
-export type CliCommand = "run" | "repair";
+export type CliCommand = "run" | "repair" | "open";
 
 export interface CliArgs {
   /** Sub command; omitted = run the daemon. */
@@ -24,6 +25,7 @@ export interface CliArgs {
 
 export const USAGE = [
   "Usage: qouchpotato-daemon [--config <file>] [--data-dir <dir>] [--install-mode <system|user|dev>] [--simulate]",
+  "       qouchpotato-daemon open [--config <file>] [--data-dir <dir>] [--install-mode <system|user|dev>]",
   "       qouchpotato-daemon repair [--data-dir <dir>] [--install-mode <system|user|dev>] [--json]",
 ].join("\n");
 
@@ -33,8 +35,8 @@ const REPAIR_FLAGS = new Set(["--data-dir", "--install-mode", "--help", "-h", "-
 export function parseArgs(argv: readonly string[]): CliArgs {
   const out: CliArgs = {};
   let start = 0;
-  if (argv[0] === "repair") {
-    out.command = "repair";
+  if (argv[0] === "repair" || argv[0] === "open") {
+    out.command = argv[0];
     start = 1;
   }
   const repair = out.command === "repair";
@@ -61,7 +63,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     else if (a.startsWith("--data-dir=")) out.dataDir = a.slice("--data-dir=".length);
     else if (a === "--install-mode") setMode(value(a, ++i, "a mode"));
     else if (a.startsWith("--install-mode=")) setMode(a.slice("--install-mode=".length));
-    else if (a === "repair") throw new Error(`"repair" must be the first argument`);
+    else if (a === "repair" || a === "open") throw new Error(`"${a}" must be the first argument`);
     else throw new Error(`Unknown argument: ${a}`);
   }
   return out;
