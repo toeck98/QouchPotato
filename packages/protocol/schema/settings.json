@@ -134,6 +134,36 @@
       ],
       "type": "object"
     },
+    "experimental": {
+      "additionalProperties": false,
+      "properties": {
+        "youtube_user_agent_custom": {
+          "default": "",
+          "maxLength": 300,
+          "pattern": "^(?!\\s*-)[\\x20\\x21\\x23-\\x26\\x28-\\x5f\\x61-\\x7e]*$",
+          "type": "string"
+        },
+        "youtube_user_agent_preset": {
+          "default": "default",
+          "enum": [
+            "default",
+            "tizen_6_5",
+            "webos",
+            "cobalt",
+            "playstation",
+            "android_tv",
+            "xbox",
+            "custom"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "youtube_user_agent_preset",
+        "youtube_user_agent_custom"
+      ],
+      "type": "object"
+    },
     "immich": {
       "additionalProperties": false,
       "properties": {
@@ -794,7 +824,8 @@
     "twitch",
     "trailers",
     "pairing",
-    "setup"
+    "setup",
+    "experimental"
   ],
   "title": "QouchPotato runtime settings",
   "type": "object"

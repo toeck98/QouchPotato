@@ -181,6 +181,33 @@ describe("SimulatedProcessRunner", () => {
   });
 });
 
+describe("createDaemon: experimental YouTube user agent", () => {
+  it("starts YouTube with the chosen preset and reports the configured one", async () => {
+    const windows = new SimulatedWindowController();
+    const runner = new FakeAppRunner(windows);
+    const { d } = make({ windows, appRunner: runner, autoLaunch: false });
+    const info = await d.start();
+    const configured = d.config.apps.youtube.user_agent;
+    const userAgentArg = () => runner.spawned.at(-1)!.args.filter((a) => a.startsWith("--user-agent"));
+
+    const body = await (await fetch(`${info.url}/api/v1/apps/youtube/user-agent`)).json();
+    expect(body).toEqual({ ok: true, configured });
+
+    await d.appManager.launch("youtube");
+    expect(userAgentArg()).toEqual([`--user-agent=${configured}`]);
+    await d.appManager.stop("youtube");
+
+    const patch = await fetch(`${info.url}/api/v1/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ experimental: { youtube_user_agent_preset: "webos" } }),
+    });
+    expect(patch.status).toBe(200);
+    await d.appManager.launch("youtube");
+    expect(userAgentArg()).toEqual([expect.stringContaining("Web0S")]);
+  });
+});
+
 describe("createDaemon: launcher auto-launch", () => {
   it("launches the launcher after the API is up (simulate mode: simulated process + window, no real browser)", async () => {
     const { d, windows } = make();

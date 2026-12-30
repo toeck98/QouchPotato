@@ -1,4 +1,4 @@
-import type { BackgroundsResponse } from "@qouchpotato/protocol";
+import type { BackgroundsResponse, YoutubeUserAgentResponse } from "@qouchpotato/protocol";
 import type { Settings, SettingsPatch } from "@qouchpotato/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DaemonClient } from "./client.js";
@@ -61,6 +61,10 @@ export function uiSettingsOf(settings: Settings | null): UiSettings {
 
 export function fetchBackgrounds(client: Pick<DaemonClient, "http">): Promise<BackgroundsResponse> {
   return client.http.get<BackgroundsResponse>("/api/v1/backgrounds");
+}
+
+export function fetchYoutubeUserAgent(client: Pick<DaemonClient, "http">): Promise<YoutubeUserAgentResponse> {
+  return client.http.get<YoutubeUserAgentResponse>("/api/v1/apps/youtube/user-agent");
 }
 
 export interface UseSettings {

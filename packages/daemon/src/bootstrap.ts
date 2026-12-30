@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { REMOTE_KEY_EVENT } from "@qouchpotato/protocol";
+import { REMOTE_KEY_EVENT, resolveYoutubeUserAgent } from "@qouchpotato/protocol";
 import {
   DaemonApiServer,
   UI_ACK_TIMEOUT_MS,
@@ -778,6 +778,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       // Persistent browser profiles instead of a temp dir; simulate runs never create them.
       profilesRoot: browserProfilesRootFor(installContext, env),
       ...(native ? {} : { ensureDir: () => {} }),
+      youtubeUserAgent: () => resolveYoutubeUserAgent(settings.get().experimental, config.apps.youtube.user_agent),
       ...options.appOptions,
       // The kiosk launcher needs the token for its REST/WebSocket calls (the UI then keeps it in localStorage).
       launcherUrl: options.appOptions?.launcherUrl ?? withTokenQuery(config.apps.launcher.url, apiToken),
@@ -1178,6 +1179,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       appInstaller: new WingetAppInstaller({ env, log, ...(native ? {} : createSimulatedWinget()) }),
       power,
       settings,
+      youtubeUserAgent: config.apps.youtube.user_agent,
       diagnostics: () => diagnostics(),
       activity,
       staticUi: options.staticUi ?? defaultStaticUi(),

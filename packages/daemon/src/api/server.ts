@@ -108,6 +108,7 @@ import {
   PLAYER_TRACK_KINDS,
   INSTALLABLE_APPS,
   type BackgroundsResponse,
+  type YoutubeUserAgentResponse,
 } from "@qouchpotato/protocol";
 import Fastify, {
   type FastifyInstance,
@@ -443,6 +444,8 @@ export interface DaemonApiDeps {
   ambient?: Pick<AmbientService, "begin" | "finish" | "setColor">;
   /** `/api/v1/immich/*` and `/api/v1/photos/playlist` (absent: 503 `photos_unavailable`). */
   photos?: ApiPhotos;
+  /** `apps.youtube.user_agent` for `GET /api/v1/apps/youtube/user-agent` (absent: 503 `settings_unavailable`). */
+  youtubeUserAgent?: string;
   /** `GET /api/v1/backgrounds` (absent: empty list). */
   backgrounds?: Pick<BackgroundLibrary, "list">;
   /** `/api/v1/music/*` (absent: 503 `music_unavailable`). */
@@ -1961,6 +1964,12 @@ export class DaemonApiServer {
       }
       const settings = await this.requireSettings().patch(req.body, { flush: true });
       return { ok: true, settings: redactSettings(settings) };
+    });
+
+    app.get("/api/v1/apps/youtube/user-agent", async (): Promise<YoutubeUserAgentResponse> => {
+      const configured = this.deps.youtubeUserAgent;
+      if (configured === undefined) throw new ApiError(503, "settings_unavailable", "Settings are not available");
+      return { ok: true, configured };
     });
 
     this.registerJellyfinRoutes(app, limited);

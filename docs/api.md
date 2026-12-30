@@ -103,18 +103,19 @@ Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört si
 
 ## Fotos und Bildschirmschoner
 
-| Methode | Pfad                       | Zweck                                       | Handy | HA  |
-| ------- | -------------------------- | ------------------------------------------- | :---: | :-: |
-| POST    | `/api/v1/ambient`          | Bildschirmschoner starten oder beenden      |   ✓   |  ✓  |
-| POST    | `/api/v1/ambient/color`    | Farbe des aktuellen Fotos für das Ambilight |   –   |  –  |
-| GET     | `/api/v1/backgrounds`      | Eigene Hintergrundbilder                    |   –   |  –  |
-| GET     | `/api/v1/photos/playlist`  | Nächste Fotos                               |   –   |  –  |
-| GET     | `/api/v1/photos/gallery`   | Eine Seite der Galerie am TV                |   –   |  –  |
-| GET     | `/api/v1/immich/status`    | Verbindung zu Immich                        |   ✓   |  –  |
-| POST    | `/api/v1/immich/connect`   | Immich verbinden                            |   –   |  –  |
-| DELETE  | `/api/v1/immich/connect`   | Verbindung trennen                          |   –   |  –  |
-| GET     | `/api/v1/immich/albums`    | Alben                                       |   ✓   |  –  |
-| POST    | `/api/v1/immich/selection` | Alben auswählen                             |   ✓   |  –  |
+| Methode | Pfad                              | Zweck                                               | Handy | HA  |
+| ------- | --------------------------------- | --------------------------------------------------- | :---: | :-: |
+| POST    | `/api/v1/ambient`                 | Bildschirmschoner starten oder beenden              |   ✓   |  ✓  |
+| POST    | `/api/v1/ambient/color`           | Farbe des aktuellen Fotos für das Ambilight         |   –   |  –  |
+| GET     | `/api/v1/apps/youtube/user-agent` | User-Agent aus der Konfiguration (nur Master-Token) |   –   |  –  |
+| GET     | `/api/v1/backgrounds`             | Eigene Hintergrundbilder                            |   –   |  –  |
+| GET     | `/api/v1/photos/playlist`         | Nächste Fotos                                       |   –   |  –  |
+| GET     | `/api/v1/photos/gallery`          | Eine Seite der Galerie am TV                        |   –   |  –  |
+| GET     | `/api/v1/immich/status`           | Verbindung zu Immich                                |   ✓   |  –  |
+| POST    | `/api/v1/immich/connect`          | Immich verbinden                                    |   –   |  –  |
+| DELETE  | `/api/v1/immich/connect`          | Verbindung trennen                                  |   –   |  –  |
+| GET     | `/api/v1/immich/albums`           | Alben                                               |   ✓   |  –  |
+| POST    | `/api/v1/immich/selection`        | Alben auswählen                                     |   ✓   |  –  |
 
 ## Musik
 

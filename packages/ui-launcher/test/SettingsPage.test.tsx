@@ -103,6 +103,53 @@ describe("SettingsPage", () => {
     expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
   });
 
+  it("switches the YouTube user agent under „Experimentell“ and resets it", async () => {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    const base = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).endsWith("/api/v1/apps/youtube/user-agent")
+          ? new Response(JSON.stringify({ ok: true, configured: "Yaml-UA/1.0" }))
+          : base(input, init),
+      ),
+    );
+    await renderPage("experimental");
+    const active = () => screen.getByRole("status", { name: "Aktiver User-Agent" });
+    expect(screen.getByRole("button", { name: "Experimentell" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText(/noch erprobt/)).toBeInTheDocument();
+    expect(screen.getByText(/Gilt beim nächsten Start von YouTube/)).toBeInTheDocument();
+    expect(active()).toHaveTextContent("Yaml-UA/1.0");
+
+    await press("LG webOS");
+    expect(active()).toHaveTextContent("Web0S");
+
+    await press("Eigener");
+    // Still empty: the configured one stays in effect.
+    expect(active()).toHaveTextContent("Yaml-UA/1.0");
+    const input = screen.getByRole("textbox", { name: "Eigener User-Agent" });
+    const enter = async (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await settle();
+    };
+    await enter("--no-sandbox");
+    expect(screen.getByText(/Nicht gespeichert/)).toBeInTheDocument();
+    await enter("Mine/2.0 (TV)");
+    expect(active()).toHaveTextContent("Mine/2.0 (TV)");
+
+    await press("Auf Standard zurücksetzen");
+    expect(active()).toHaveTextContent("Yaml-UA/1.0");
+    expect(routes.patches).toEqual(
+      [
+        { youtube_user_agent_preset: "webos" },
+        { youtube_user_agent_preset: "custom" },
+        { youtube_user_agent_custom: "Mine/2.0 (TV)" },
+        { youtube_user_agent_preset: "default", youtube_user_agent_custom: "" },
+      ].map((experimental) => ({ experimental })),
+    );
+  });
+
   it("says that Steam needs no setup", async () => {
     installCatalogRoutes(installDaemonFakes());
     await renderPage("steam");
