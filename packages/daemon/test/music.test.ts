@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
 import {
   applyPearMessage,
+  LIBRARY_PLAYLISTS_PARAMS,
   DaemonApiServer,
   DeviceStore,
   ImageProxy,
@@ -244,6 +245,10 @@ class FakePear implements PearApp {
   readonly starts: (string | undefined)[] = [];
   readonly calls: string[] = [];
   queue: string[] = [];
+  /** The answer to a search. */
+  found: object = {};
+  mostSearchesAtOnce = 0;
+  private searching = 0;
   /** Whether "play" is followed by the sound of it. */
   plays = true;
   private url: string | undefined;
@@ -269,7 +274,13 @@ class FakePear implements PearApp {
         return void json({ items: this.queue.map((videoId) => ({ playlistPanelVideoRenderer: { videoId } })) });
       }
       if (route === "queue" && req.method === "POST") this.queue.push(JSON.parse(body).videoId);
-      if (route === "search") return void json({});
+      if (route === "search") {
+        this.mostSearchesAtOnce = Math.max(this.mostSearchesAtOnce, ++this.searching);
+        return void setTimeout(() => {
+          this.searching--;
+          json(this.found);
+        }, 10);
+      }
       res.writeHead(204).end();
       const { position = 0 } = this.hello as { position?: number };
       if (route === "play" && this.plays) this.push({ type: "POSITION_CHANGED", position: position + 1 });
@@ -458,6 +469,61 @@ describe("PearBackend", () => {
   });
 });
 
+describe("PearBackend playlists", () => {
+  const entry = (title: string, endpoint: object) => ({
+    musicResponsiveListItemRenderer: {
+      overlay: {
+        musicItemThumbnailOverlayRenderer: {
+          content: { musicPlayButtonRenderer: { playNavigationEndpoint: endpoint } },
+        },
+      },
+      flexColumns: [{ musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: title }] } } }],
+    },
+  });
+  let pear: FakePear;
+  let backend: PearBackend;
+
+  beforeEach(async () => {
+    pear = new FakePear();
+    await pear.listen();
+    const secrets = new MemorySecretStore();
+    await secrets.set("ytmusic.api_token", CLIENT);
+    pear.clients = [CLIENT];
+    backend = new PearBackend({ app: pear, secrets, env: {} });
+  });
+  afterEach(async () => {
+    await backend.disconnect();
+    await pear.close();
+  });
+
+  it("does not start the app for them", async () => {
+    backend.connect(() => {});
+    await expect(backend.listPlaylists("")).rejects.toMatchObject({ code: "music_offline" });
+    expect(pear.starts).toEqual([]);
+  });
+
+  it("asks for the own library and keeps lists only, one search after the other", async () => {
+    pear.running = true;
+    backend.connect(() => {});
+    await vi.waitFor(() => expect(backend.status).toBe("ready"));
+    pear.found = {
+      contents: [
+        entry("Roadtrip", { watchPlaylistEndpoint: { playlistId: "PLown" } }),
+        entry("Lied", { watchEndpoint: { videoId: "abcdefghijk" } }),
+      ],
+    };
+    const both = Promise.all([backend.listPlaylists("road"), backend.search("road")]);
+    const [own, all] = await both;
+    expect(pear.mostSearchesAtOnce).toBe(1);
+    expect(own).toMatchObject([{ kind: "list", id: "PLown", title: "Roadtrip" }]);
+    expect(all).toHaveLength(2);
+    expect(pear.calls).toEqual([
+      `POST search {"query":"road","params":"${LIBRARY_PLAYLISTS_PARAMS}"}`,
+      `POST search {"query":"road"}`,
+    ]);
+  });
+});
+
 describe("MusicService", () => {
   let settings: SettingsStore;
   let state: StateStore;
@@ -640,6 +706,11 @@ describe("MusicService", () => {
       expect((await call("POST", "volume", { volume: 5 })).body.music.volume).toBe(5);
       expect((await call("POST", "mode", { repeat: "one" })).body.music.repeat).toBe("one");
       expect((await call("GET", "search?q=nachtzug")).body.items).toMatchObject([{ title: "Nachtzug" }]);
+      expect((await call("GET", "playlists")).body.items).toMatchObject([
+        { kind: "list", title: "Morgenroutine", artwork_url: null },
+        { kind: "list", title: "Abendruhe" },
+      ]);
+      expect((await call("GET", "playlists?q=abend")).body.items).toMatchObject([{ title: "Abendruhe" }]);
       const saved = await call("PUT", "favorites", { favorites: [entry] });
       expect(musicLibraryResponseSchema.parse(saved.body).favorites).toEqual([entry]);
       for (const [route, body] of [

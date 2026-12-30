@@ -9,6 +9,12 @@ const TIMEOUT_MS = 5_000;
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_HITS = 40;
 
+/**
+ * `params` of a YouTube Music search that only looks at playlists in the own library; the app passes them on. Its API
+ * has no route that lists playlists. Value as built by ytmusicapi (`get_search_params("playlists", "library")`).
+ */
+export const LIBRARY_PLAYLISTS_PARAMS = "EgWKAQIoAWoKEAUQCRADEAoYBA%3D%3D";
+
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, 200) : null);

@@ -20,10 +20,12 @@ import {
   type MusicEntry,
   type MusicItem,
   musicNotice,
+  playlistsHint,
   type MusicRepeatMode,
   type MusicState,
   useMusic,
   type UseMusic,
+  useMusicPlaylists,
   useMusicPosition,
 } from "@qouchpotato/ui-core";
 import { Btn, INPUT, Section, SELECTED } from "./ui";
@@ -40,6 +42,8 @@ const time = (seconds: number): string =>
 /** „Musik“ page: controls YouTube Music on the TV. */
 export function MusicView({ client, music }: { client: DaemonClient; music: MusicState | undefined }) {
   const control = useMusic(client);
+  const ready = music?.status === "ready";
+  const playlists = useMusicPlaylists(client, ready);
   const [text, setText] = useState("");
   const icon = <Music className="h-4 w-4" aria-hidden="true" />;
   const notice = music && musicNotice(music);
@@ -59,7 +63,8 @@ export function MusicView({ client, music }: { client: DaemonClient; music: Musi
     control.search(text);
   };
   const error = control.error ?? music.error;
-  const { favorites, recent, results } = control;
+  const { favorites, recent, results, ownResults } = control;
+  const hint = playlistsHint(playlists, ready);
   return (
     <>
       <Player music={music} control={control} />
@@ -94,7 +99,12 @@ export function MusicView({ client, music }: { client: DaemonClient; music: Musi
         )}
       </form>
       {results ? (
-        <Entries title="Suchergebnisse" entries={results} control={control} empty="Nichts gefunden." />
+        <>
+          {ownResults.length > 0 && <Entries title="Deine Playlists" entries={ownResults} control={control} />}
+          {(results.length > 0 || ownResults.length === 0) && (
+            <Entries title="Suchergebnisse" entries={results} control={control} empty="Nichts gefunden." />
+          )}
+        </>
       ) : (
         <>
           <Entries
@@ -103,6 +113,7 @@ export function MusicView({ client, music }: { client: DaemonClient; music: Musi
             control={control}
             empty="Was dir gefällt, merkst du dir mit dem Herz."
           />
+          <Entries title="Playlists" entries={playlists.items ?? []} control={control} empty={hint ?? ""} />
           {recent.length > 0 && <Entries title="Zuletzt gehört" entries={recent} control={control} />}
         </>
       )}

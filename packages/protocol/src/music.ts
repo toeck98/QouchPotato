@@ -122,6 +122,12 @@ export const musicSearchQuerySchema = z.object({ q: z.string().trim().min(1).max
 export const musicSearchResponseSchema = z.object({ ok: z.literal(true), items: z.array(musicItemSchema) });
 export type MusicSearchResponse = z.output<typeof musicSearchResponseSchema>;
 
+/**
+ * `GET /api/v1/music/playlists?q=`: playlists in the library of the account the app is signed in to. YouTube Music
+ * only offers this as a search: without `q` the answer is whatever it returns for an empty one.
+ */
+export const musicPlaylistsQuerySchema = z.object({ q: z.string().trim().max(200).default("") });
+
 /** Answer of every music command. */
 export const musicStateResponseSchema = z.object({ ok: z.literal(true), music: musicStateSchema });
 export type MusicStateResponse = z.output<typeof musicStateResponseSchema>;

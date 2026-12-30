@@ -74,6 +74,8 @@ export interface UseMusic {
   /** `null`: nothing was searched for. */
   results: readonly MusicItem[] | null;
   searching: boolean;
+  /** Playlists of the account that match what was searched for. */
+  ownResults: readonly MusicItem[];
   /** Last refused command. */
   error: string | null;
   setup: () => void;
@@ -97,6 +99,7 @@ export function useMusic(client: DaemonClient): UseMusic {
   });
   const [results, setResults] = useState<readonly MusicItem[] | null>(null);
   const [searching, setSearching] = useState(false);
+  const [ownResults, setOwnResults] = useState<readonly MusicItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const live = useRef({ favorites: library.favorites, mounted: true, query: 0 });
   live.current.favorites = library.favorites;
@@ -143,17 +146,29 @@ export function useMusic(client: DaemonClient): UseMusic {
       const query = ++live.current.query;
       setError(null);
       setSearching(true);
-      client.http
-        .get<MusicSearchResponse>(`${MUSIC}/search?${new URLSearchParams({ q: text })}`)
+      const params = new URLSearchParams({ q: text });
+      const current = (): boolean => live.current.mounted && query === live.current.query;
+      const found = client.http.get<MusicSearchResponse>(`${MUSIC}/search?${params}`);
+      // Only an addition: a failure must not hide what the search found.
+      const own = client.http.get<MusicSearchResponse>(`${MUSIC}/playlists?${params}`).then(
+        ({ items }) => items ?? [],
+        () => [],
+      );
+      Promise.all([found, own])
         .then(
-          ({ items }) => live.current.mounted && query === live.current.query && setResults(items ?? []),
-          (e: unknown) => live.current.mounted && query === live.current.query && setError(daemonErrorMessage(e)),
+          ([{ items }, playlists]) => {
+            if (!current()) return;
+            setOwnResults(playlists);
+            setResults((items ?? []).filter((item) => !playlists.some((p) => same(p, item))));
+          },
+          (e: unknown) => current() && setError(daemonErrorMessage(e)),
         )
-        .finally(() => live.current.mounted && query === live.current.query && setSearching(false));
+        .finally(() => current() && setSearching(false));
     };
     return {
       ...library,
       results,
+      ownResults,
       searching,
       error,
       setup: () => void post("setup", {}),
@@ -190,7 +205,43 @@ export function useMusic(client: DaemonClient): UseMusic {
         );
       },
     } satisfies UseMusic;
-  }, [client, library, results, searching, error, post, read]);
+  }, [client, library, results, ownResults, searching, error, post, read]);
+}
+
+export interface UseMusicPlaylists {
+  /** `null`: not loaded. */
+  items: readonly MusicItem[] | null;
+  error: string | null;
+  reload: () => void;
+}
+
+/** Playlists of the linked account, read each time the music app becomes `ready`. */
+export function useMusicPlaylists(client: DaemonClient, ready: boolean): UseMusicPlaylists {
+  const [list, setList] = useState<Omit<UseMusicPlaylists, "reload">>({ items: null, error: null });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    setList(({ items }) => ({ items, error: null }));
+    client.http.get<MusicSearchResponse>(`${MUSIC}/playlists`).then(
+      ({ items }) => current && setList({ items: items ?? [], error: null }),
+      (e: unknown) => current && setList({ items: null, error: daemonErrorMessage(e) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, ready, attempt]);
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return { ...list, reload };
+}
+
+/** What to say instead of playlists; `null` = there are some. */
+export function playlistsHint({ items, error }: UseMusicPlaylists, ready: boolean): string | null {
+  if (items && items.length > 0) return null;
+  const search = "Such nach dem Namen einer Playlist: Passende aus deiner Mediathek stehen dann ganz oben.";
+  if (!ready) return "Playlists erscheinen, sobald die Musik-App läuft.";
+  if (error) return `Playlists ließen sich nicht laden: ${error} ${search}`;
+  return items ? `Die Musik-App liefert hier keine Playlists. ${search}` : "Playlists werden geladen …";
 }
 
 /** The song that is playing, to be kept as a favourite. */
