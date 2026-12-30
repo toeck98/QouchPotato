@@ -51,7 +51,11 @@ APPS: Final = {
     "desktop": "Windows desktop",
 }
 # ``state.active_app`` also reports apps that cannot be launched.
-APP_STATES: Final = {**APPS, "steam_game": "Steam game"}
+APP_STATES: Final = {
+    **{k: v for k, v in APPS.items() if k != "desktop"},
+    "steam_game": "Steam game",
+    "desktop": APPS["desktop"],
+}
 GAMING_APPS: Final = frozenset({"steam", "emulationstation", "steam_game"})
 INSTALL_MODES: Final = ("system", "user", "dev")
 VOLUME_KEYS: Final = frozenset({"VOL_UP", "VOL_DOWN", "MUTE"})
