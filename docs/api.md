@@ -84,6 +84,10 @@ Der Stand des Einrichtungs-Assistenten steht in den Einstellungen unter `setup` 
 | POST    | `/api/v1/steam/switch-account`                      | Steam-Konto wechseln                                                   |   ✓   |  ✓  |
 | POST    | `/api/v1/steam/switch-account/cancel`               | Wechsel abbrechen                                                      |   ✓   |  ✓  |
 
+`POST /api/v1/catalog/play` nimmt für Jellyfin optional `audio_track_index` und `subtitle_track_index` (`-1`: keine
+Untertitel) an. Die Werte sind `index` aus `media_streams` der Details, ohne Angabe gelten die Vorgaben des Kontos.
+Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört sie mit in die Anfrage.
+
 ## Trailer
 
 | Methode | Pfad                        | Zweck                                        | Handy | HA  |

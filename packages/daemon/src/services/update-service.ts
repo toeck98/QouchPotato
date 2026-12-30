@@ -30,10 +30,12 @@ import type { ActivityTracker, HardInhibitor, SoftInhibitor } from "./activity-t
  * 3. hands over to the native `qp-updater`: system installs ask the privileged broker (`update_apply`), which copies
  *    the updater into its protected staging directory and starts it detached; user installs copy the updater to
  *    `<dataDir>/updates/run/<uuid>/` and start it outside the helper's kill-on-close job (`launchBreakaway`).
- *    Afterwards the daemon says `BYE { reason: "update" }` and shuts down cleanly so the updater can install.
+ *    The daemon keeps running while the updater downloads and verifies, and follows `status.json`. Only when the
+ *    updater reports `waiting_for_exit` it says `BYE { reason: "update" }` and shuts down so the updater can install;
+ *    a failure before that is reported with its reason and changes nothing.
  *
  * The updater reports back through `<dataDir>/updates/{last-result,blocklist,status}.json`, which are read (and
- * tolerated when missing or corrupt) on the next start.
+ * tolerated when missing or corrupt) on the next start as well.
  */
 
 // ---------------------------------------------------------------------------
@@ -51,8 +53,18 @@ export const UPDATE_DISK_RESERVE_BYTES = 1024 * 1024 * 1024;
 export const MAX_RELEASE_NOTES_LENGTH = 20_000;
 /** A `status.json` of a running updater older than this is considered stale. */
 export const UPDATER_STATUS_MAX_AGE_MS = 30 * 60_000;
-/** Pause between the successful handoff and the daemon shutdown (lets the HTTP / WS reply go out first). */
+/** Pause between the updater's `waiting_for_exit` and the daemon shutdown (lets the status reach the clients). */
 export const UPDATE_SHUTDOWN_DELAY_MS = 250;
+/** How often `status.json` is read while the updater downloads and verifies. */
+export const UPDATE_HANDOFF_POLL_MS = 1000;
+/** An updater that wrote no status by then is considered not running. */
+export const UPDATE_HANDOFF_START_TIMEOUT_MS = 90_000;
+/** Upper bound for download + verification (slow connections included). */
+export const UPDATE_HANDOFF_TIMEOUT_MS = 60 * 60_000;
+/** The broker refuses a second update run within 10 minutes (`UpdateRunLauncherOptions.MinInterval`). */
+export const UPDATE_HANDOFF_MIN_INTERVAL_MS = 11 * 60_000;
+/** Updater states that mean: everything is verified, the daemon has to exit now. */
+const UPDATER_READY_STATES: ReadonlySet<string> = new Set(["waiting_for_exit", "installing"]);
 export const GITHUB_API_ORIGIN = "https://api.github.com";
 export const UPDATE_FILES = Object.freeze({
   lastResult: "last-result.json",
@@ -61,6 +73,8 @@ export const UPDATE_FILES = Object.freeze({
   runDir: "run",
 });
 const MAX_STATE_FILE_BYTES = 1024 * 1024;
+/** `qp-updater` and the daemon share the system clock; this only absorbs rounding. */
+const UPDATE_CLOCK_TOLERANCE_MS = 2000;
 const MAX_BLOCKED_VERSIONS = 1000;
 const FETCH_TIMEOUT_MS = 20_000;
 
@@ -69,6 +83,18 @@ export function installerAssetName(version: string): string {
   return `QouchPotato-Setup-${version}-x64.exe`;
 }
 export const CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt";
+/** ECDSA P-256 signature of the checksum file; `qp-updater` installs nothing without it. */
+export const SIGNATURE_ASSET_NAME = "SHA256SUMS.sig";
+
+/** German texts for the `UpdateFailure` names `qp-updater` writes to `last-result.json`. */
+const UPDATER_FAILURE_TEXTS: Readonly<Record<string, string>> = Object.freeze({
+  SignatureInvalid: "Signaturprüfung fehlgeschlagen",
+  ChecksumMismatch: "Prüfsumme des Installers stimmt nicht",
+  ChecksumMissing: "Prüfsumme des Installers fehlt",
+  ChecksumFileInvalid: "Prüfsummendatei ist fehlerhaft",
+  DownloadFailed: "Download fehlgeschlagen",
+  RedirectRejected: "Download-Adresse abgelehnt",
+});
 
 /** Short German texts shown by the UIs / Home Assistant. */
 export const UPDATE_REASONS = Object.freeze({
@@ -94,6 +120,11 @@ export const UPDATE_REASONS = Object.freeze({
   noExecutor: "Installation auf diesem System nicht möglich",
   checkOnly: "Nur Update-Prüfung erlaubt",
   starting: "Update wird gestartet",
+  downloading: "Update wird heruntergeladen",
+  verifying: "Signatur und Prüfsumme werden geprüft",
+  unsigned: "Veröffentlichung ist nicht signiert",
+  noUpdaterResponse: "Der Updater hat sich nicht gemeldet",
+  handoffTimeout: "Zeitüberschreitung beim Herunterladen und Prüfen",
   handedOff: "Update wird installiert – QouchPotato startet neu",
   updaterRunning: "Update wird gerade installiert",
 });
@@ -159,6 +190,8 @@ export interface ReleaseInfo {
   installer: { name: string; size: number; digest: string | null } | null;
   /** `SHA256SUMS.txt` is attached (the updater refuses releases without it). */
   hasChecksums: boolean;
+  /** `SHA256SUMS.sig` is attached (ditto). */
+  hasSignature: boolean;
 }
 
 export type ReleaseEvaluation =
@@ -231,6 +264,7 @@ export function evaluateRelease(raw: unknown): ReleaseEvaluation {
           }
         : null,
       hasChecksums: assets.some((a) => a.name === CHECKSUMS_ASSET_NAME),
+      hasSignature: assets.some((a) => a.name === SIGNATURE_ASSET_NAME),
     },
   };
 }
@@ -464,6 +498,15 @@ export class IdleGate {
     return { ok: true, blocker: null, reason: null };
   }
 
+  /** Only the activity part (no uptime, disk or blocklist): may the daemon stop for the install right now? */
+  evaluateActivity(mode: "auto" | "manual", idleThresholdMs: number): IdleGateResult {
+    const now = this.now();
+    if (mode === "auto" && this.opts.activity.canAutoUpdateIdle(idleThresholdMs, now)) {
+      return { ok: true, blocker: null, reason: null };
+    }
+    return this.activityBlocker(now, mode);
+  }
+
   /** The first blocking activity (hard inhibitors, then unexpired soft inhibitors, then – auto only – idle time). */
   private activityBlocker(now: number, mode: "auto" | "manual"): IdleGateResult {
     const snap = this.opts.activity.getSnapshot(now);
@@ -570,17 +613,39 @@ export interface UpdateServiceOptions {
   /** Every status change (the daemon mirrors it into `state.updates`). */
   onStatus?: (status: UpdateStatusDto) => void;
   /**
-   * Called once after a successful handoff: say `BYE { reason: "update" }`, flush the stores and stop the daemon.
+   * Called once when the updater has verified everything: say `BYE { reason: "update" }`, flush the stores and stop
+   * the daemon.
    */
   requestShutdown?: () => Promise<void> | void;
   log?: UpdateServiceLogger;
   /** Overrides of the timing constants (tests). */
-  timing?: Partial<{ initialDelayMs: number; jitterMs: number; retryMs: number; shutdownDelayMs: number }>;
+  timing?: Partial<UpdateTiming>;
+}
+
+export interface UpdateTiming {
+  initialDelayMs: number;
+  jitterMs: number;
+  retryMs: number;
+  shutdownDelayMs: number;
+  handoffPollMs: number;
+  handoffStartTimeoutMs: number;
+  handoffTimeoutMs: number;
 }
 
 interface PendingInstall {
   source: UpdateDeferSource;
 }
+
+/** One started updater run that has not reported its verdict yet. */
+interface Handoff {
+  version: string;
+  trigger: UpdateTriggerSource | "auto";
+  startedAt: number;
+  /** The updater wrote a status of this run. */
+  reported: boolean;
+}
+
+const isInstallable = (r: ReleaseInfo): boolean => r.installer !== null && r.hasChecksums && r.hasSignature;
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const IN_FLIGHT_STATES: ReadonlySet<UpdateState> = new Set(["downloading", "verifying", "installing"]);
@@ -592,7 +657,7 @@ export class UpdateService {
   private readonly gate: IdleGate;
   private readonly current: SemVer | null;
   private readonly unsupportedReason: string | null;
-  private readonly timing: { initialDelayMs: number; jitterMs: number; retryMs: number; shutdownDelayMs: number };
+  private readonly timing: UpdateTiming;
 
   private state: UpdateState;
   private reason: string | null;
@@ -607,6 +672,9 @@ export class UpdateService {
   private autoDismissed: string | null = null;
   private updaterProgress: UpdaterProgress | null = null;
   private handoff: "none" | "running" | "done" = "none";
+  private handoffTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Earliest next automatic hand-off after a run the daemon did not exit for. */
+  private handoffNotBefore = 0;
 
   private started = false;
   private stopped = false;
@@ -627,6 +695,9 @@ export class UpdateService {
       jitterMs: options.timing?.jitterMs ?? UPDATE_CHECK_JITTER_MS,
       retryMs: options.timing?.retryMs ?? UPDATE_RETRY_INTERVAL_MS,
       shutdownDelayMs: options.timing?.shutdownDelayMs ?? UPDATE_SHUTDOWN_DELAY_MS,
+      handoffPollMs: options.timing?.handoffPollMs ?? UPDATE_HANDOFF_POLL_MS,
+      handoffStartTimeoutMs: options.timing?.handoffStartTimeoutMs ?? UPDATE_HANDOFF_START_TIMEOUT_MS,
+      handoffTimeoutMs: options.timing?.handoffTimeoutMs ?? UPDATE_HANDOFF_TIMEOUT_MS,
     };
     this.current = parseVersion(options.currentVersion);
     if (!GITHUB_REPO_PATTERN.test(options.repo)) throw new TypeError(`Invalid update repository "${options.repo}"`);
@@ -689,6 +760,7 @@ export class UpdateService {
     this.stopped = true;
     this.clearCheckTimer();
     this.clearRetryTimer();
+    this.clearHandoffTimer();
     this.unsubscribe?.();
     this.unsubscribe = null;
   }
@@ -714,7 +786,7 @@ export class UpdateService {
         this.opts.policy === "enabled" &&
         newer &&
         release !== null &&
-        release.installer !== null &&
+        isInstallable(release) &&
         !this.blocked.includes(release.version) &&
         this.handoff === "none" &&
         progress === null &&
@@ -748,7 +820,9 @@ export class UpdateService {
     } catch (e) {
       const message = e instanceof CheckFailure ? e.message : `Update-Prüfung fehlgeschlagen: ${errMsg(e)}`;
       this.opts.log?.warn(`[updates] check failed: ${errMsg(e)}`);
-      if (!this.pending && this.activeProgress() === null) this.setState("failed", message.slice(0, 512));
+      if (!this.pending && this.handoff === "none" && this.activeProgress() === null) {
+        this.setState("failed", message.slice(0, 512));
+      }
       this.scheduleChecks();
       return this.status();
     }
@@ -799,7 +873,7 @@ export class UpdateService {
   }
 
   private applyEvaluation(evaluation: ReleaseEvaluation): void {
-    if (this.activeProgress() !== null) {
+    if (this.handoff !== "none" || this.activeProgress() !== null) {
       // An updater is running right now: only refresh the release metadata, its progress stays the state.
       this.release = evaluation.kind === "release" ? evaluation.release : null;
       this.emit();
@@ -836,6 +910,7 @@ export class UpdateService {
     if (!release) return null;
     if (this.blocked.includes(release.version)) return UPDATE_REASONS.blocklist;
     if (!release.installer) return UPDATE_REASONS.noInstaller;
+    if (!isInstallable(release)) return UPDATE_REASONS.unsigned;
     if (this.opts.policy === "check_only") return UPDATE_REASONS.checkOnly;
     if (!this.canExecute) return UPDATE_REASONS.noExecutor;
     return null;
@@ -861,6 +936,7 @@ export class UpdateService {
       throw new UpdateServiceError("blocked_version", `Version ${release.version} ist gesperrt`);
     }
     if (!release.installer) throw new UpdateServiceError("unsupported", UPDATE_REASONS.noInstaller);
+    if (!isInstallable(release)) throw new UpdateServiceError("unsupported", UPDATE_REASONS.unsigned);
 
     const gate = await this.gate.evaluate({
       mode: "manual",
@@ -921,7 +997,8 @@ export class UpdateService {
     const release = this.release;
     const settings = this.safeSettings();
     if (
-      !release?.installer ||
+      !release ||
+      !isInstallable(release) ||
       !settings?.auto_install ||
       this.opts.policy !== "enabled" ||
       !this.canExecute ||
@@ -943,9 +1020,13 @@ export class UpdateService {
     const pending = this.pending;
     const release = this.release;
     if (!pending || !release?.installer || this.handoff !== "none") return;
-    if (!this.releaseIsNewer() || this.blocked.includes(release.version)) {
+    if (!this.releaseIsNewer() || this.blocked.includes(release.version) || !isInstallable(release)) {
       this.cancelPendingSilently();
       this.setState(this.settledState(), this.availableReason());
+      return;
+    }
+    if (this.now() < this.handoffNotBefore) {
+      this.scheduleRetry();
       return;
     }
     const gate = await this.gate.evaluate({
@@ -968,7 +1049,7 @@ export class UpdateService {
     }
   }
 
-  /** Hands the install over to the native updater, then shuts the daemon down. */
+  /** Starts the native updater and follows it; see {@link pollHandoff}. */
   private async executeInstall(trigger: UpdateTriggerSource | "auto"): Promise<void> {
     const release = this.release;
     if (!release?.installer) throw new UpdateServiceError("unsupported", UPDATE_REASONS.noInstaller);
@@ -976,8 +1057,9 @@ export class UpdateService {
     this.clearRetryTimer();
     this.clearCheckTimer();
     this.handoff = "running";
-    this.setState("installing", UPDATE_REASONS.starting);
+    this.setState("downloading", UPDATE_REASONS.starting);
     const pid = this.opts.pid ?? process.pid;
+    const handoff: Handoff = { version: release.version, trigger, startedAt: this.now(), reported: false };
     try {
       if (this.opts.installMode === "system") {
         if (!this.opts.broker) throw new Error("QouchPotatoBroker ist nicht eingerichtet");
@@ -993,11 +1075,106 @@ export class UpdateService {
       this.scheduleChecks();
       throw new UpdateServiceError("handoff_failed", message);
     }
+    this.opts.log?.info(
+      `[updates] updater started for ${release.version} (${this.opts.installMode} mode, trigger ${trigger}); waiting for its verification`,
+    );
+    this.watchHandoff(handoff);
+  }
+
+  private watchHandoff(handoff: Handoff): void {
+    this.clearHandoffTimer();
+    if (this.stopped) return;
+    this.handoffTimer = setTimeout(() => {
+      this.handoffTimer = null;
+      this.pollHandoff(handoff).catch((e) =>
+        this.opts.log?.warn(`[updates] following the updater failed: ${errMsg(e)}`),
+      );
+    }, this.timing.handoffPollMs);
+    (this.handoffTimer as { unref?: () => void }).unref?.();
+  }
+
+  /**
+   * Reads `status.json` of the running updater. The daemon stays up while it downloads and verifies; a failure is
+   * reported here, and only `waiting_for_exit` leads to the shutdown.
+   */
+  private async pollHandoff(handoff: Handoff): Promise<void> {
+    const status = await this.readHandoffStatus(handoff);
+    if (this.stopped || this.handoff !== "running") return;
+    if (status) {
+      handoff.reported = true;
+      if (status.state === "failed") {
+        const reason = await this.updaterFailureReason(handoff, status.message);
+        this.failHandoff(reason);
+        return;
+      }
+      if (UPDATER_READY_STATES.has(status.state)) {
+        this.shutdownForInstall(handoff);
+        return;
+      }
+      if (status.state === "downloading") this.setState("downloading", UPDATE_REASONS.downloading);
+      else if (status.state === "verifying") this.setState("verifying", UPDATE_REASONS.verifying);
+    }
+    const elapsed = this.now() - handoff.startedAt;
+    if (!handoff.reported && elapsed >= this.timing.handoffStartTimeoutMs) {
+      this.failHandoff(UPDATE_REASONS.noUpdaterResponse);
+    } else if (elapsed >= this.timing.handoffTimeoutMs) {
+      this.failHandoff(UPDATE_REASONS.handoffTimeout);
+    } else {
+      this.watchHandoff(handoff);
+    }
+  }
+
+  /** `status.json` if it was written by this run (same target, not older than the start). */
+  private async readHandoffStatus(handoff: Handoff): Promise<{ state: string; message: string | null } | null> {
+    const raw = await this.readJson(path.join(this.opts.updatesDir, UPDATE_FILES.status));
+    const parsed = statusFileSchema.safeParse(raw);
+    if (!parsed.success || normalizeVersion(parsed.data.target_version) !== handoff.version) return null;
+    const at = isoOrNull(parsed.data.updated_at);
+    if (!at || Date.parse(at) < handoff.startedAt - UPDATE_CLOCK_TOLERANCE_MS) return null;
+    return { state: parsed.data.state.toLowerCase(), message: clip(parsed.data.message, 2048) };
+  }
+
+  private async updaterFailureReason(handoff: Handoff, statusMessage: string | null): Promise<string> {
+    const raw = await this.readJson(path.join(this.opts.updatesDir, UPDATE_FILES.lastResult));
+    const result = raw === undefined ? null : parseLastResultFile(raw);
+    const isThisRun =
+      result?.to_version === handoff.version &&
+      result.finished_at !== null &&
+      Date.parse(result.finished_at) >= handoff.startedAt - UPDATE_CLOCK_TOLERANCE_MS;
+    if (result && isThisRun) this.lastResult = result;
+    const text = (isThisRun && result?.failure && UPDATER_FAILURE_TEXTS[result.failure]) || "Update fehlgeschlagen";
+    return statusMessage ? `${text}: ${statusMessage}` : text;
+  }
+
+  /** The updater gave up or never answered: keep running and say why. */
+  private failHandoff(reason: string): void {
+    this.handoff = "none";
+    const message = reason.slice(0, 512);
+    this.opts.log?.warn(`[updates] ${message}`);
+    this.setState("failed", message);
+    this.scheduleChecks();
+  }
+
+  /** Everything is verified. Playback may have started during the download, so look again before stopping. */
+  private shutdownForInstall(handoff: Handoff): void {
+    const { trigger } = handoff;
+    if (trigger !== "launcher") {
+      const gate = this.gate.evaluateActivity(trigger === "auto" ? "auto" : "manual", this.idleThresholdMs());
+      if (!gate.ok) {
+        // The updater gives up after its exit timeout without changing anything.
+        this.handoff = "none";
+        this.handoffNotBefore = handoff.startedAt + UPDATE_HANDOFF_MIN_INTERVAL_MS;
+        this.pending = { source: trigger };
+        this.setState(trigger === "auto" ? "waiting_idle" : "deferred", gate.reason);
+        this.scheduleRetry();
+        this.scheduleChecks();
+        this.opts.log?.info(`[updates] install of ${handoff.version} postponed: ${gate.reason}`);
+        return;
+      }
+    }
     this.handoff = "done";
     this.setState("installing", UPDATE_REASONS.handedOff);
-    this.opts.log?.info(
-      `[updates] updater started for ${release.version} (${this.opts.installMode} mode, trigger ${trigger}); shutting down`,
-    );
+    this.opts.log?.info(`[updates] ${handoff.version} verified; shutting down for the install`);
     const timer = setTimeout(() => {
       Promise.resolve()
         .then(() => this.opts.requestShutdown?.())
@@ -1061,6 +1238,11 @@ export class UpdateService {
   private clearCheckTimer(): void {
     if (this.checkTimer) clearTimeout(this.checkTimer);
     this.checkTimer = null;
+  }
+
+  private clearHandoffTimer(): void {
+    if (this.handoffTimer) clearTimeout(this.handoffTimer);
+    this.handoffTimer = null;
   }
 
   private clearRetryTimer(): void {

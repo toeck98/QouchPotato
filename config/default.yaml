@@ -281,10 +281,10 @@ trailers:
   youtube:
     enabled: true
     rate_limit_mbit: 50
-    min_interval_s: 45 # Abstand zwischen zwei Downloads, zufällig zwischen min und max
-    max_interval_s: 120
-    max_per_hour: 20
-    max_per_day: 150
+    min_interval_s: 10 # Abstand zwischen zwei Downloads, zufällig zwischen min und max
+    max_interval_s: 30
+    max_per_hour: 60 # die gerade ausgewählte Karte darf ein paar Mal darüber hinaus
+    max_per_day: 300
   tools:
     auto_install: true # ffmpeg, yt-dlp und deno in das Datenverzeichnis laden
     update_yt_dlp: true # wöchentlich nach einer neuen, signierten Version sehen

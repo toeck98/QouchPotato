@@ -5,6 +5,7 @@ import {
   type CatalogItem,
   type CatalogRowLayout,
 } from "@qouchpotato/ui-core";
+import { AccountAvatar } from "./AccountAvatar";
 import { badgeLabel, CARD_SIZE, cardImage, itemLabel, primaryTitle, secondaryTitle } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { ItemProgress } from "./HeroInfo";
@@ -27,25 +28,24 @@ export function AvatarStack({ accounts }: { accounts: readonly CatalogAccountBad
   if (accounts.length === 0) return null;
   const shown = accounts.slice(0, MAX_AVATARS);
   const more = accounts.length - shown.length;
-  const circle =
-    "flex h-[2.2rem] w-[2.2rem] items-center justify-center overflow-hidden rounded-full text-[0.9rem] font-bold ring-2 ring-[#05060a]";
+  const circle = "h-[2.2rem] w-[2.2rem] text-[0.9rem] font-bold ring-2 ring-[#05060a]";
   return (
     <span data-testid="avatar-stack" className="flex -space-x-[0.7rem]">
       {shown.map((account) => (
-        <span
+        <AccountAvatar
           key={account.id}
+          url={account.avatar_url}
+          color={account.color}
+          alt={account.name}
           title={account.name}
-          className={`${circle} bg-slate-700`}
-          style={account.color ? { backgroundColor: account.color } : undefined}
+          className={circle}
         >
-          {account.avatar_url ? (
-            <img src={account.avatar_url} alt={account.name} className="h-full w-full object-cover" />
-          ) : (
-            initials(account.name)
-          )}
-        </span>
+          {initials(account.name)}
+        </AccountAvatar>
       ))}
-      {more > 0 && <span className={`${circle} bg-slate-800`}>+{more}</span>}
+      {more > 0 && (
+        <span className={`${circle} flex items-center justify-center rounded-full bg-slate-800`}>+{more}</span>
+      )}
     </span>
   );
 }

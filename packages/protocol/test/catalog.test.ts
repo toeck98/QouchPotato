@@ -108,6 +108,20 @@ describe("catalog schemas", () => {
     expect(catalogPlayResultSchema.safeParse({ ok: false, started: false }).success).toBe(false);
   });
 
+  it("carries selectable streams and the play request's choice of them", () => {
+    const detail = {
+      ...minimal,
+      media_item_id: "jf:episode-1",
+      media_streams: [{ type: "Audio", index: 1, is_default: true }],
+    };
+    expect(catalogItemDetailSchema.parse(detail)).toEqual(detail);
+    const request = { id: "jf:1", audio_track_index: 0, subtitle_track_index: -1, media_item_id: "jf:2" };
+    expect(catalogPlayRequestSchema.parse(request)).toEqual(request);
+    for (const bad of [{ audio_track_index: -1 }, { subtitle_track_index: -2 }, { audio_track_index: 1.5 }]) {
+      expect(catalogPlayRequestSchema.safeParse({ id: "jf:1", ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it("invalidation payloads name known providers only", () => {
     expect(catalogInvalidatedPayloadSchema.parse({})).toEqual({});
     expect(catalogInvalidatedPayloadSchema.safeParse({ provider: "steam", profile: "p1" }).success).toBe(true);

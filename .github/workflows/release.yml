@@ -1,6 +1,6 @@
 name: Release
 
-# Draft → Build Windows → Verify Installer → SBOM → Attest → Upload → Publish
+# Draft → Build Windows → Verify Installer → SBOM → Checksums → Sign → Attest → Upload → Publish
 #
 # release-please creates the GitHub release as a DRAFT (plus its git tag via force-tag-creation), so nothing is
 # public before the Windows installer has been built, installed/uninstalled on a clean runner, attested and
@@ -218,9 +218,105 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  checksums:
+    name: Checksums
+    needs: [release-please, build-windows, build-hacs, sbom]
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # Only the build outputs, so a re-run never hashes its own earlier SHA256SUMS.txt.
+          pattern: "{windows-release,hacs-release,sbom}"
+          path: release-assets
+          merge-multiple: true
+
+      - name: Compute SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          sha256sum -- * > "${RUNNER_TEMP}/SHA256SUMS.txt"
+          cat "${RUNNER_TEMP}/SHA256SUMS.txt"
+          ls -lh
+
+      - name: Upload checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: ${{ runner.temp }}/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # qp-updater only installs releases whose SHA256SUMS.txt carries this signature. The private key is a secret of the
+  # environment "release-signing", which should require a manual approval (docs/user/updates.md). No third-party code
+  # besides checkout and the artifact actions runs in this job.
+  sign:
+    name: Sign checksums
+    needs: [release-please, checksums]
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    environment: release-signing
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+
+      - name: Download checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checksums
+          path: ${{ runner.temp }}/checksums
+
+      - name: Sign SHA256SUMS.txt (ECDSA P-256)
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          PUBLIC_KEY: native/src/Qp.Common/Security/release-signing-key.pub.pem
+        run: |
+          set -euo pipefail
+          if grep -q -- '-----BEGIN PUBLIC KEY-----' "${PUBLIC_KEY}"; then configured=true; else configured=false; fi
+
+          if [ -z "${RELEASE_SIGNING_KEY}" ]; then
+            if [ "${configured}" = true ]; then
+              echo "::error title=Signing key missing::The app contains a release public key, but the secret RELEASE_SIGNING_KEY is not set in the environment release-signing. Installed updaters would refuse this release."
+              exit 1
+            fi
+            echo "::warning title=Release not signed::No signing key is set up (docs/user/updates.md). The release is published without SHA256SUMS.sig and the self-updater will not install it."
+            exit 0
+          fi
+          if [ "${configured}" != true ]; then
+            echo "::error title=Public key missing::RELEASE_SIGNING_KEY is set, but ${PUBLIC_KEY} still is the placeholder."
+            exit 1
+          fi
+          openssl pkey -pubin -in "${PUBLIC_KEY}" -text -noout | grep 'prime256v1' >/dev/null \
+            || { echo "::error::${PUBLIC_KEY} is not a P-256 public key."; exit 1; }
+
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f -- "${key}"' EXIT
+          printf '%s\n' "${RELEASE_SIGNING_KEY}" > "${key}"
+          mkdir -p "${RUNNER_TEMP}/signature"
+          openssl dgst -sha256 -sign "${key}" -out "${RUNNER_TEMP}/signature/SHA256SUMS.sig" "${RUNNER_TEMP}/checksums/SHA256SUMS.txt"
+          # Against the key that was just built into this release: catches a secret that does not belong to it.
+          openssl dgst -sha256 -verify "${PUBLIC_KEY}" -signature "${RUNNER_TEMP}/signature/SHA256SUMS.sig" \
+            "${RUNNER_TEMP}/checksums/SHA256SUMS.txt"
+
+      - name: Upload signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature
+          path: ${{ runner.temp }}/signature/SHA256SUMS.sig
+          if-no-files-found: ignore
+          retention-days: 7
+
   publish:
     name: Attest, upload & publish release
-    needs: [release-please, build-windows, build-hacs, sbom]
+    needs: [release-please, build-windows, build-hacs, sbom, checksums, sign]
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     permissions:
       contents: write
@@ -234,13 +330,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Compute SHA256SUMS.txt
+      - name: Check assets against SHA256SUMS.txt
         working-directory: release-assets
         run: |
           set -euo pipefail
-          sha256sum -- * > "${RUNNER_TEMP}/SHA256SUMS.txt"
-          mv "${RUNNER_TEMP}/SHA256SUMS.txt" SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
           ls -lh
 
       - name: Attest build provenance

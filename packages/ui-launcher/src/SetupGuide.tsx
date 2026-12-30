@@ -274,7 +274,12 @@ export function SetupGuide({ client, store, state, onClose }: SetupGuideProps) {
         <footer className="flex items-center justify-between gap-[1rem]">
           {step ? (
             <>
-              <Focusable focusKey="SETUP_CLOSE" onPress={close} className={`${BUTTON} bg-white/5 text-slate-300`}>
+              <Focusable
+                key="close"
+                focusKey="SETUP_CLOSE"
+                onPress={close}
+                className={`${BUTTON} bg-white/5 text-slate-300`}
+              >
                 <X className="h-[1.5rem] w-[1.5rem]" aria-hidden="true" /> Assistent schließen
               </Focusable>
               <div className="flex gap-[1rem]">
@@ -296,7 +301,12 @@ export function SetupGuide({ client, store, state, onClose }: SetupGuideProps) {
               </div>
             </>
           ) : (
-            <Focusable focusKey="SETUP_DONE" onPress={close} className={`${BUTTON} ml-auto bg-indigo-600/70`}>
+            <Focusable
+              key="done"
+              focusKey="SETUP_DONE"
+              onPress={close}
+              className={`${BUTTON} ml-auto bg-indigo-600/70`}
+            >
               Zum Launcher
             </Focusable>
           )}
