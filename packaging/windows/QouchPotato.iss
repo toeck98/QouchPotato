@@ -81,13 +81,16 @@ LicenseFile={#SourceDir}\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=QouchPotato-Setup-{#AppVersion}-{#Arch}
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\node.exe
+SetupIconFile=qouchpotato.ico
+UninstallDisplayIcon={app}\qouchpotato.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 
 [CustomMessages]
+english.StartMenuIcon=Create a Start menu shortcut
+german.StartMenuIcon=Startmenü-Verknüpfung erstellen
 english.StartDaemon=Start the QouchPotato daemon now
 german.StartDaemon=QouchPotato-Daemon jetzt starten
 english.InvalidDataDir=/DATADIR must be an absolute path (got "%1").
@@ -100,6 +103,11 @@ english.DataKept=Your QouchPotato data was kept in "%1". Run the uninstaller wit
 german.DataKept=Ihre QouchPotato-Daten wurden in "%1" beibehalten. Mit /PURGEDATA löscht die Deinstallation sie ebenfalls.
 english.SystemInstallExists=QouchPotato is installed for all users on this computer. An unattended per-user installation was refused; run the installer with /ALLUSERS to update it.
 german.SystemInstallExists=QouchPotato ist auf diesem Computer für alle Benutzer installiert. Eine unbeaufsichtigte Installation nur für den aktuellen Benutzer wurde abgelehnt; zum Aktualisieren den Installer mit /ALLUSERS ausführen.
+
+[Tasks]
+; Setup remembers the choice for upgrades (incl. silent self-updates); installs from before get the defaults.
+Name: "startmenu"; Description: "{cm:StartMenuIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
 ; Clean upgrades: no stale modules / bundles from an older version.
@@ -120,6 +128,14 @@ Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+
+Source: "qouchpotato.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+; "open" starts the daemon if needed and brings the launcher to the front. node.exe is a console program, so the
+; window starts minimized. {auto...} = all users with /ALLUSERS, the current user with /CURRENTUSER.
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\node.exe"; Parameters: """{app}\packages\daemon\dist\main.js"" open"; WorkingDir: "{app}"; IconFilename: "{app}\qouchpotato.ico"; Flags: runminimized; Tasks: startmenu
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\node.exe"; Parameters: """{app}\packages\daemon\dist\main.js"" open"; WorkingDir: "{app}"; IconFilename: "{app}\qouchpotato.ico"; Flags: runminimized; Tasks: desktopicon
 
 [UninstallDelete]
 Type: files; Name: "{app}\install.json"

@@ -261,13 +261,14 @@ describe("AppManager", () => {
     expect([a.started, b.started]).toEqual([true, false]);
   });
 
-  it("switches between apps and keeps them running by default", async () => {
+  it("switches between apps and keeps them running by default, except YouTube", async () => {
     await mgr.launch("launcher");
     await mgr.switchTo("youtube");
     await mgr.switchTo("jellyfin");
     expect(state.getState().active_app).toBe("jellyfin");
     expect(runner.spawned).toHaveLength(3);
-    expect((["launcher", "youtube", "jellyfin"] as AppId[]).every((a) => mgr.isRunning(a))).toBe(true);
+    expect((["launcher", "jellyfin"] as AppId[]).every((a) => mgr.isRunning(a))).toBe(true);
+    expect(mgr.isRunning("youtube")).toBe(false);
     expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("jellyfin")!));
     await mgr.switchTo("launcher");
     expect(windows.getForegroundWindow()).toBe(windows.findWindowByPid(mgr.getPid("launcher")!));
@@ -289,6 +290,18 @@ describe("AppManager", () => {
     expect(closing.isRunning("launcher")).toBe(true);
     expect(closing.isRunning("jellyfin")).toBe(true);
     await closing.dispose();
+  });
+
+  it("closes YouTube when it is left and reuses its profile the next time", async () => {
+    await mgr.launch("youtube");
+    await mgr.launch("launcher");
+    expect(mgr.isRunning("youtube")).toBe(false);
+    await mgr.launch("youtube");
+    const profiles = runner.spawned
+      .flatMap((s) => s.args)
+      .filter((arg) => arg.startsWith("--user-data-dir=") && arg.endsWith("youtube"));
+    expect(profiles).toHaveLength(2);
+    expect(profiles[1]).toBe(profiles[0]);
   });
 
   it("reports focused=false if no window appears in time, but still tracks the app", async () => {

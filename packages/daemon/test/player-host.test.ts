@@ -401,6 +401,9 @@ describe("PlayerHost", () => {
     await player.play({ url: "http://jf/a" });
     const instance = mpv.last;
     expect(instance.commands).toContainEqual(["keybind", "ENTER", "script-message qp-tracks open"]);
+    for (const key of ["ESC", "BS", "GO_BACK", "STOP"]) {
+      expect(instance.commands).toContainEqual(["keybind", key, "quit"]);
+    }
 
     press(instance, "open");
     await waitFor(() => messages(instance).length === 1);
@@ -465,6 +468,22 @@ describe("PlayerHost", () => {
     mpv.last.send({ event: "file-loaded" });
     await waitFor(() => messages(mpv.last).includes("OK: Ton & Untertitel"));
     expect(mpv.last.commands).toContainEqual(["sub-add", subtitle.url, "auto", "", "ger"]);
+    await player.dispose();
+  });
+
+  it("preselects tracks before loading and selects a subtitle file afterwards", async () => {
+    const player = host();
+    const subtitle = { url: "http://jf/sub.srt", title: null, lang: "ger", select: true };
+    await player.play({ url: "http://jf/a", tracks: { audio: 2, subtitle: "no" }, externalSubtitles: [subtitle] });
+    const { commands } = mpv.last;
+    const at = (name: string, arg?: string) => commands.findIndex((c) => c[0] === name && (!arg || c[1] === arg));
+    expect(commands).toContainEqual(["set_property", "aid", 2]);
+    expect(commands).toContainEqual(["set_property", "sid", "no"]);
+    expect(at("set_property", "aid")).toBeLessThan(at("loadfile"));
+    expect(at("set_property", "sid")).toBeLessThan(at("loadfile"));
+    mpv.last.send({ event: "file-loaded" });
+    await waitFor(() => mpv.last.log.includes("sub-add"));
+    expect(commands).toContainEqual(["sub-add", subtitle.url, "select", "", "ger"]);
     await player.dispose();
   });
 
@@ -579,6 +598,7 @@ class FakeJellyfin {
   readonly tokens = new Map<string, string>();
   url = "";
   segments: object[] | null = null;
+  streams: object[] = [];
 
   async start(): Promise<void> {
     const { app } = this;
@@ -608,6 +628,7 @@ class FakeJellyfin {
         SeriesPrimaryImageTag: "sp",
         RunTimeTicks: 36_000_000_000,
         MediaSources: [{ Id: `src${id}` }],
+        MediaStreams: this.streams,
         UserData: { PlaybackPositionTicks: 600_000_000 },
       };
     });
@@ -704,6 +725,33 @@ describe("daemon playback", () => {
   afterEach(async () => {
     await daemon?.stop();
     await fake.app.close();
+  });
+
+  it("passes the chosen streams to mpv, unless they were picked for another item", async () => {
+    fake.streams = [
+      { Type: "Audio", Index: 1 },
+      { Type: "Audio", Index: 2 },
+      { Type: "Subtitle", Index: 3 },
+      { Type: "Subtitle", Index: 4, IsExternal: true, Codec: "srt", Language: "ger" },
+    ];
+    await startDaemon();
+    const alice = await login("alice");
+    const start = async (extra: object) => {
+      const res = await call("POST", "/api/v1/catalog/play", { id: "jf:e1", profile: alice, ...extra });
+      expect(res.statusCode).toBe(200);
+      const set = (property: string) =>
+        mpv.last.commands.find((c) => c[0] === "set_property" && c[1] === property)?.[2];
+      return [set("aid"), set("sid")];
+    };
+
+    expect(await start({})).toEqual([1, "no"]);
+    expect(await start({ audio_track_index: 2, subtitle_track_index: 3 })).toEqual([2, 1]);
+    expect(await start({ audio_track_index: 2, media_item_id: "jf:other" })).toEqual([1, "no"]);
+    expect(await start({ subtitle_track_index: 4, media_item_id: "jf:e1" })).toEqual([1, "no"]);
+    mpv.last.send({ event: "file-loaded" });
+    await waitFor(() => mpv.last.log.includes("sub-add"));
+    const url = `${fake.url}/Videos/e1/srce1/Subtitles/4/Stream.srt`;
+    expect(mpv.last.commands).toContainEqual(["sub-add", url, "select", "", "ger"]);
   });
 
   it("plays with the chosen account, feeds state.media and reports to Jellyfin", async () => {

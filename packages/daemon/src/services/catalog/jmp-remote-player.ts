@@ -2,7 +2,7 @@ import { CatalogError } from "./catalog-service.js";
 import type { JellyfinAccountManager, JellyfinCredentials } from "./jellyfin-account-manager.js";
 import { type JellyfinClient, JellyfinError, serverOrigin } from "./jellyfin-client.js";
 import type { JellyfinPlayRequest } from "./jellyfin-provider.js";
-import { resolvePlayableItem, resumePositionTicks } from "./qp-jellyfin-player.js";
+import { resolvePlayableItem, resumePositionTicks, trackChoiceFor } from "./qp-jellyfin-player.js";
 
 /**
  * Remote play on Jellyfin Media Player (JMP) through the `/Sessions` API. An item is only ever sent to a JMP session
@@ -119,7 +119,10 @@ export class JmpRemotePlayer {
     if (superseded()) return { ok: false, reason: "superseded" };
     // The configured server may have changed while waiting.
     this.assertOrigin(request.accountId);
-    await client.playOnSession(session.id, item.Id, resumePositionTicks(request, item), owner.token, owner.deviceId);
+    const position = resumePositionTicks(request, item);
+    // JMP applies the account's defaults itself; only an explicit choice is sent.
+    const tracks = trackChoiceFor(request, item);
+    await client.playOnSession(session.id, item.Id, position, owner.token, owner.deviceId, tracks);
     this.target = { accountId: request.accountId, sessionId: session.id };
     return { ok: true, sessionId: session.id };
   }

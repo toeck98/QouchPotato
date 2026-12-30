@@ -92,7 +92,7 @@ export type BrokerFirewallStatus = Record<string, unknown>;
 /**
  * `update_apply` (PR 15): the broker copies its own `qp-updater.exe` into the protected staging directory
  * (`<dataDir>\updates\run\<guid>\`) and starts it detached (no kill-on-close job). The updater then downloads,
- * verifies (SHA256SUMS.txt + Authenticode) and installs release `version` itself – the daemon never hands over a
+ * verifies (signed SHA256SUMS.txt) and installs release `version` itself – the daemon never hands over a
  * path, URL or executable.
  */
 export interface BrokerUpdateApplyRequest {

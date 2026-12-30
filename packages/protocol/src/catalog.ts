@@ -62,6 +62,10 @@ export interface CatalogMediaStream {
   language?: string;
   title?: string;
   channels?: number;
+  /** Set only for streams that can be chosen for playback (the server's stream index, not a player track id). */
+  index?: number;
+  /** What plays without a choice, following the account's language preferences. */
+  is_default?: boolean;
 }
 
 /** `GET /api/v1/catalog/item/:id`. */
@@ -70,6 +74,8 @@ export interface CatalogItemDetail extends CatalogItem {
   directors?: string[];
   cast?: string[];
   media_streams?: CatalogMediaStream[];
+  /** The item `media_streams` belongs to, if it is not this one (the next episode of a series). */
+  media_item_id?: string;
 }
 
 export interface DashboardRow {
@@ -98,6 +104,12 @@ export interface CatalogPlayRequest {
   profile?: string;
   /** The user agreed to what `confirmation_required` asked. */
   confirm?: boolean;
+  /** `CatalogMediaStream.index` of the audio stream to play. */
+  audio_track_index?: number;
+  /** `CatalogMediaStream.index` of the subtitle stream to show, `-1`: no subtitles. */
+  subtitle_track_index?: number;
+  /** `media_item_id` of the details the indices were taken from; they are ignored if another item plays. */
+  media_item_id?: string;
 }
 
 /** Starting the item needs another Steam account to be signed in. */
@@ -179,6 +191,8 @@ export const catalogMediaStreamSchema = z.object({
   language: z.string().max(64).optional(),
   title: label.optional(),
   channels: count.optional(),
+  index: count.optional(),
+  is_default: z.boolean().optional(),
 });
 
 export const catalogItemDetailSchema = catalogItemSchema.extend({
@@ -186,6 +200,7 @@ export const catalogItemDetailSchema = catalogItemSchema.extend({
   directors: z.array(label).max(100).optional(),
   cast: z.array(label).max(500).optional(),
   media_streams: z.array(catalogMediaStreamSchema).max(200).optional(),
+  media_item_id: itemId.optional(),
 });
 
 export const dashboardRowSchema = z.object({
@@ -210,6 +225,9 @@ export const catalogPlayRequestSchema = z
     resume: z.boolean().optional(),
     profile: catalogProfileIdSchema.optional(),
     confirm: z.boolean().optional(),
+    audio_track_index: count.optional(),
+    subtitle_track_index: z.number().int().min(-1).optional(),
+    media_item_id: itemId.optional(),
   })
   .strict();
 

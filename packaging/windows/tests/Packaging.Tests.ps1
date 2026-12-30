@@ -132,6 +132,18 @@ It 'upgrades keep mode and data dir (self-update): previous install.json data_di
     }
 }
 
+It 'shortcuts: start menu on, desktop icon off, both open the launcher with the logo' {
+    Assert-True ($iss -match '(?m)^Name: "startmenu";(?!.*unchecked).*$') 'start menu task must be checked by default'
+    Assert-True ($iss -match '(?m)^Name: "desktopicon";.*Flags: unchecked') 'desktop task must be unchecked by default'
+    foreach ($target in @('{autoprograms}', '{autodesktop}')) {
+        $line = @($issLines | Where-Object { $_.StartsWith('Name: "' + $target + '\', [StringComparison]::Ordinal) })
+        Assert-True ($line.Count -eq 1) ('one shortcut in ' + $target)
+        Assert-True ($line[0].Contains('main.js"" open"')) ($target + ': must run the open command')
+        Assert-True ($line[0].Contains('IconFilename: "{app}\qouchpotato.ico"')) ($target + ': icon missing')
+    }
+    Assert-True (Test-Path -LiteralPath (Join-Path $WinDir 'qouchpotato.ico') -PathType Leaf) 'qouchpotato.ico missing'
+}
+
 Write-Host '== PowerShell sources'
 $psFiles = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'packaging') -Recurse -File -Filter '*.ps1')
 It ('all {0} packaging scripts parse' -f $psFiles.Count) {

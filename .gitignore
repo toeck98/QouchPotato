@@ -5,6 +5,8 @@ build/
 .env.*
 *.local
 *.log
+# Private release signing keys (scripts/gen-release-signing-key.mjs) never belong into the repository.
+*.key.pem
 .DS_Store
 Thumbs.db
 coverage/

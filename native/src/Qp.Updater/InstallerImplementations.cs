@@ -92,12 +92,32 @@ public sealed class FileUpdateStateFiles : IUpdateStateFiles
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temp, target, overwrite: true);
+            Replace(temp, target);
         }
         catch
         {
             ReleaseDownloader.TryDeleteFile(temp);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Replacing a file can fail on Windows while a reader has it open. The daemon polls <c>status.json</c> and only
+    /// shuts down when it sees <c>waiting_for_exit</c>, so that write must not get lost to such a collision.
+    /// </summary>
+    private static void Replace(string source, string target)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(source, target, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (attempt < 20 && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(50);
+            }
         }
     }
 }
