@@ -10,6 +10,7 @@ import {
 } from "@qouchpotato/ui-core";
 import { thumbHashToAverageRGBA, thumbHashToDataURL } from "thumbhash";
 import { Clock } from "./Clock";
+import { GeoMap } from "./GeoMap";
 import { Cover } from "./MiniPlayer";
 import { fillsScreen, isPortrait, type SlideFrame, Slideshow } from "./slideshow";
 
@@ -46,14 +47,18 @@ async function loadImage(url: string): Promise<void> {
 /** The daemon sends the wall-clock time of the place, written as UTC. */
 const DATE = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
+export const placeOf = (slide: PhotoSlide): string => [slide.city, slide.country].filter(Boolean).join(", ");
+
+export const photoDate = (takenAt: string): string => DATE.format(new Date(takenAt));
+
 export function captionOf(slide: PhotoSlide, show: AmbientSettings["overlays"], year = new Date().getFullYear()) {
-  const place = [slide.city, slide.country].filter(Boolean).join(", ");
+  const place = placeOf(slide);
   const ago = slide.memory_year === null ? 0 : year - slide.memory_year;
   return [
     ago > 0 && show.taken_at ? `Heute vor ${ago === 1 ? "einem Jahr" : `${ago} Jahren`}` : null,
     show.album ? slide.album : null,
     show.location ? place : null,
-    show.taken_at && slide.taken_at ? DATE.format(new Date(slide.taken_at)) : null,
+    show.taken_at && slide.taken_at ? photoDate(slide.taken_at) : null,
   ].filter((line): line is string => Boolean(line));
 }
 
@@ -139,7 +144,13 @@ export const AmbientScreen = memo(function AmbientScreen({ client, settings, mus
 
   const current = frames.at(-1);
   const [slide] = current?.slides ?? [];
-  const caption = slide && current?.slides.length === 1 ? captionOf(slide, overlays) : [];
+  const single = current?.slides.length === 1 ? slide : undefined;
+  const pin =
+    overlays.map && single && typeof single.latitude === "number" && typeof single.longitude === "number"
+      ? { latitude: single.latitude, longitude: single.longitude, label: overlays.location ? placeOf(single) : "" }
+      : null;
+  // With the map the place stands below it instead of in the caption.
+  const caption = single ? captionOf(single, pin ? { ...overlays, location: false } : overlays) : [];
   // Without photos the clock is alone and has the whole screen to move.
   const place = useWander(current ? 1.5 : 30);
   const time = overlays.clock || !current;
@@ -171,6 +182,12 @@ export const AmbientScreen = memo(function AmbientScreen({ client, settings, mus
         className={`qp-ambient-text absolute inset-0 flex justify-between gap-[4rem] p-[4rem] ${current ? "items-end" : "items-center justify-center"}`}
         style={{ transform: place }}
       >
+        {pin && (
+          // Wanders with the text and follows the pixel shift of the display settings.
+          <div className="qp-hud absolute right-[4rem] top-[4rem]">
+            <GeoMap {...pin} />
+          </div>
+        )}
         <div className={current ? "" : "text-center opacity-60"}>
           {time && <Clock className="text-[6.4rem] font-light leading-none tabular-nums" />}
           {overlays.date && <div className="mt-[0.8rem] text-[1.9rem]">{TODAY.format(new Date())}</div>}

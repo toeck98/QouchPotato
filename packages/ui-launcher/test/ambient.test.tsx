@@ -10,7 +10,15 @@ import { makeSlide } from "./support/photos";
 
 /** Example of https://evanw.github.io/thumbhash/ */
 const HASH = "1QcSHQRnh493V4dIh4eXh1h4kJUI";
-const OVERLAYS = { clock: true, date: false, location: true, taken_at: true, album: true, now_playing: true };
+const OVERLAYS = {
+  clock: true,
+  date: false,
+  location: true,
+  taken_at: true,
+  album: true,
+  now_playing: true,
+  map: true,
+};
 const AMBIENT: AmbientSettings = {
   enabled: true,
   idle_start_minutes: 10,
@@ -159,6 +167,45 @@ describe("Launcher App: screensaver", () => {
     await push(saver(true));
     expect(await screen.findByTestId("ambient-photo")).toHaveClass("object-contain");
     expect(screen.getByTestId("ambient-blur")).toHaveAttribute("src", expect.stringMatching(/^data:image\/png/));
+  });
+
+  const DRESDEN = { city: "Dresden", country: "Deutschland", latitude: 51.05, longitude: 13.74 };
+
+  it("shows where the photo was taken on a map, with the place below it", async () => {
+    slides = [makeSlide("a", { album: "Urlaub", ...DRESDEN })];
+    await renderLive();
+    await push(saver(true));
+    const map = await screen.findByTestId("ambient-map");
+    expect(map).toHaveTextContent("Dresden, Deutschland");
+    const pin = screen.getByTestId("ambient-pin");
+    expect(Number(pin.getAttribute("cx"))).toBeCloseTo(193.74);
+    expect(Number(pin.getAttribute("cy"))).toBeCloseTo(38.95);
+    // The place is not named twice.
+    expect(screen.getByTestId("ambient-caption")).toHaveTextContent("Urlaub");
+    expect(screen.getByTestId("ambient-caption")).not.toHaveTextContent("Dresden");
+    // Follows the pixel shift of the display settings.
+    expect(map.parentElement).toHaveClass("qp-hud");
+  });
+
+  it.each([
+    ["a photo without a position", { ...DRESDEN, latitude: null, longitude: null }, OVERLAYS],
+    ["the map switched off", DRESDEN, { ...OVERLAYS, map: false }],
+  ])("shows no map for %s", async (_name, patch, overlays) => {
+    slides = [makeSlide("a", patch)];
+    const routes = installCatalogRoutes(fakes);
+    routes.settings = { ...routes.settings, ambient: { ...AMBIENT, overlays } };
+    routes.sections = { home: [makeRow("latest", [makeItem("1")])] };
+    const base = fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/api/v1/photos/playlist")
+        ? new Response(JSON.stringify({ ok: true, slides, cursor: null, total: 1 }))
+        : base(input, init),
+    );
+    await renderLive();
+    await push(saver(true));
+    await screen.findByTestId("ambient-photo");
+    expect(screen.queryByTestId("ambient-map")).toBeNull();
+    expect(screen.getByTestId("ambient-caption")).toHaveTextContent("Dresden, Deutschland");
   });
 
   it("ends with the first key, which does nothing else", async () => {

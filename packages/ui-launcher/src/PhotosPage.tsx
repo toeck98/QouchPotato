@@ -1,18 +1,20 @@
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { Image } from "lucide-react";
+import { Image, LayoutGrid } from "lucide-react";
 import { type DaemonClient, photoStatusLabel, useImmich } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
 import { PhotoAlbums } from "./PhotoAlbums";
 import type { SettingsTab } from "./SettingsPage";
 import { StartAmbientButton } from "./StartAmbientButton";
 
-/** „Fotos“ section: starts the slideshow and chooses its albums. */
+/** „Fotos“ section: starts the slideshow, opens the gallery and chooses the albums of the slideshow. */
 export function PhotosPage({
   client,
   onOpenSettings,
+  onOpenGallery,
 }: {
   client: DaemonClient;
   onOpenSettings: (tab: SettingsTab) => void;
+  onOpenGallery: () => void;
 }) {
   const { status, albums, error, toggleAlbum } = useImmich(client);
   const { ref, focusKey } = useFocusable<object, HTMLElement>({ focusKey: "PAGE" });
@@ -30,6 +32,15 @@ export function PhotosPage({
             </p>
           </div>
           <StartAmbientButton client={client} focusKey="PHOTOS_START" label="Diashow starten" />
+          {connected && (
+            <Focusable
+              focusKey="PHOTOS_GALLERY"
+              onPress={onOpenGallery}
+              className="flex items-center gap-[0.6rem] rounded-[1rem] bg-white/10 px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold"
+            >
+              <LayoutGrid className="h-[1.5rem] w-[1.5rem]" aria-hidden="true" /> Galerie
+            </Focusable>
+          )}
           <Focusable
             focusKey="PHOTOS_SETTINGS"
             onPress={() => onOpenSettings(connected ? "ambient" : "photos")}

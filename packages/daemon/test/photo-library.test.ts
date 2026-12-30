@@ -6,6 +6,7 @@ import {
   immichStatusResponseSchema,
   type PhotoOrder,
   photoAlbumsResponseSchema,
+  photoGalleryResponseSchema,
   photoPlaylistResponseSchema,
 } from "@qouchpotato/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -264,6 +265,84 @@ describe("PhotoLibrary", () => {
     expect(slides[2]).toMatchObject({ thumbhash: null, taken_at: null, city: null });
   });
 
+  it("knows where a photo was taken, if it says so", async () => {
+    const exif = (latitude: unknown, longitude: unknown) => ({ exifInfo: { latitude, longitude } });
+    immich.albums.get(HOLIDAY)!.assets = [
+      asset(1, exif(51.05, 13.74)),
+      asset(2, exif(-33.9, -70.6)),
+      asset(3, exif(0, 0)),
+      asset(4, exif(91, 13)),
+      asset(5, exif("51.05", "13.74")),
+      asset(6, exif(51.05, null)),
+    ];
+    await connect([HOLIDAY]);
+    const found = new Map(page().slides.map((s) => [Number(s.id.slice(-12)), [s.latitude, s.longitude]]));
+    expect([1, 2, 3, 4, 5, 6].map((n) => found.get(n))).toEqual([
+      [51.05, 13.74],
+      [-33.9, -70.6],
+      ...Array.from({ length: 4 }, () => [null, null]),
+    ]);
+  });
+
+  describe("gallery", () => {
+    const gallery = (offset = 0, n = 40, album?: string) => library.gallery({ album, offset, n });
+
+    it("pages through all photos of the slideshow, newest first", async () => {
+      await connect();
+      const first = await gallery(0, 4);
+      const rest = await gallery(4, 4);
+      expect([first.total, first.offset, rest.offset]).toEqual([6, 0, 4]);
+      expect([ids(first.photos), ids(rest.photos)]).toEqual([
+        [6, 5, 4, 3],
+        [2, 1],
+      ]);
+      expect(first.photos[0]?.thumb_url).toContain(`${uuid(6)}.s`);
+      expect((await gallery(6)).photos).toEqual([]);
+    });
+
+    it("reads an album once for all pages, also one that is not in the slideshow", async () => {
+      await connect([FAMILY]);
+      immich.requests.length = 0;
+      const [first, second] = await Promise.all([gallery(0, 2, HOLIDAY), gallery(2, 2, HOLIDAY)]);
+      expect(first.total).toBe(5);
+      expect([ids(first.photos), ids(second.photos)]).toEqual([
+        [5, 4],
+        [3, 2],
+      ]);
+      expect(first.photos[0]).toMatchObject({ album: "Urlaub", memory_year: null });
+      // Three pages of two, once.
+      expect(immich.count("/search/metadata")).toBe(3);
+      await gallery(4, 2, HOLIDAY);
+      expect(immich.count("/search/metadata")).toBe(3);
+      expect(library.status().photos).toBe(2);
+    });
+
+    it("serves the images of an opened album until it makes room for others", async () => {
+      const get = (ref: string) => proxy.get("immich", ref);
+      const others = [911, 912, 913].map(uuid);
+      for (const [i, id] of others.entries()) immich.albums.set(id, { name: `A${i}`, assets: [asset(20 + i)] });
+      await connect([FAMILY]);
+      await expect(get(uuid(1))).rejects.toMatchObject({ code: "not_found" });
+      await gallery(0, 40, HOLIDAY);
+      expect((await get(uuid(1))).body).toEqual(JPEG);
+      expect((await get(`${uuid(1)}.s`)).body).toEqual(JPEG);
+      expect(immich.requests.at(-1)?.path).toContain("size=thumbnail");
+      for (const id of others) await gallery(0, 40, id);
+      // Not even from the cache.
+      await expect(get(uuid(1))).rejects.toMatchObject({ code: "not_found" });
+    });
+
+    it("forgets opened albums when disconnected, and refuses unknown ones", async () => {
+      await connect([FAMILY]);
+      await expect(gallery(0, 40, uuid(999))).rejects.toMatchObject({ code: "not_found" });
+      await gallery(0, 40, HOLIDAY);
+      await library.disconnect();
+      await expect(proxy.get("immich", uuid(1))).rejects.toThrow();
+      expect(await gallery()).toEqual({ photos: [], offset: 0, total: 0 });
+      await expect(gallery(0, 40, HOLIDAY)).rejects.toMatchObject({ code: "not_configured" });
+    });
+  });
+
   it("shows no photo twice within a round, in a new order every round", async () => {
     immich.albums.get(HOLIDAY)!.assets = Array.from({ length: 40 }, (_, i) => asset(i + 1));
     await connect([HOLIDAY]);
@@ -407,6 +486,11 @@ describe("PhotoLibrary", () => {
         expect([image.statusCode, image.headers["content-type"]]).toEqual([200, "image/jpeg"]);
       }
       expect((await call("GET", "/api/v1/photos/playlist?cursor=../x")).status).toBe(400);
+      const grid = await call("GET", `/api/v1/photos/gallery?album=${HOLIDAY}&offset=2&n=2`);
+      expect(photoGalleryResponseSchema.parse(grid.body)).toMatchObject({ total: 5, offset: 2 });
+      for (const query of ["album=../x", "n=101", "offset=-1"]) {
+        expect((await call("GET", `/api/v1/photos/gallery?${query}`)).status).toBe(400);
+      }
       expect((await call("DELETE", "/api/v1/immich/connect")).body.immich.state).toBe("off");
     });
 
@@ -423,6 +507,7 @@ describe("PhotoLibrary", () => {
       expect(await status("POST", "/api/v1/immich/connect")).toBe(403);
       expect(await status("DELETE", "/api/v1/immich/connect")).toBe(403);
       expect(await status("GET", "/api/v1/photos/playlist")).toBe(403);
+      expect(await status("GET", "/api/v1/photos/gallery")).toBe(403);
     });
 
     it("answers 503 without Immich support", async () => {

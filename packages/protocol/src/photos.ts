@@ -69,6 +69,9 @@ export const photoSlideSchema = z.object({
   taken_at: z.string().nullable(),
   city: z.string().nullable(),
   country: z.string().nullable(),
+  /** Where the photo was taken (WGS 84); both `null` without a position. */
+  latitude: z.number().min(-90).max(90).nullable(),
+  longitude: z.number().min(-180).max(180).nullable(),
   album: z.string().nullable(),
   /** Year of an "on this day" memory. */
   memory_year: z.number().int().nullable(),
@@ -92,3 +95,29 @@ export const photoPlaylistResponseSchema = z.object({
   total: z.number().int().min(0),
 });
 export type PhotoPlaylistResponse = z.output<typeof photoPlaylistResponseSchema>;
+
+export const PHOTO_GALLERY_PAGE = 40;
+export const PHOTO_GALLERY_MAX_PAGE = 100;
+
+/** Query of `GET /api/v1/photos/gallery`: without `album` every photo of the slideshow, newest first. */
+export const photoGalleryQuerySchema = z.object({
+  album: z
+    .string()
+    .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+    .optional(),
+  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+  n: z.coerce.number().int().min(1).max(PHOTO_GALLERY_MAX_PAGE).default(PHOTO_GALLERY_PAGE),
+});
+export type PhotoGalleryQuery = z.output<typeof photoGalleryQuerySchema>;
+export const galleryPhotoSchema = photoSlideSchema.extend({
+  /** Small version for the grid; signed and relative like `url`. */
+  thumb_url: z.string().min(1),
+});
+export type GalleryPhoto = z.output<typeof galleryPhotoSchema>;
+export const photoGalleryResponseSchema = z.object({
+  ok: z.literal(true),
+  photos: z.array(galleryPhotoSchema),
+  offset: z.number().int().min(0),
+  total: z.number().int().min(0),
+});
+export type PhotoGalleryResponse = z.output<typeof photoGalleryResponseSchema>;

@@ -10,6 +10,8 @@ export function makeSlide(id: string, patch: Partial<PhotoSlide> = {}): PhotoSli
     taken_at: null,
     city: null,
     country: null,
+    latitude: null,
+    longitude: null,
     album: null,
     memory_year: null,
     ...patch,
