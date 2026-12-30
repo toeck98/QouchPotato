@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.15](https://github.com/toeck98/QouchPotato/compare/v0.2.14...v0.2.15) (2026-12-30)
+
+
+### Features
+
+* add the potato-on-the-sofa logo and start menu and desktop shortcuts ([#124](https://github.com/toeck98/QouchPotato/issues/124)) ([a8f622e](https://github.com/toeck98/QouchPotato/commit/a8f622ea536ea183c80ec03e5a3fd158cc507598))
+* choose Jellyfin audio and subtitle tracks before playing ([#127](https://github.com/toeck98/QouchPotato/issues/127)) ([9ab12ed](https://github.com/toeck98/QouchPotato/commit/9ab12ed0e307f6ee09529ccc910ea91b5a11778c))
+* hold BACK to leave an app, and say that Dolby Vision is output as HDR10 ([#129](https://github.com/toeck98/QouchPotato/issues/129)) ([7435401](https://github.com/toeck98/QouchPotato/commit/74354019bf51dc47525693409850eaeb88858a20))
+* install Steam, Hyperion and Pear Desktop from the getting-started guide ([#128](https://github.com/toeck98/QouchPotato/issues/128)) ([a2530bf](https://github.com/toeck98/QouchPotato/commit/a2530bf21220db7636d1f26d810cce83c5b293c4))
+* show Jellyfin profile pictures ([#126](https://github.com/toeck98/QouchPotato/issues/126)) ([7cc0d4d](https://github.com/toeck98/QouchPotato/commit/7cc0d4d4d15bfee45caa93b188dac69757f88470))
+* **trailers:** download trailers much faster and show what they wait for ([#125](https://github.com/toeck98/QouchPotato/issues/125)) ([f863e18](https://github.com/toeck98/QouchPotato/commit/f863e18c05f6728848b0ffd18e557c5a8ec85252))
+* verify releases with an ECDSA P-256 signature and keep the daemon up until verified ([#123](https://github.com/toeck98/QouchPotato/issues/123)) ([9c6b29f](https://github.com/toeck98/QouchPotato/commit/9c6b29fc40f228cb2160c5a53a5879e602752e9e))
+
+
+### Bug Fixes
+
+* finish the setup guide with the remote, leave mpv and YouTube cleanly ([#122](https://github.com/toeck98/QouchPotato/issues/122)) ([f6eb843](https://github.com/toeck98/QouchPotato/commit/f6eb843ae72e2f55cfd1330233be05ac83ff9862))
+
 ## [0.2.14](https://github.com/toeck98/QouchPotato/compare/v0.2.13...v0.2.14) (2026-12-29)
 
 
