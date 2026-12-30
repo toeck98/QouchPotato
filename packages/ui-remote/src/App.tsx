@@ -295,8 +295,11 @@ function RemoteApp({
     <div className="mx-auto flex min-h-screen max-w-md flex-col gap-4 px-4 pb-10 pt-4">
       {/* Header */}
       <header className="flex items-center justify-between">
-        <div className="text-xl font-black tracking-tight">
-          Qouch<span className="text-indigo-400">Potato</span>
+        <div className="flex items-center gap-2 text-xl font-black tracking-tight">
+          <img alt="" src={`${import.meta.env.BASE_URL}icon.svg`} className="h-8 w-8 shrink-0" />
+          <span>
+            Qouch<span className="text-indigo-400">Potato</span>
+          </span>
         </div>
         <span
           className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${connected ? "bg-emerald-500/20 text-emerald-200 ring-emerald-400/40" : "bg-amber-500/20 text-amber-200 ring-amber-400/40"}`}
