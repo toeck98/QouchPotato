@@ -183,3 +183,60 @@ describe("SettingsPage: Jellyfin", () => {
     }
   });
 });
+
+describe("SettingsPage: trailer queue and images", () => {
+  const item = { season: null, provider: "jellyfin", priority: 1, wait: null, until: null, error: null };
+
+  function install() {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    const trailers = { enabled: true, start_muted: true, cinema_idle_s: 0, max_cache_gb: 50 };
+    routes.settings = { ...routes.settings, trailers } as typeof routes.settings;
+    const base = globalThis.fetch;
+    const daemon = {
+      queue: {
+        ok: true,
+        enabled: true,
+        counts: { running: 1, queued: 0, waiting: 0, failed: 1 },
+        items: [
+          { ...item, id: "jf:1", title: "Dark", season: 2, source: "youtube", status: "running" },
+          { ...item, id: "jf:2", title: "Lost", source: null, status: "failed", error: "NOT_FOUND" },
+        ],
+      },
+      reload: { status: 200, body: { ok: true, removed: 7 } as object },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        const json = (body: unknown, status = 200) =>
+          new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+        if (path === "/api/v1/trailers/queue") return json(daemon.queue);
+        if (path === "/api/v1/images/reload") return json(daemon.reload.body, daemon.reload.status);
+        return base(input, init);
+      }),
+    );
+    return daemon;
+  }
+
+  it("shows the queue and reads it again on request", async () => {
+    const daemon = install();
+    await renderPage("trailers");
+    const queue = within(screen.getByRole("region", { name: "Warteschlange" }));
+    expect(queue.getByText("Dark (Staffel 2)")).toBeInTheDocument();
+    expect(queue.getByText("YouTube")).toBeInTheDocument();
+    expect(queue.getByText("Jellyfin · kein Trailer gefunden")).toBeInTheDocument();
+    daemon.queue = { ...daemon.queue, counts: { running: 0, queued: 0, waiting: 0, failed: 0 }, items: [] };
+    await press("Aktualisieren");
+    expect(queue.getByText("Die Warteschlange ist leer.")).toBeInTheDocument();
+  });
+
+  it("reloads the images and says how it went", async () => {
+    const daemon = install();
+    await renderPage("trailers");
+    await press("Hintergrundbilder nachladen");
+    expect(screen.getByText(/7 Bilder aus dem Zwischenspeicher entfernt/)).toBeInTheDocument();
+    daemon.reload = { status: 500, body: { error: "internal", message: "kaputt" } };
+    await press("Hintergrundbilder nachladen");
+    expect(screen.getByText(/^Fehlgeschlagen: /)).toBeInTheDocument();
+  });
+});

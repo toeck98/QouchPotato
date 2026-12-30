@@ -79,6 +79,62 @@ export const TRAILER_SYNC_ACTIONS = ["refresh", "pause", "resume", "clear"] as c
 export type TrailerSyncAction = (typeof TRAILER_SYNC_ACTIONS)[number];
 export const trailerSyncRequestSchema = z.object({ action: z.enum(TRAILER_SYNC_ACTIONS) }).strict();
 
+/** `GET /api/v1/trailers/queue`: what is still to be loaded. Read on demand, not part of the state. */
+export const TRAILER_QUEUE_LIMIT = 50;
+export const TRAILER_QUEUE_STATUSES = ["running", "queued", "waiting", "failed"] as const;
+export type TrailerQueueStatus = (typeof TRAILER_QUEUE_STATUSES)[number];
+
+export const TRAILER_QUEUE_WAITS = [
+  "paused",
+  "vpn",
+  "tools",
+  "retry",
+  "later",
+  "source_blocked",
+  "hourly_limit",
+  "daily_limit",
+  "network",
+  "idle_only",
+] as const;
+export type TrailerQueueWait = (typeof TRAILER_QUEUE_WAITS)[number];
+
+export const trailerQueueItemSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  /** Season of a show, if the trailer is for a later one. */
+  season: z.number().int().nullable(),
+  provider: z.enum(["jellyfin", "steam"]),
+  /** Source that is loaded from; `null`: still looking for one, or none. */
+  source: z.enum(["jellyfin", "steam", "youtube"]).nullable(),
+  status: z.enum(TRAILER_QUEUE_STATUSES),
+  /** 0 = the card looked at, 4 = stock for the future. */
+  priority: z.number().int().min(0).max(4),
+  wait: z.enum(TRAILER_QUEUE_WAITS).nullable(),
+  /** ISO time the wait ends, if known. */
+  until: z.string().nullable(),
+  /** Code of the last failure; `NOT_FOUND`: there is no trailer. */
+  error: z.string().nullable(),
+});
+export type TrailerQueueItem = z.output<typeof trailerQueueItemSchema>;
+
+export const trailerQueueResponseSchema = z.object({
+  ok: z.literal(true),
+  enabled: z.boolean(),
+  /** All of them, also those beyond the limit of `items`. */
+  counts: z.object({
+    running: z.number().int(),
+    queued: z.number().int(),
+    waiting: z.number().int(),
+    failed: z.number().int(),
+  }),
+  items: z.array(trailerQueueItemSchema).max(TRAILER_QUEUE_LIMIT),
+});
+export type TrailerQueueResponse = z.output<typeof trailerQueueResponseSchema>;
+
+/** `POST /api/v1/images/reload`: empties the image cache and renews the catalog. */
+export const imageReloadResponseSchema = z.object({ ok: z.literal(true), removed: z.number().int().min(0) });
+export type ImageReloadResponse = z.output<typeof imageReloadResponseSchema>;
+
 /** `EVENT.name`: trailers a client asked for are ready now. */
 export const TRAILER_READY_EVENT = "trailer_ready";
 export const trailerReadyPayloadSchema = z.object({ item_ids: z.array(itemId) });

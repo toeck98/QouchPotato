@@ -30,6 +30,8 @@ import {
   trailerOverrideRequestSchema,
   type TrailerSyncAction,
   trailerSyncRequestSchema,
+  type TrailerQueueResponse,
+  type ImageReloadResponse,
   trailerPreviewRequestSchema,
   catalogProfileIdSchema,
   CLIENT_CONTROL_MESSAGE_TYPES,
@@ -272,6 +274,7 @@ export interface ApiTrailers {
   /** `video` undefined = choose automatically; `null`: the card cannot have a trailer. */
   override(itemId: string, video: string | null | undefined): Promise<Omit<TrailerItemResponse, "ok"> | null>;
   sync(action: TrailerSyncAction): Promise<void>;
+  queue(): Omit<TrailerQueueResponse, "ok">;
   /** YouTube may be used. */
   youtube: boolean;
   /** Returns the unsubscribe function. */
@@ -2015,6 +2018,13 @@ export class DaemonApiServer {
 
     this.registerPairingRoutes(app, limited);
     this.registerImageRoute(app, limited);
+    // Artwork that does not load: forget the cached images and hand out new addresses.
+    app.post("/api/v1/images/reload", limited("settings"), async (req): Promise<ImageReloadResponse> => {
+      requireEmptyBody(req.body);
+      const removed = await this.imageProxy.clearCache();
+      this.catalog.reloadImages();
+      return { ok: true, removed };
+    });
     this.registerTrailerRoutes(app, limited);
     this.registerPhotoRoutes(app, limited);
     this.registerMusicRoutes(app, limited);
@@ -2279,6 +2289,13 @@ export class DaemonApiServer {
       const item = await service.override(item_id, id);
       if (!item) throw new ApiError(404, "not_found", "Für diesen Eintrag gibt es keine Trailer.");
       return { ok: true, ...item };
+    });
+
+    app.get("/api/v1/trailers/queue", async (): Promise<TrailerQueueResponse> => {
+      if (!trailers) {
+        return { ok: true, enabled: false, counts: { running: 0, queued: 0, waiting: 0, failed: 0 }, items: [] };
+      }
+      return { ok: true, ...trailers.queue() };
     });
 
     app.post("/api/v1/trailers/sync", limited("settings"), async (req) => {

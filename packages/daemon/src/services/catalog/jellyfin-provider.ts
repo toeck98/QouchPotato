@@ -151,12 +151,20 @@ export class JellyfinProvider implements CatalogProvider {
   /** Random recommendations are kept for a while, so a refresh does not reshuffle the dashboard. */
   private readonly recommendations = new Map<string, { items: JellyfinItem[]; expiresAt: number }>();
   private readonly now: () => number;
+  /** Part of every image address after a reload: the browser must not answer from its own cache. */
+  private imageVersion: string | null = null;
 
   constructor(private readonly options: JellyfinProviderOptions) {
     this.now = options.now ?? Date.now;
     options.accounts.on("content_changed", (_accountId, kind) => {
       if (kind !== "user_data") this.recommendations.clear();
     });
+  }
+
+  resetImages(): void {
+    // Kept recommendations still carry the old image tags.
+    this.recommendations.clear();
+    this.imageVersion = this.now().toString(36);
   }
 
   async rows({ section, profileId }: CatalogProviderContext): Promise<DashboardRow[]> {
@@ -513,8 +521,9 @@ export class JellyfinProvider implements CatalogProvider {
     const now = signer.nowSec();
     const ttl = (Math.floor(now / IMAGE_URL_BUCKET_S) + 2) * IMAGE_URL_BUCKET_S - now;
     const blurhash = hashes.ImageBlurHashes?.[type]?.[tag];
+    const version = this.imageVersion ? `&v=${this.imageVersion}` : "";
     return {
-      url: signer.buildSignedPath("img", JELLYFIN_IMAGE_PROVIDER, ref, ttl),
+      url: `${signer.buildSignedPath("img", JELLYFIN_IMAGE_PROVIDER, ref, ttl)}${version}`,
       ...(blurhash && blurhash.length <= 256 ? { blurhash } : {}),
     };
   }

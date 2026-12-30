@@ -5,6 +5,7 @@ import {
   controlTrailers,
   type DaemonClient,
   daemonErrorMessage,
+  reloadImages,
   type Settings,
   type TrailerSyncState,
   trailerProblem,
@@ -18,10 +19,12 @@ import { NAV_ITEMS } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { AmbientSettingsPanel } from "./AmbientSettingsPanel";
 import { BackgroundSettings } from "./BackgroundSettings";
+import { backdropLoader } from "./imageLoader";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
+import { TrailerQueue } from "./TrailerQueue";
 import { TwitchSettings } from "./TwitchSettings";
 import { SystemContent } from "./SystemPage";
 
@@ -168,6 +171,37 @@ function TrailerDownloads({ client, state }: { client: DaemonClient; state: Trai
   );
 }
 
+/** For artwork that does not show up, mostly backdrops of shows. */
+function ImageReload({ client }: { client: DaemonClient }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const reload = (): void => {
+    setBusy(true);
+    setResult("Wird nachgeladen …");
+    reloadImages(client)
+      .then(
+        ({ removed }) => {
+          backdropLoader.reset();
+          setResult(`Erledigt: ${removed} Bilder aus dem Zwischenspeicher entfernt, sie werden neu geladen.`);
+        },
+        (e: unknown) => setResult(`Fehlgeschlagen: ${daemonErrorMessage(e)}`),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <SettingRow title="Bilder" description={result ?? "Falls Hintergrundbilder von Serien oder Filmen fehlen."}>
+      <Focusable
+        focusKey="SET_IMAGES_RELOAD"
+        onPress={reload}
+        disabled={busy}
+        className="rounded-[1rem] bg-white/10 px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold"
+      >
+        Hintergrundbilder nachladen
+      </Focusable>
+    </SettingRow>
+  );
+}
+
 function TrailerSettings({
   client,
   store,
@@ -290,6 +324,8 @@ function TrailerSettings({
           </SettingRow>
         </>
       )}
+      <ImageReload client={client} />
+      {trailers.enabled && <TrailerQueue client={client} />}
     </>
   );
 }

@@ -612,6 +612,19 @@ describe("catalog", () => {
 });
 
 describe("image proxy", () => {
+  it("hands out new image addresses after a reload, which still work", async () => {
+    await startDaemon();
+    const ids = await loginAll();
+    const backdrop = async () => row(await section("home", ids.alice), "latest")[0]?.images.backdrop?.url as string;
+    const before = await backdrop();
+    const reload = await call("POST", "/api/v1/images/reload");
+    expect(reload.statusCode).toBe(200);
+    const after = await backdrop();
+    expect(after).not.toBe(before);
+    expect(after).toContain("&v=");
+    expect((await daemon.api.app.inject({ method: "GET", url: after })).statusCode).toBe(200);
+  });
+
   it("adds the token server side and shares one cache entry between accounts", async () => {
     await startDaemon();
     const ids = await loginAll();

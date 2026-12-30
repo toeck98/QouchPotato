@@ -196,3 +196,24 @@ describe("BackdropStage", () => {
     expect(container.querySelector(".qp-ken-burns")).not.toBeNull();
   });
 });
+
+describe("ImageLoader after a reload", () => {
+  it("requests failed and forgotten pictures again", async () => {
+    const loader = newLoader(false);
+    const failed = loader.load("/broken");
+    failed.catch(() => undefined);
+    await settle();
+    FakeImage.of("/broken").onerror?.();
+    await expect(failed).rejects.toBeInstanceOf(ImageLoadError);
+    const good = loader.load("/good");
+    await settle();
+    FakeImage.of("/good").onload?.();
+    await good;
+    loader.reset();
+    expect(loader.has("/good")).toBe(false);
+    void loader.load("/good");
+    loader.load("/broken").catch(() => undefined);
+    await settle();
+    expect(requested()).toEqual(["/broken", "/good", "/good", "/broken"]);
+  });
+});

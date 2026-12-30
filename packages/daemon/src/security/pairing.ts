@@ -176,6 +176,8 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "GET /api/v1/trailers/item/:id": "trailers",
   "POST /api/v1/trailers/override": "trailers",
   "POST /api/v1/trailers/sync": "trailers",
+  "GET /api/v1/trailers/queue": "trailers",
+  "POST /api/v1/images/reload": "settings.write",
   "GET /api/v1/immich/status": "photos",
   "GET /api/v1/immich/albums": "photos",
   "POST /api/v1/immich/selection": "photos",

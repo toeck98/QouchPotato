@@ -7,6 +7,7 @@ import {
   type CatalogResponse,
   type CatalogSection,
   type DashboardRow,
+  type ImageReloadResponse,
 } from "@qouchpotato/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DaemonClient } from "./client.js";
@@ -75,6 +76,11 @@ export async function fetchCatalogSection(options: FetchCatalogSectionOptions): 
     return { notModified: false, data: emptySection(section, profile), etag: null };
   }
   return { notModified: false, data: body as unknown as CatalogResponse, etag: res.headers.get("ETag") };
+}
+
+/** Empties the daemon's image cache; the catalog follows with `catalog_invalidated`. */
+export function reloadImages(client: CatalogApi): Promise<ImageReloadResponse> {
+  return client.http.post<ImageReloadResponse>("/api/v1/images/reload");
 }
 
 export interface FetchCatalogDetailOptions {
