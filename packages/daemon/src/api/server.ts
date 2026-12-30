@@ -1753,12 +1753,8 @@ export class DaemonApiServer {
       const routeUrl = req.routeOptions.url;
       if (!this.isProtectedApiRequest(routeUrl, req.url)) return;
       if (req.method === "POST" && routeUrl === PAIRING_COMPLETE_PATH) return;
-      // Checked here, before any body is read.
-      if (req.method === "POST" && Object.values<string>(YOUTUBE_BRIDGE_ROUTES).includes(routeUrl ?? "")) {
-        const token = firstHeader(req.headers[YOUTUBE_BRIDGE_TOKEN_HEADER]);
-        if (this.isLoopback(req) && this.deps.youtubeBridge?.authorize(token) === true) return;
-        return reply.code(401).send({ ok: false, error: "unauthorized", message: "Only for the YouTube extension" });
-      }
+      // Handled by the route's own rate-limited onRequest hook (before any body is read).
+      if (req.method === "POST" && Object.values<string>(YOUTUBE_BRIDGE_ROUTES).includes(routeUrl ?? "")) return;
       const auth = this.authenticate(extractRequestToken(req.headers));
       if (!auth) {
         return reply
@@ -2018,12 +2014,21 @@ export class DaemonApiServer {
       return { ok: true, settings: redactSettings(settings) };
     });
 
-    // Both exist only for the extension; `registerAuth` has checked loopback and token.
-    app.post(YOUTUBE_BRIDGE_ROUTES.heartbeat, { ...limited("input"), bodyLimit: 256 }, async (req) => {
+    // Both exist only for the extension: rate-limited first, then loopback + per-launch token before body parsing.
+    const bridgeAuth = async (req: FastifyRequest, reply: FastifyReply) => {
+      const token = firstHeader(req.headers[YOUTUBE_BRIDGE_TOKEN_HEADER]);
+      if (this.isLoopback(req) && this.deps.youtubeBridge?.authorize(token) === true) return;
+      return reply.code(401).send({ ok: false, error: "unauthorized", message: "Only for the YouTube extension" });
+    };
+    const bridgeOptions: RouteShorthandOptions = {
+      onRequest: limiters ? [limiters.input, bridgeAuth] : [bridgeAuth],
+      bodyLimit: 256,
+    };
+    app.post(YOUTUBE_BRIDGE_ROUTES.heartbeat, bridgeOptions, async (req) => {
       const { seq } = parse(youtubeHeartbeatSchema, req.body);
       return { ok: true, ...(await this.deps.youtubeBridge!.heartbeat(seq)) };
     });
-    app.post(YOUTUBE_BRIDGE_ROUTES.exit, { ...limited("input"), bodyLimit: 256 }, async () => {
+    app.post(YOUTUBE_BRIDGE_ROUTES.exit, bridgeOptions, async () => {
       this.deps.activity?.recordActivity("api");
       await this.deps.youtubeBridge!.exit();
       return { ok: true };
