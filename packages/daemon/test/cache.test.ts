@@ -412,7 +412,9 @@ describe("trailers", () => {
     cleanup.push(() => integration.stop());
     await integration.start();
     const t = setup({ trailers: integration.cache, trailerTools: integration.tools });
-    expect((await t.list("trailers")).items).toMatchObject([{ key: trailerKey, title: "Alien", source: "youtube", bytes: 500 }]);
+    expect((await t.list("trailers")).items).toMatchObject([
+      { key: trailerKey, title: "Alien", source: "youtube", bytes: 500 },
+    ]);
 
     expect(await t.service.action("trailers", trailerKey, "block")).toBe("blocked");
     expect(settings.get().trailers.overrides).toEqual([{ title: "jf:1", video: null }]);
