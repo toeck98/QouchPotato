@@ -261,8 +261,10 @@ export interface PlayRequest {
   itemId?: string | null;
   artworkUrl?: string | null;
   accountId?: string | null;
+  /** mpv track ids (counted per type from 1) to start with; absent: mpv decides. */
+  tracks?: { audio?: number; subtitle?: number | "no" };
   /** Subtitle files next to the stream; added once mpv has loaded it (same headers as the stream). */
-  externalSubtitles?: readonly { url: string; title: string | null; lang: string | null }[];
+  externalSubtitles?: readonly { url: string; title: string | null; lang: string | null; select?: boolean }[];
   listener?: PlayerListener;
 }
 
@@ -738,13 +740,23 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         this.options.log?.warn(`[player] could not bind ${key}: ${errMsg(e)}`);
       });
     }
+    const { audio: aid, subtitle: sid } = request.tracks ?? {};
+    for (const [property, id] of [
+      [TRACK_PROPERTY.audio, aid],
+      [TRACK_PROPERTY.sub, sid],
+    ] as const) {
+      if (id === undefined) continue;
+      await client.command(["set_property", property, id]).catch((e: unknown) => {
+        this.options.log?.warn(`[player] could not preselect a track: ${errMsg(e)}`);
+      });
+    }
     await client.command(["loadfile", request.url, "replace"]);
   }
 
   private async addSubtitles(session: Session): Promise<void> {
-    for (const { url, title, lang } of session.request.externalSubtitles ?? []) {
+    for (const { url, title, lang, select } of session.request.externalSubtitles ?? []) {
       try {
-        await session.client?.command(["sub-add", url, "auto", title ?? "", lang ?? ""]);
+        await session.client?.command(["sub-add", url, select ? "select" : "auto", title ?? "", lang ?? ""]);
       } catch (e) {
         this.options.log?.warn(`[player] could not add a subtitle file: ${errMsg(e)}`);
       }

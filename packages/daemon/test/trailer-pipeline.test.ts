@@ -155,6 +155,46 @@ describe("TrailerLane", () => {
     expect(lane.readyIn()).toBeGreaterThan(20 * 3_600_000);
   });
 
+  it("lets urgent jobs skip distance and hourly limit within their own allowance", () => {
+    const clock = { now: 1_000_000_000 };
+    const make = () =>
+      new TrailerLane(
+        { ...limits, perHour: 1, urgent: { minGapMs: 500, perHour: 2 } },
+        () => clock.now,
+        () => 0.5,
+      );
+    const lane = make();
+    lane.started();
+    expect(lane.limit()).toEqual({ reason: "hourly_limit", until: clock.now + 3_600_000 });
+    expect(lane.urgentReadyIn()).toBe(500);
+    for (let i = 0; i < 2; i++) {
+      clock.now += 500;
+      expect(lane.urgentReadyIn()).toBe(0);
+      lane.started();
+    }
+    clock.now += 500;
+    expect(lane.urgentReadyIn()).toBeGreaterThan(3_000_000);
+    const restarted = make();
+    restarted.restore(JSON.parse(JSON.stringify(lane.snapshot())));
+    expect(restarted.urgentReadyIn()).toBeGreaterThan(3_000_000);
+    clock.now += 3_600_000;
+    lane.started();
+    clock.now += 500;
+    lane.started();
+    expect(lane.limit()?.reason).toBe("daily_limit");
+    expect(lane.urgentReadyIn()).toBeGreaterThan(3_600_000);
+  });
+
+  it("allows nothing ahead of the normal pace after a rejection", () => {
+    const lane = new TrailerLane({ ...limits, urgent: { minGapMs: 0, perHour: 5 } });
+    lane.started();
+    expect(lane.urgentReadyIn()).toBe(0);
+    lane.finished("BOT_CHECK");
+    expect(lane.urgentReadyIn()).toBe(Number.POSITIVE_INFINITY);
+    lane.finished(null);
+    expect(lane.urgentReadyIn()).toBe(0);
+  });
+
   it("rests after three rejections in a row and tests with a single job", () => {
     const { clock, lane } = setup();
     expect(lane.finished("BOT_CHECK")).toBe(false);
@@ -259,7 +299,7 @@ describe("TrailerStore", () => {
   it("remembers the state of the lanes", async () => {
     const store = new TrailerStore({ dir });
     await store.open();
-    const state = { starts: [1], rejections: 0, opens: 1, open_until: 5, reason: "BOT_CHECK" };
+    const state = { starts: [1], urgent: [1], rejections: 0, opens: 1, open_until: 5, reason: "BOT_CHECK" };
     store.setLaneState("youtube", state);
     await store.flush();
     const again = new TrailerStore({ dir });

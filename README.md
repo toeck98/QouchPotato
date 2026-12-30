@@ -1,5 +1,7 @@
 # QouchPotato 🥔🛋️
 
+<img src="assets/logo/logo.svg" alt="QouchPotato-Logo: eine Kartoffel auf dem Sofa" width="96" />
+
 [![CI](https://github.com/toeck98/QouchPotato/actions/workflows/ci.yml/badge.svg)](https://github.com/toeck98/QouchPotato/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/toeck98/QouchPotato)](https://github.com/toeck98/QouchPotato/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -114,6 +116,10 @@ Aufbau, Pakete, Datenflüsse und Sicherheitsgrenzen: [`docs/architecture.md`](do
 
 Unterschiede der Installationsarten, portables ZIP, Appliance-Skript, Einstellungen am Fernseher und Deinstallation:
 [`docs/user/install.md`](docs/user/install.md). Neue Versionen: [`docs/user/updates.md`](docs/user/updates.md).
+
+Der Installer legt eine **Startmenü-Verknüpfung** an (abwählbar) und auf Wunsch ein **Desktop-Symbol** (standardmäßig
+aus). Ein Klick startet den Daemon, falls er nicht läuft, und holt den Launcher nach vorn. Klappt das nicht, steht der
+Grund in `logs\open.log` im Datenverzeichnis.
 
 ### Linux – Entwicklung & `--simulate`
 

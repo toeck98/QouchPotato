@@ -50,8 +50,9 @@ Authenticode-Signatur; Windows SmartScreen warnt deshalb beim Start.
 
 1. **Launcher:** öffnet sich nach der Anmeldung am TV. Sonst `http://127.0.0.1:8080/` öffnen.
 2. **Handy:** „Handy koppeln“ wählen und den QR-Code scannen.
-3. **Apps:** Edge ist da. Jellyfin Media Player, Steam, ES-DE und Pear Desktop installierst du bei Bedarf selbst. Liegen sie
-   nicht am üblichen Ort, trage den Pfad in der Konfiguration ein.
+3. **Apps:** Edge ist da. Steam, Hyperion und Pear Desktop (YouTube Music) kann der Einrichtungs-Assistent über
+   `winget` installieren; die Windows-Abfrage (UAC) bestätigst du mit Maus oder Tastatur. Jellyfin Media Player und
+   ES-DE installierst du bei Bedarf selbst. Liegen Apps nicht am üblichen Ort, trage den Pfad in der Konfiguration ein.
 4. **mpv für den eingebauten Jellyfin-Player:** Ein vorhandenes mpv wird gefunden. Sonst lädt QouchPotato es selbst
    (ca. 65 MB, geprüft), sobald ein Jellyfin-Konto verbunden ist. Eigener Pfad: `player.mpv.executable`.
 5. **Konten:** Beim ersten Start führt ein Assistent durch Jellyfin, Musik, Fotos, Twitch und Co.; jeder Schritt lässt
@@ -140,8 +141,9 @@ works on your PC under "System → Funktionen".
 - **VPN via WireGuard:** install WireGuard for Windows and, as an administrator, put the profiles into the `vpn` folder of the
   data directory, e.g. `nordlynx-germany.conf`.
 - **Unattended:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` plus `/CURRENTUSER` or `/ALLUSERS`, optionally `/DATADIR=<path>`.
-- **Apps** such as Jellyfin Media Player, Steam, ES-DE and Pear Desktop are not included. mpv is not part of the package
-  either; if none is installed, QouchPotato downloads it for the built-in Jellyfin player.
+- **Apps** such as Jellyfin Media Player, Steam, ES-DE and Pear Desktop are not included. The getting-started guide can
+  install Steam, Hyperion and Pear Desktop with `winget`; confirm the Windows prompt (UAC) with mouse or keyboard. mpv
+  is not part of the package either; if none is installed, QouchPotato downloads it for the built-in Jellyfin player.
 - **Getting started:** on the first start the launcher walks you through the optional apps and accounts; every step can be
   skipped, and it can be opened again from the settings.
 - **TV (LG OLED):** enable SIMPLINK and, for a soundbar, eARC. Keep screen shift and logo luminance adjustment switched on.

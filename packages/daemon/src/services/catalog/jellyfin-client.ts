@@ -66,6 +66,7 @@ export interface JellyfinMediaStream {
   AudioSpatialFormat?: string;
   Index?: number;
   IsExternal?: boolean;
+  IsDefault?: boolean;
   IsTextSubtitleStream?: boolean;
 }
 
@@ -86,7 +87,8 @@ export interface JellyfinItem {
   Genres?: string[];
   People?: { Name?: string; Type?: string }[];
   MediaStreams?: JellyfinMediaStream[];
-  MediaSources?: { Id?: string }[];
+  /** The default indices follow the language preferences of the user who asked. */
+  MediaSources?: { Id?: string; DefaultAudioStreamIndex?: number; DefaultSubtitleStreamIndex?: number }[];
   ImageTags?: Record<string, string>;
   BackdropImageTags?: string[];
   ImageBlurHashes?: Record<string, Record<string, string>>;
@@ -111,6 +113,8 @@ export interface JellyfinAuthResult {
   accessToken: string;
   userId: string;
   userName: string;
+  /** `PrimaryImageTag` of the user, missing without a profile picture. */
+  imageTag?: string;
 }
 
 export interface JellyfinClientOptions {
@@ -281,6 +285,16 @@ export class JellyfinClient {
         body: { Username: username, Pw: password },
       }),
     );
+  }
+
+  /** Tag of the user's profile picture, `null` if there is none. */
+  async getUserImageTag(userId: string, token: string, deviceId: string): Promise<string | null> {
+    const body = await this.request(`/Users/${enc(userId)}`, { deviceId, token });
+    if (!isRecord(body) || typeof body["Id"] !== "string") {
+      throw new JellyfinError("upstream_error", "Unexpected user answer");
+    }
+    const tag = body["PrimaryImageTag"];
+    return typeof tag === "string" && tag ? tag : null;
   }
 
   async getResume(userId: string, token: string, deviceId: string, limit: number): Promise<JellyfinItem[]> {
@@ -489,6 +503,7 @@ export class JellyfinClient {
     startPositionTicks: number,
     token: string,
     deviceId: string,
+    tracks: { audioIndex?: number; subtitleIndex?: number } = {},
   ): Promise<void> {
     await this.request(`/Sessions/${enc(sessionId)}/Playing`, {
       deviceId,
@@ -498,6 +513,8 @@ export class JellyfinClient {
         playCommand: "PlayNow",
         itemIds: itemId,
         startPositionTicks: startPositionTicks > 0 ? Math.round(startPositionTicks) : undefined,
+        audioStreamIndex: tracks.audioIndex,
+        subtitleStreamIndex: tracks.subtitleIndex,
       },
     });
   }
@@ -527,7 +544,13 @@ export class JellyfinClient {
       throw new JellyfinError("upstream_error", "Unexpected authentication answer");
     }
     const userName = typeof user["Name"] === "string" ? user["Name"] : "Jellyfin";
-    return { accessToken: body["AccessToken"], userId: user["Id"], userName };
+    const imageTag = user["PrimaryImageTag"];
+    return {
+      accessToken: body["AccessToken"],
+      userId: user["Id"],
+      userName,
+      ...(typeof imageTag === "string" && imageTag ? { imageTag } : {}),
+    };
   }
 
   private async withFallback<T>(primary: () => Promise<T>, fallback: () => Promise<T>): Promise<T> {

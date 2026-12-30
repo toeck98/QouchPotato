@@ -347,4 +347,17 @@ describe("Contracts: daemon ↔ @qouchpotato/protocol ↔ UI packages", () => {
     expect(sw).toContain('"/remote/"');
     expect(sw).not.toMatch(/\/api\//); // the API must never be served from the cache
   });
+
+  it("every icon the PWA and the launcher reference exists", () => {
+    const manifest = JSON.parse(read("packages/ui-remote/public/manifest.webmanifest")) as { icons: { src: string }[] };
+    const remote = [...manifest.icons.map((i) => i.src), "/remote/apple-touch-icon.png"];
+    for (const src of remote)
+      expect(existsSync(root(src.replace("/remote/", "packages/ui-remote/public/"))), src).toBe(true);
+    for (const page of ["index.html", "twitch.html"]) {
+      for (const icon of ["favicon.ico", "logo.svg"]) {
+        expect(read(`packages/ui-launcher/${page}`)).toContain(`href="/${icon}"`);
+        expect(existsSync(root(`packages/ui-launcher/public/${icon}`)), icon).toBe(true);
+      }
+    }
+  });
 });

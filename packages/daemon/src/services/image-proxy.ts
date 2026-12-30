@@ -187,6 +187,8 @@ export interface ImageProviderTarget {
   url: string;
   /** Extra request headers (e.g. an API key) – only sent to the origin of `url`, never to redirect targets. */
   headers?: Record<string, string>;
+  /** Tried (same headers) if `url` answers 404, e.g. the route of an older server version. */
+  fallbackUrl?: string;
 }
 
 export interface ImageProvider {
@@ -447,7 +449,11 @@ export class ImageProxy {
       target = null;
     }
     if (!target) throw new ImageProxyError("not_found", "Image not found");
-    const image = await this.fetchUpstream(provider, target);
+    const { fallbackUrl } = target;
+    const image = await this.fetchUpstream(provider, target).catch((e: unknown) => {
+      if (!fallbackUrl || !(e instanceof ImageProxyError) || e.code !== "not_found") throw e;
+      return this.fetchUpstream(provider, { ...target, url: fallbackUrl });
+    });
     try {
       await cache?.put(key, image.contentType, image.body);
     } catch {

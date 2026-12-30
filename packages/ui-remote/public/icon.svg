@@ -1,13 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="icon-title">
-  <title id="icon-title">QouchPotato</title>
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#6366f1" />
-      <stop offset="1" stop-color="#ec4899" />
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" fill="#05060a" />
-  <rect x="96" y="96" width="320" height="320" rx="72" fill="url(#g)" />
-  <circle cx="256" cy="256" r="84" fill="#05060a" />
-  <circle cx="256" cy="256" r="36" fill="#fff" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="QouchPotato">
+  <title>QouchPotato</title>
+  <rect width="120" height="120" rx="26" fill="#0b0c14" />
+  <g transform="translate(0 11)">
+    <ellipse cx="60" cy="42" rx="25" ry="30" fill="#b9854f" transform="rotate(14 60 42)" />
+    <circle cx="52" cy="35" r="4.2" fill="#000" />
+    <circle cx="70" cy="37" r="4.2" fill="#000" />
+    <path d="M53 49q7.5 7 16 1" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" />
+    <path d="M14 46q10 0 10 10v6h72v-6q0-10 10-10t10 10v22H4V56q0-10 10-10Z" fill="#555cc0" />
+    <path d="M16 78v7m88-7v7" stroke="#555cc0" stroke-width="6" stroke-linecap="round" />
+  </g>
 </svg>

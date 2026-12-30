@@ -52,10 +52,16 @@ Solange der eingebaute Player läuft, stehen die Spuren auch in `state.media.tra
 `audio` oder `sub`; das Bild lässt sich nicht abschalten. Am Fernseher öffnet die OK-Taste während der
 Wiedergabe das Spurmenü über dem Video (Pfeile wählen, Zurück schließt).
 
-| Methode | Pfad                         | Zweck                                             | Handy | HA  |
-| ------- | ---------------------------- | ------------------------------------------------- | :---: | :-: |
-| GET     | `/api/v1/player/mpv`         | Ist mpv da, wird es geladen, warum scheiterte es? |   –   |  –  |
-| POST    | `/api/v1/player/mpv/install` | mpv laden (antwortet sofort)                      |   –   |  –  |
+| Methode | Pfad                             | Zweck                                             | Handy | HA  |
+| ------- | -------------------------------- | ------------------------------------------------- | :---: | :-: |
+| GET     | `/api/v1/player/mpv`             | Ist mpv da, wird es geladen, warum scheiterte es? |   –   |  –  |
+| POST    | `/api/v1/player/mpv/install`     | mpv laden (antwortet sofort)                      |   –   |  –  |
+| GET     | `/api/v1/setup/apps`             | Steam, Hyperion, Pear Desktop: installiert?       |   –   |  –  |
+| POST    | `/api/v1/setup/apps/:id/install` | App per winget installieren (antwortet sofort)    |   –   |  –  |
+
+`:id` ist `steam`, `hyperion` oder `pear`, andere Werte gibt es nicht; welches winget-Paket dahintersteht, legt der
+Daemon fest. Installieren darf nur der Launcher auf dem HTPC selbst (Master-Token, Anfrage von diesem PC). Eine
+Windows-Abfrage (UAC) wird dort mit Maus oder Tastatur bestätigt.
 
 Der Stand des Einrichtungs-Assistenten steht in den Einstellungen unter `setup` (`finished`, `completed`,
 `skipped`).
@@ -77,6 +83,10 @@ Der Stand des Einrichtungs-Assistenten steht in den Einstellungen unter `setup` 
 | POST    | `/api/v1/jellyfin/app-launch`                       | Jellyfin-App mit einem Konto starten                                   |   ✓   |  ✓  |
 | POST    | `/api/v1/steam/switch-account`                      | Steam-Konto wechseln                                                   |   ✓   |  ✓  |
 | POST    | `/api/v1/steam/switch-account/cancel`               | Wechsel abbrechen                                                      |   ✓   |  ✓  |
+
+`POST /api/v1/catalog/play` nimmt für Jellyfin optional `audio_track_index` und `subtitle_track_index` (`-1`: keine
+Untertitel) an. Die Werte sind `index` aus `media_streams` der Details, ohne Angabe gelten die Vorgaben des Kontos.
+Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört sie mit in die Anfrage.
 
 ## Trailer
 

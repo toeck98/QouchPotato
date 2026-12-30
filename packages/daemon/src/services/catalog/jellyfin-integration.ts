@@ -82,6 +82,7 @@ export function createJellyfinIntegration(options: JellyfinIntegrationOptions): 
     state: options.state,
     client,
     serverUrl,
+    signer: options.signer,
     catalog,
     defaultAccount: config.default_account,
     ...(webSocket !== undefined ? { webSocket } : {}),

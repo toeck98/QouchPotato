@@ -127,8 +127,10 @@ import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./s
 import { createTrailerIntegration, type TrailerIntegration } from "./services/trailers/trailer-integration.js";
 import { UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { connectIpcSocket, pickTvDisplay, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
+import { WingetAppInstaller } from "./services/app-installer.js";
 import { MpvProvider } from "./services/mpv-provider.js";
 import { createSimulatedMpv } from "./services/simulated-mpv.js";
+import { createSimulatedWinget } from "./services/simulated-winget.js";
 import { NordVpnService, type CommandResult, type CommandRunner, type FetchLike } from "./services/vpn-nordvpn.js";
 import {
   API_TOKEN_ENV,
@@ -1166,6 +1168,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       media,
       player,
       mpv,
+      appInstaller: new WingetAppInstaller({ env, log, ...(native ? {} : createSimulatedWinget()) }),
       power,
       settings,
       diagnostics: () => diagnostics(),

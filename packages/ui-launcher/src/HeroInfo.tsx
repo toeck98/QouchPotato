@@ -12,6 +12,10 @@ export interface PlayOptions {
   profile?: string;
   /** The user agreed to switch the Steam account. */
   confirm?: boolean;
+  /** Streams picked on the details page; see `PlayCatalogItemOptions`. */
+  audioTrackIndex?: number;
+  subtitleTrackIndex?: number;
+  mediaItemId?: string;
 }
 export type PlayHandler = (item: CatalogItem, options?: PlayOptions) => void;
 
