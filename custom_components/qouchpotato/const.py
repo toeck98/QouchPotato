@@ -47,6 +47,8 @@ APPS: Final = {
     "twitch": "Twitch",
     "steam": "Steam",
     "emulationstation": "EmulationStation",
+    # Closes the launcher and shows Windows; launching anything else comes back.
+    "desktop": "Windows desktop",
 }
 # ``state.active_app`` also reports apps that cannot be launched.
 APP_STATES: Final = {**APPS, "steam_game": "Steam game"}

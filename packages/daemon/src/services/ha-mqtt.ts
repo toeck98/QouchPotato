@@ -469,6 +469,7 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
       steam: "Steam",
       emulationstation: "EmulationStation",
       steam_game: "Steam",
+      desktop: "Windows Desktop",
     };
     const source = sourceMap[s.active_app];
     this.publish(

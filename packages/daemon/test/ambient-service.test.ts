@@ -81,6 +81,22 @@ describe("AmbientService", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("stays away from the Windows desktop, also with `only_in_launcher` off", async () => {
+    await settings.patch({ ambient: { only_in_launcher: false } });
+    state.setActiveApp("desktop");
+    wait(10 * MIN);
+    expect(block()).toMatchObject({ active: false, inhibited_by: ["desktop"] });
+    await expect(ambient.begin()).rejects.toThrow("Desktop");
+    expect(showLauncher).not.toHaveBeenCalled();
+
+    state.setActiveApp("launcher");
+    wait(1_000);
+    expect(block()).toMatchObject({ active: true });
+    state.setActiveApp("desktop");
+    wait(1_000);
+    expect(block()).toMatchObject({ active: false });
+  });
+
   it("starts after the idle time and ends with the next input", () => {
     wait(10 * MIN - 1);
     expect(block()).toEqual({ active: false, reason: null, since: null, inhibited_by: [] });

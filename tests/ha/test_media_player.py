@@ -99,6 +99,7 @@ async def test_playing(hass: HomeAssistant, setup_integration: Setup) -> None:
         "Twitch",
         "Steam",
         "EmulationStation",
+        "Windows desktop",
     ]
 
 

@@ -693,6 +693,7 @@ export default function App() {
               openPair(panelReturn.current);
             }}
             onPower={daemon.power}
+            onSystemApp={daemon.systemApp}
           />
         )}
         {panel === "vpn" && (

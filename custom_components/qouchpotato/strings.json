@@ -126,7 +126,8 @@
         "jellyfin": "Jellyfin",
         "twitch": "Twitch",
         "steam": "Steam",
-        "emulationstation": "EmulationStation"
+        "emulationstation": "EmulationStation",
+        "desktop": "Windows desktop"
       }
     }
   },
@@ -244,7 +245,8 @@
           "twitch": "Twitch",
           "steam": "Steam",
           "emulationstation": "EmulationStation",
-          "steam_game": "Steam game"
+          "steam_game": "Steam game",
+          "desktop": "Windows desktop"
         }
       },
       "install_mode": {

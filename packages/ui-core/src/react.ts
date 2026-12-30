@@ -7,6 +7,7 @@ import type {
   MediaTransportActionName,
   PowerAction,
   RemoteKey,
+  SystemAppAction,
   SystemState,
   UiCommand,
 } from "@qouchpotato/protocol";
@@ -132,6 +133,8 @@ export interface DaemonApi {
   vpnDisconnect(): void;
   ambilight(patch: AmbilightPatch): void;
   power(action: PowerAction): void;
+  /** Leaves for the Windows desktop, or quits QouchPotato (the daemon only accepts that from the launcher). */
+  systemApp(action: SystemAppAction): void;
   btScan(action: "start" | "stop"): Promise<void>;
   btPair(id: string): Promise<void>;
   btConnect(id: string): Promise<void>;
@@ -301,6 +304,7 @@ export function useDaemon(options: UseDaemonOptions): DaemonApi {
       ambilight: (patch) =>
         send({ type: "AMBILIGHT_ACTION", payload: patch }, () => post("/api/v1/ambilight/state", patch)),
       power: (action) => void post("/api/v1/system/power", { action }),
+      systemApp: (action) => void post("/api/v1/system/app", { action }),
       btScan: (action) => post("/api/v1/bluetooth/scan", { action }),
       btPair: (id) => post("/api/v1/bluetooth/pair", { id }),
       btConnect: (id) => post("/api/v1/bluetooth/connect", { id }),

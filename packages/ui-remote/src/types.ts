@@ -17,6 +17,7 @@ export type {
   RemoteKey,
   RgbColor,
   ServerMessage,
+  SystemAppAction,
   SystemState,
   UiCommand,
   VpnMode,

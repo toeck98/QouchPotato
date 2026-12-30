@@ -29,6 +29,7 @@ launch_app:
             - twitch
             - steam
             - emulationstation
+            - desktop
     config_entry_id:
       selector:
         config_entry:
