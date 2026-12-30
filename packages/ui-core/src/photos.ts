@@ -4,6 +4,7 @@ import type {
   ImmichStatusResponse,
   PhotoAlbum,
   PhotoAlbumsResponse,
+  PhotoGalleryResponse,
   PhotoOrder,
   PhotoPlaylistResponse,
   PhotoSelectionRequest,
@@ -35,6 +36,16 @@ export function fetchPhotoPlaylist(
   const query = new URLSearchParams({ order: options.order, n: String(options.n ?? 10) });
   if (options.cursor) query.set("cursor", options.cursor);
   return client.http.get<PhotoPlaylistResponse>(`/api/v1/photos/playlist?${query}`);
+}
+
+/** One page of the gallery; without `album` every photo of the slideshow. */
+export function fetchPhotoGallery(
+  client: Http,
+  options: { album?: string | null; offset: number },
+): Promise<PhotoGalleryResponse> {
+  const query = new URLSearchParams({ offset: String(options.offset) });
+  if (options.album) query.set("album", options.album);
+  return client.http.get<PhotoGalleryResponse>(`/api/v1/photos/gallery?${query}`);
 }
 
 export function photoStatusLabel(status: ImmichStatus): string {

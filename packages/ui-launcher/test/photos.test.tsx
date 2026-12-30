@@ -66,11 +66,19 @@ async function press(name: string) {
 
 describe("PhotosPage", () => {
   const onOpenSettings = vi.fn();
+  const onOpenGallery = vi.fn();
   async function renderPage() {
     onOpenSettings.mockClear();
-    render(<PhotosPage client={makeClient()} onOpenSettings={onOpenSettings} />);
+    onOpenGallery.mockClear();
+    render(<PhotosPage client={makeClient()} onOpenSettings={onOpenSettings} onOpenGallery={onOpenGallery} />);
     await settle();
   }
+
+  it("opens the gallery once connected", async () => {
+    await renderPage();
+    await press("Galerie");
+    expect(onOpenGallery).toHaveBeenCalledOnce();
+  });
 
   it("starts the slideshow and chooses albums", async () => {
     await renderPage();
@@ -102,6 +110,7 @@ describe("PhotosPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Verbinde deinen Immich-Server");
     await press("Immich verbinden");
     expect(onOpenSettings).toHaveBeenCalledWith("photos");
+    expect(screen.queryByRole("button", { name: "Galerie" })).toBeNull();
   });
 });
 
@@ -155,7 +164,7 @@ describe("Settings: photos and screensaver", () => {
       transition_ms: 1500,
       portrait_mode: "blur",
       order: "shuffle",
-      overlays: { clock: true, date: true, location: true, taken_at: true, album: false, now_playing: true },
+      overlays: { clock: true, date: true, location: true, taken_at: true, album: false, now_playing: true, map: true },
       ambilight: "grabber",
     };
     withSettings({ ambient });
@@ -166,6 +175,7 @@ describe("Settings: photos and screensaver", () => {
     await press("Zwei nebeneinander");
     await press("Album");
     await press("Farbe des Fotos");
+    await press("Weltkarte");
     fireEvent.click(
       within(screen.getByRole("region", { name: "Bildschirmschoner" })).getByRole("button", { name: "Aus" }),
     );
@@ -177,6 +187,8 @@ describe("Settings: photos and screensaver", () => {
       { ambient: { portrait_mode: "pair" } },
       { ambient: { overlays: { ...ambient.overlays, album: true } } },
       { ambient: { ambilight: "palette" } },
+      // The fake daemon keeps the last patch of the overlays.
+      { ambient: { overlays: { ...ambient.overlays, album: true, map: false } } },
       { ambient: { enabled: false } },
     ]);
     expect(screen.queryByRole("region", { name: "Startet nach" })).toBeNull();

@@ -6,6 +6,7 @@ import type { CliArgs } from "./cli.js";
 import { loadConfig } from "./config/loader.js";
 import { type InstallContext, resolveConfigPath, resolveInstallContext } from "./core/install-context.js";
 import { createDefaultSecretStore, type SecretStore } from "./core/secret-store.js";
+import { signalSplash } from "./core/splash-signal.js";
 import { API_TOKEN_ENV, API_TOKEN_FILE_NAME, loadOrCreateApiToken } from "./security/api-token.js";
 
 /**
@@ -65,6 +66,21 @@ export async function openLauncher(deps: OpenDeps): Promise<void> {
   if (!res.ok) throw new Error(`The daemon refused to open the launcher (HTTP ${res.status})`);
 }
 
+/** Whether the launcher page is up. `true` if the daemon cannot tell, so nothing waits for nothing. */
+export async function isLauncherConnected(
+  baseUrl: string,
+  token: string,
+  request: typeof fetch = fetch,
+): Promise<boolean> {
+  const res = await request(`${baseUrl}/api/v1/apps/launcher`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal: AbortSignal.timeout(2_000),
+  });
+  if (!res.ok) return true;
+  const body = (await res.json()) as { connected?: unknown };
+  return body.connected !== false;
+}
+
 /** Address the shortcut reaches the daemon at: a wildcard bind is reached through loopback. */
 export function localBaseUrl(host: string, port: number): string {
   if (host === "0.0.0.0" || host === "::" || host === "") return `http://127.0.0.1:${port}`;
@@ -114,7 +130,7 @@ function startDaemon(args: CliArgs): Promise<void> {
   });
 }
 
-/** A failed click must leave a trace: the console window of the shortcut is minimized and closes at once. */
+/** A failed click must leave a trace: the shortcut runs this without a visible console. */
 function logFailure(context: InstallContext, message: string): void {
   try {
     appendFileSync(path.join(context.dirs.logs, "open.log"), `${new Date().toISOString()} ${message}\n`);
@@ -123,7 +139,7 @@ function logFailure(context: InstallContext, message: string): void {
   }
 }
 
-export async function openFromShortcut(args: CliArgs): Promise<number> {
+export async function openFromShortcut(args: CliArgs, splashSignal?: string): Promise<number> {
   const env = process.env;
   const context = resolveInstallContext({
     env,
@@ -133,22 +149,27 @@ export async function openFromShortcut(args: CliArgs): Promise<number> {
   try {
     const override = resolveConfigPath({ cliPath: args.configPath, env, dataDir: context.dirs }).override;
     const config = loadConfig({ ...(override ? { path: override } : {}), warn: () => undefined });
-    await openLauncher({
-      baseUrl: localBaseUrl(config.server.host, config.server.port),
-      startDaemon: () => startDaemon(args),
-      token: () =>
-        readMasterToken({
-          env,
-          secrets: createDefaultSecretStore({
-            secretsDir: context.dirs.secrets,
-            mode: context.mode,
-            platform: context.platform,
-          }),
-          configToken: config.server.auth_token,
-          allowInsecure: config.server.allow_insecure_no_auth,
-          tokenFile: path.join(context.dirs.secrets, API_TOKEN_FILE_NAME),
+    const baseUrl = localBaseUrl(config.server.host, config.server.port);
+    const token = () =>
+      readMasterToken({
+        env,
+        secrets: createDefaultSecretStore({
+          secretsDir: context.dirs.secrets,
+          mode: context.mode,
+          platform: context.platform,
         }),
-    });
+        configToken: config.server.auth_token,
+        allowInsecure: config.server.allow_insecure_no_auth,
+        tokenFile: path.join(context.dirs.secrets, API_TOKEN_FILE_NAME),
+      });
+    await openLauncher({ baseUrl, startDaemon: () => startDaemon(args), token });
+    // The window is there; its page may still be loading behind the splash.
+    if (splashSignal) {
+      await signalSplash(splashSignal, {
+        ready: async () => isLauncherConnected(baseUrl, await token()),
+        timeoutMs: 10_000,
+      });
+    }
     return 0;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

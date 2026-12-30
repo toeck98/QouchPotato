@@ -1,3 +1,4 @@
+import type { BackgroundsResponse } from "@qouchpotato/protocol";
 import type { Settings, SettingsPatch } from "@qouchpotato/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DaemonClient } from "./client.js";
@@ -23,6 +24,8 @@ export const DEFAULT_UI_SETTINGS: Readonly<UiSettings> = Object.freeze({
   pixel_shift_interval_min: 3,
   max_ui_luminance_pct: 80,
   default_section: "home",
+  idle_background: "default",
+  idle_background_image: "",
 });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -54,6 +57,10 @@ export function mergeSettings(settings: Settings, patch: SettingsPatch): Setting
 /** Launcher UI settings with defaults for everything the daemon did not send (older daemon, not loaded yet). */
 export function uiSettingsOf(settings: Settings | null): UiSettings {
   return { ...DEFAULT_UI_SETTINGS, ...settings?.ui };
+}
+
+export function fetchBackgrounds(client: Pick<DaemonClient, "http">): Promise<BackgroundsResponse> {
+  return client.http.get<BackgroundsResponse>("/api/v1/backgrounds");
 }
 
 export interface UseSettings {

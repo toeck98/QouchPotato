@@ -86,6 +86,7 @@ import {
   type MusicLibraryResponse,
   musicModeRequestSchema,
   musicPlayRequestSchema,
+  musicPlaylistsQuerySchema,
   musicSearchQuerySchema,
   type MusicSearchResponse,
   type MusicState,
@@ -99,11 +100,14 @@ import {
   type ImmichStatus,
   type ImmichStatusResponse,
   type PhotoAlbumsResponse,
+  type PhotoGalleryResponse,
+  photoGalleryQuerySchema,
   type PhotoPlaylistResponse,
   photoPlaylistQuerySchema,
   photoSelectionRequestSchema,
   PLAYER_TRACK_KINDS,
   INSTALLABLE_APPS,
+  type BackgroundsResponse,
 } from "@qouchpotato/protocol";
 import Fastify, {
   type FastifyInstance,
@@ -152,6 +156,7 @@ import type { MusicService } from "../services/music/music-service.js";
 import { TwitchError } from "../services/twitch/twitch-client.js";
 import { TWITCH_PLAYER_PAGE, type TwitchPlayer } from "../services/twitch/twitch-player.js";
 import type { TwitchService } from "../services/twitch/twitch-service.js";
+import type { BackgroundLibrary } from "../services/backgrounds.js";
 import { ImmichError } from "../services/photos/immich-client.js";
 import type { PhotoLibrary } from "../services/photos/photo-library.js";
 import { HyperionError, type AmbilightPatch } from "../services/hyperion-ambilight.js";
@@ -438,6 +443,8 @@ export interface DaemonApiDeps {
   ambient?: Pick<AmbientService, "begin" | "finish" | "setColor">;
   /** `/api/v1/immich/*` and `/api/v1/photos/playlist` (absent: 503 `photos_unavailable`). */
   photos?: ApiPhotos;
+  /** `GET /api/v1/backgrounds` (absent: empty list). */
+  backgrounds?: Pick<BackgroundLibrary, "list">;
   /** `/api/v1/music/*` (absent: 503 `music_unavailable`). */
   music?: ApiMusic;
   /** `/api/v1/twitch/auth*` (absent: 503 `twitch_unavailable`). */
@@ -452,12 +459,15 @@ export interface DaemonApiDeps {
 
 export type ApiMusic = Pick<
   MusicService,
-  "library" | "setFavorites" | "search" | "setup" | "transport" | "setVolume" | "setMode" | "play"
+  "library" | "setFavorites" | "search" | "playlists" | "setup" | "transport" | "setVolume" | "setMode" | "play"
 >;
 
 export type ApiTwitch = Pick<TwitchService, "status" | "beginLogin" | "cancelLogin" | "disconnect">;
 
-export type ApiPhotos = Pick<PhotoLibrary, "status" | "connect" | "disconnect" | "albums" | "select" | "playlist">;
+export type ApiPhotos = Pick<
+  PhotoLibrary,
+  "status" | "connect" | "disconnect" | "albums" | "select" | "playlist" | "gallery"
+>;
 
 /** What the API needs from the `CapabilityProbe`. */
 export interface ApiCapabilityProbe {
@@ -1258,6 +1268,11 @@ export class DaemonApiServer {
     });
   }
 
+  /** Whether a launcher page is up (it said HELLO). */
+  launcherConnected(): boolean {
+    return this.wsClientInfos().some((c) => c.clientKind === "launcher");
+  }
+
   /**
    * Sends `BYE { reason }` to every v2 client (v1 clients have no BYE message) and closes the matching sockets
    * with a reason-specific close code; sockets that do not finish the close handshake within `graceMs` are
@@ -1834,6 +1849,9 @@ export class DaemonApiServer {
 
     app.get("/api/v1/state", async () => this.deps.state.getState());
 
+    // `open` keeps the native splash up until the launcher page is there (master token only, like unlisted routes).
+    app.get("/api/v1/apps/launcher", async () => ({ connected: this.launcherConnected() }));
+
     // Authenticated like every /api/v1/* route: install mode, platform and features are not for unpaired devices.
     app.get("/api/v1/capabilities", async (req) => this.resolveCapabilities(req.socket.localAddress));
 
@@ -2341,6 +2359,11 @@ export class DaemonApiServer {
       return { ok: true, items: await this.requireMusic().search(q) };
     });
 
+    app.get("/api/v1/music/playlists", async (req): Promise<MusicSearchResponse> => {
+      const { q } = parse(musicPlaylistsQuerySchema, req.query, "query");
+      return { ok: true, items: await this.requireMusic().playlists(q) };
+    });
+
     app.post("/api/v1/music/setup", limited("settings"), async (req) => {
       requireEmptyBody(req.body);
       return answer(await this.requireMusic().setup());
@@ -2409,9 +2432,20 @@ export class DaemonApiServer {
       status(await photos().select(parse(photoSelectionRequestSchema, req.body))),
     );
 
+    // Master only: the answer names a folder of this PC.
+    app.get("/api/v1/backgrounds", async (): Promise<BackgroundsResponse> => {
+      const list = await this.deps.backgrounds?.list();
+      return { ok: true, directory: "", images: [], ...list };
+    });
+
     app.get("/api/v1/photos/playlist", async (req): Promise<PhotoPlaylistResponse> => {
       const query = parse(photoPlaylistQuerySchema, req.query, "query");
       return { ok: true, ...photos().playlist(query) };
+    });
+
+    app.get("/api/v1/photos/gallery", async (req): Promise<PhotoGalleryResponse> => {
+      const query = parse(photoGalleryQuerySchema, req.query, "query");
+      return { ok: true, ...(await photos().gallery(query)) };
     });
   }
 

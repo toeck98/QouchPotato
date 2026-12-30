@@ -123,6 +123,7 @@ function Get-QpRequiredAppFiles {
     'bin\qp-winhelper.exe',
     'bin\qp-broker.exe',
     'bin\qp-updater.exe',
+    'bin\qp-splash.exe',
     'config\default.yaml',
     'scripts\qp-tasks.ps1',
     'LICENSE',

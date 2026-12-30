@@ -51,6 +51,20 @@ export const updateSettingsSchema = z
   })
   .strict();
 
+/** What the launcher shows behind the catalog while no title is selected. */
+export const IDLE_BACKGROUNDS = ["default", "static", "immich"] as const;
+export type IdleBackgroundMode = (typeof IDLE_BACKGROUNDS)[number];
+
+/**
+ * File name of a picture in `<dataDir>/backgrounds`: never a path or a URL, so the daemon fetches nothing and reads
+ * nothing outside that folder.
+ */
+export const backgroundImageNameSchema = z
+  .string()
+  .max(128)
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it keeps out
+  .regex(/^(?!\.)[^/\\:\u0000-\u001f]+\.([Jj][Pp][Ee]?[Gg]|[Pp][Nn][Gg]|[Ww][Ee][Bb][Pp]|[Aa][Vv][Ii][Ff])$/);
+
 export const uiSettingsSchema = z
   .object({
     language: z.enum(["de", "en"]).default("de"),
@@ -67,6 +81,9 @@ export const uiSettingsSchema = z
     max_ui_luminance_pct: z.number().int().min(50).max(100).default(80),
     /** Section the launcher opens with. */
     default_section: z.enum(CATALOG_SECTIONS).default("home"),
+    idle_background: z.enum(IDLE_BACKGROUNDS).default("default"),
+    /** Picture of `idle_background: "static"`; `""` = none chosen. */
+    idle_background_image: z.union([z.literal(""), backgroundImageNameSchema]).default(""),
   })
   .strict();
 
@@ -148,6 +165,8 @@ export const ambientSettingsSchema = z
         location: z.boolean().default(true),
         taken_at: z.boolean().default(true),
         now_playing: z.boolean().default(true),
+        /** World map with a pin where the photo was taken; only for photos with a position. */
+        map: z.boolean().default(true),
       })
       .strict()
       .prefault({}),
@@ -247,6 +266,22 @@ export const SETTINGS_SECTIONS = Object.keys(settingsSchema.shape).filter(
 export function defaultSettings(): Settings {
   return settingsSchema.parse({});
 }
+
+/** `GET /api/v1/backgrounds`: the pictures available for `ui.idle_background: "static"`. */
+export const backgroundsResponseSchema = z.object({
+  ok: z.literal(true),
+  /** Folder on the HTPC the pictures are read from. */
+  directory: z.string(),
+  images: z.array(
+    z.object({
+      name: backgroundImageNameSchema,
+      /** Signed and relative. */
+      url: z.string().min(1),
+    }),
+  ),
+});
+export type BackgroundsResponse = z.output<typeof backgroundsResponseSchema>;
+export type BackgroundImage = BackgroundsResponse["images"][number];
 
 /** `GET /api/v1/settings` and `PATCH /api/v1/settings` response body. */
 export const settingsResponseSchema = z.object({ ok: z.literal(true), settings: settingsSchema });

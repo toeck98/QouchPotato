@@ -1,3 +1,4 @@
+import { setFocus } from "@noriginmedia/norigin-spatial-navigation";
 import type { MusicState } from "@qouchpotato/ui-core";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,6 +29,9 @@ const music = (patch: Partial<MusicState> = {}): MusicState => ({
 });
 const FAVORITE = { kind: "list", id: "PLabc", title: "Meine Playlist", subtitle: "Playlist" };
 
+const PLAYLIST = { kind: "list", id: "PLown", title: "Roadtrip", subtitle: "Playlist • 12 Titel", artwork_url: null };
+let playlists: () => Response;
+
 let fakes: ReturnType<typeof installDaemonFakes>;
 const posts = (path: string) => fakes.posts.filter((c) => c.url.endsWith(path)).map((c) => c.body);
 const push = (patch: Partial<SystemState>) =>
@@ -40,11 +44,13 @@ const key = (k: string, keyCode: number) => fireEvent.keyDown(window, { key: k, 
 
 beforeEach(() => {
   fakes = installDaemonFakes();
+  playlists = () => Response.json({ ok: true, items: [PLAYLIST] });
   installCatalogRoutes(fakes);
   const base = fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "http://localhost").pathname;
     if (path.endsWith("/music/library")) return Response.json({ ok: true, favorites: [FAVORITE], recent: [] });
+    if (path.endsWith("/music/playlists")) return playlists();
     if (path.endsWith("/music/search")) {
       return Response.json({ ok: true, items: [{ ...FAVORITE, id: "PLfound", title: "Gefunden", artwork_url: null }] });
     }
@@ -129,6 +135,41 @@ describe("music page", () => {
     await flushAsync();
     await press("Gefunden, Playlist");
     expect(posts("/music/play")).toMatchObject([{ id: "PLabc" }, { id: "PLfound", title: "Gefunden" }]);
+  });
+
+  it("starts a playlist of the account with OK", async () => {
+    await open(music());
+    await act(async () => {
+      await setFocus("PLAYLIST_PLown");
+    });
+    key("Enter", 13);
+    await flushAsync();
+    expect(posts("/music/play")).toMatchObject([{ kind: "list", id: "PLown", title: "Roadtrip" }]);
+  });
+
+  it("puts matching playlists of the account above the search results", async () => {
+    await open(music());
+    fireEvent.change(screen.getByLabelText("Musik suchen"), { target: { value: "road" } });
+    fireEvent.keyDown(screen.getByLabelText("Musik suchen"), { key: "Enter" });
+    await flushAsync();
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles).toEqual(["Deine Playlists", "Suchergebnisse"]);
+  });
+
+  it("says when there are no playlists, and loads them again", async () => {
+    playlists = () => Response.json({ ok: true, items: [] });
+    await open(music());
+    expect(screen.getByRole("region", { name: "Playlists" })).toHaveTextContent("liefert hier keine Playlists");
+    playlists = () => Response.json({ ok: true, items: [PLAYLIST] });
+    await press("Erneut laden");
+    expect(screen.getByRole("button", { name: "Roadtrip, Playlist • 12 Titel" })).toBeInTheDocument();
+  });
+
+  it("says why playlists are missing", async () => {
+    playlists = () =>
+      Response.json({ error: "music_unreachable", message: "Die Musik-App antwortet nicht." }, { status: 502 });
+    await open(music());
+    expect(screen.getByRole("region", { name: "Playlists" })).toHaveTextContent("Die Musik-App antwortet nicht.");
   });
 
   it("shows why nothing plays", async () => {

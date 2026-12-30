@@ -117,6 +117,13 @@ body {
     linear-gradient(90deg, rgba(5, 6, 10, 0.95) 0%, rgba(5, 6, 10, 0.6) 38%, transparent 70%),
     linear-gradient(0deg, #05060a 0%, transparent 45%), linear-gradient(180deg, rgba(5, 6, 10, 0.8) 0%, transparent 16%);
 }
+/* Own picture / photos behind the catalog: dim, so that the UI stays readable and the OLED is spared. */
+.qp-idle-picture {
+  opacity: 0.45;
+}
+.qp-idle-shade {
+  background: radial-gradient(ellipse at 65% 35%, transparent 30%, rgba(5, 6, 10, 0.85) 100%);
+}
 .qp-ken-burns {
   animation: qp-ken-burns 40s ease-in-out infinite alternate;
 }

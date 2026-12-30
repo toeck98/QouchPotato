@@ -181,8 +181,8 @@ describe("install.json parsing", () => {
 });
 
 describe("getDataDirs / ensureDataDirs", () => {
-  it("lists the 12 standard sub directories (platform-specific separators)", () => {
-    expect(DATA_DIR_KEYS).toHaveLength(12);
+  it("lists the 13 standard sub directories (platform-specific separators)", () => {
+    expect(DATA_DIR_KEYS).toHaveLength(13);
     const win = getDataDirs("C:\\QP", "win32");
     expect(win).toMatchObject({
       root: "C:\\QP",
@@ -207,6 +207,7 @@ describe("getDataDirs / ensureDataDirs", () => {
         "/qp/logs",
         "/qp/updates",
         "/qp/vpn",
+        "/qp/backgrounds",
       ].sort(),
     );
   });

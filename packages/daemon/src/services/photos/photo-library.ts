@@ -1,8 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import type {
+  GalleryPhoto,
   ImmichConnectRequest,
   ImmichStatus,
   PhotoAlbum,
+  PhotoGalleryQuery,
+  PhotoGalleryResponse,
   PhotoOrder,
   PhotoPlaylistResponse,
   PhotoSelectionRequest,
@@ -16,8 +19,8 @@ import { ImmichClient, type ImmichConnection, ImmichError, type ImmichPhoto, par
 
 /**
  * The photos of the slideshow: those of the chosen Immich albums and today's memories, read again every half hour.
- * Clients never see the Immich server. The image proxy only serves photos of this list and covers of the albums, so
- * nobody can walk through the whole library with it.
+ * Clients never see the Immich server. The image proxy only serves photos of this list, those of the albums that were
+ * opened in the gallery a moment ago, and covers of the albums, so nobody can walk through the whole library with it.
  */
 
 export const IMMICH_IMAGE_PROVIDER = "immich";
@@ -27,12 +30,22 @@ const RETRY_MS = 2 * 60_000;
 const MAX_CACHE_BYTES = 1024 * 1024 * 1024;
 const URL_TTL_S = 12 * 3600;
 const URL_BUCKET_S = 3600;
-/** `<asset id>` = the photo, `<asset id>.s` = small, for album covers. */
+/** Albums of the gallery kept in memory, and how long their list counts as fresh. */
+const MAX_BROWSED = 3;
+const BROWSED_TTL_MS = 10 * 60_000;
+/** `<asset id>` = the photo, `<asset id>.s` = small, for album covers and the gallery grid. */
 const IMAGE_REF = /^([0-9a-f-]{36})(\.s)?$/;
 
 interface Photo extends ImmichPhoto {
   album: string | null;
   memoryYear: number | null;
+}
+
+/** An album opened in the gallery. */
+interface Browsed {
+  at: number;
+  photos: Photo[];
+  ids: Set<string>;
 }
 
 export interface PhotoLibraryOptions {
@@ -54,12 +67,20 @@ export interface PhotoLibraryOptions {
 
 const digest = (seed: string, id: string): string => createHash("sha1").update(`${seed}:${id}`).digest("hex");
 
+const newestFirst = (photos: Iterable<Photo>): Photo[] =>
+  [...photos].sort((a, b) => (b.takenAt ?? "").localeCompare(a.takenAt ?? "") || a.id.localeCompare(b.id));
+
 export class PhotoLibrary {
   private readonly client: ImmichClient;
   private readonly cache: DiskImageCache | null;
   private readonly now: () => number;
   private photos = new Map<string, Photo>();
   private covers = new Set<string>();
+  /** By album id, least recently used first. */
+  private browsed = new Map<string, Browsed>();
+  private readonly browsing = new Map<string, Promise<Browsed>>();
+  /** Gallery order of all photos, valid for one revision. */
+  private gallerySorted: { revision: number; photos: Photo[] } | null = null;
   /** Counts the lists: a sorted copy belongs to one of them. */
   private revision = 0;
   private sorted: { key: string; photos: Photo[] } | null = null;
@@ -185,7 +206,61 @@ export class PhotoLibrary {
     return { slides: slides.map((p) => this.slide(p)), cursor: `${seed}.${offset + slides.length}`, total };
   }
 
+  /** One page of the gallery, newest first: an album, or without one every photo of the slideshow. */
+  async gallery({ album, offset, n }: PhotoGalleryQuery): Promise<Omit<PhotoGalleryResponse, "ok">> {
+    let photos: Photo[];
+    if (album) {
+      photos = (await this.browse(album)).photos;
+    } else {
+      if (this.gallerySorted?.revision !== this.revision) {
+        this.gallerySorted = { revision: this.revision, photos: newestFirst(this.photos.values()) };
+      }
+      photos = this.gallerySorted.photos;
+    }
+    const page = photos
+      .slice(offset, offset + n)
+      .map((p): GalleryPhoto => ({ ...this.slide(p), thumb_url: this.sign(`${p.id}.s`) }));
+    return { photos: page, offset, total: photos.length };
+  }
+
   // ---- internals ---------------------------------------------------------------
+
+  /** The photos of one album, read once for all of its pages. */
+  private async browse(id: string): Promise<Browsed> {
+    const known = this.browsed.get(id);
+    if (known && this.now() - known.at < BROWSED_TTL_MS) {
+      this.browsed.delete(id);
+      this.browsed.set(id, known);
+      return known;
+    }
+    let pending = this.browsing.get(id);
+    if (!pending) {
+      pending = this.readAlbum(id).finally(() => {
+        if (this.browsing.get(id) === pending) this.browsing.delete(id);
+      });
+      this.browsing.set(id, pending);
+    }
+    return pending;
+  }
+
+  private async readAlbum(id: string): Promise<Browsed> {
+    const connection = await this.requireConnection();
+    const { major } = await this.client.version(connection.baseUrl);
+    const album = (await this.client.albums(connection, major)).find((a) => a.id === id);
+    if (!album) throw new ImmichError("not_found");
+    const found = await this.client.albumPhotos(connection, major, id, MAX_PHOTOS);
+    // Disconnected or moved to another server in the meantime.
+    if (this.connection !== connection) throw new ImmichError("not_configured");
+    const photos = newestFirst(found.map((photo) => ({ ...photo, album: album.name, memoryYear: null })));
+    const browsed = { at: this.now(), photos, ids: new Set(photos.map((p) => p.id)) };
+    this.browsed.delete(id);
+    this.browsed.set(id, browsed);
+    for (const oldest of this.browsed.keys()) {
+      if (this.browsed.size <= MAX_BROWSED) break;
+      this.browsed.delete(oldest);
+    }
+    return browsed;
+  }
 
   /** Sorted by a hash of seed and id, so photos that come or go do not move the others. */
   private order(seed: string, order: PhotoOrder): Photo[] {
@@ -204,8 +279,8 @@ export class PhotoLibrary {
   }
 
   private slide(p: Photo): PhotoSlide {
-    const { id, width, height, thumbhash, city, country, album } = p;
-    const more = { taken_at: p.takenAt, memory_year: p.memoryYear };
+    const { id, width, height, thumbhash, city, country, latitude, longitude, album } = p;
+    const more = { latitude, longitude, taken_at: p.takenAt, memory_year: p.memoryYear };
     return { id, url: this.sign(id), width, height, thumbhash, city, country, album, ...more };
   }
 
@@ -219,6 +294,8 @@ export class PhotoLibrary {
     this.run++;
     this.photos = new Map();
     this.covers = new Set();
+    this.browsed = new Map();
+    this.browsing.clear();
     this.revision++;
     this.connection = null;
     this.version = null;
@@ -322,7 +399,8 @@ export class PhotoLibrary {
     const allowed = (ref: string): RegExpExecArray | null => {
       const match = IMAGE_REF.exec(ref);
       const id = match?.[1] ?? "";
-      return (match?.[2] ? this.covers.has(id) : this.photos.has(id)) ? match : null;
+      const listed = this.photos.has(id) || [...this.browsed.values()].some(({ ids }) => ids.has(id));
+      return listed || (match?.[2] && this.covers.has(id)) ? match : null;
     };
     return {
       allowPrivateNetwork: true,

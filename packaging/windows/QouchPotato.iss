@@ -119,6 +119,7 @@ Source: "{#SourceDir}\node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\bin\qp-winhelper.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#SourceDir}\bin\qp-broker.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#SourceDir}\bin\qp-updater.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "{#SourceDir}\bin\qp-splash.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#SourceDir}\packages\*"; DestDir: "{app}\packages"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\node_modules\*"; DestDir: "{app}\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\config\*"; DestDir: "{app}\config"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -132,10 +133,11 @@ Source: "{#SourceDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion skip
 Source: "qouchpotato.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-; "open" starts the daemon if needed and brings the launcher to the front. node.exe is a console program, so the
-; window starts minimized. {auto...} = all users with /ALLUSERS, the current user with /CURRENTUSER.
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\node.exe"; Parameters: """{app}\packages\daemon\dist\main.js"" open"; WorkingDir: "{app}"; IconFilename: "{app}\qouchpotato.ico"; Flags: runminimized; Tasks: startmenu
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\node.exe"; Parameters: """{app}\packages\daemon\dist\main.js"" open"; WorkingDir: "{app}"; IconFilename: "{app}\qouchpotato.ico"; Flags: runminimized; Tasks: desktopicon
+; qp-splash shows the launch screen at once and runs "node.exe main.js open" without a console window: it starts
+; the daemon if needed and brings the launcher to the front. {auto...} = all users with /ALLUSERS, the current user
+; with /CURRENTUSER.
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\bin\qp-splash.exe"; WorkingDir: "{app}"; IconFilename: "{app}\qouchpotato.ico"; Tasks: startmenu
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\bin\qp-splash.exe"; WorkingDir: "{app}"; IconFilename: "{app}\qouchpotato.ico"; Tasks: desktopicon
 
 [UninstallDelete]
 Type: files; Name: "{app}\install.json"

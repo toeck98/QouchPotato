@@ -21,10 +21,13 @@ import {
   type MusicEntry,
   type MusicItem,
   musicNotice,
+  playlistsHint,
   type MusicRepeatMode,
   type MusicState,
   useMusic,
   type UseMusic,
+  useMusicPlaylists,
+  type UseMusicPlaylists,
   useMusicPosition,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
@@ -53,6 +56,8 @@ export function MusicPage({
   onOpenSettings: (tab: SettingsTab) => void;
 }) {
   const control = useMusic(client);
+  const ready = music?.status === "ready";
+  const playlists = useMusicPlaylists(client, ready);
   const { ref, focusKey } = useFocusable<object, HTMLElement>({ focusKey: "PAGE" });
   const notice = music && musicNotice(music);
   // The answer to a command comes at once, its result with the state.
@@ -99,7 +104,7 @@ export function MusicPage({
           <div className="flex min-h-0 flex-1 gap-[3rem]">
             <Player music={music} control={control} />
             <div className="min-h-0 flex-1 overflow-y-auto pr-[0.6rem]">
-              <Lists control={control} />
+              <Lists control={control} playlists={playlists} ready={ready} />
             </div>
           </div>
         )}
@@ -243,22 +248,42 @@ function Player({ music, control }: { music: MusicState; control: UseMusic }) {
   );
 }
 
-function Lists({ control }: { control: UseMusic }) {
-  const { favorites, recent, results, searching } = control;
+function Lists({ control, playlists, ready }: { control: UseMusic; playlists: UseMusicPlaylists; ready: boolean }) {
+  const { favorites, recent, results, ownResults, searching } = control;
   if (searching) return <Empty>Suche läuft …</Empty>;
   if (results) {
-    return results.length > 0 ? (
-      <Entries name="RESULT" title="Suchergebnisse" entries={results} control={control} />
-    ) : (
-      <Empty>Nichts gefunden.</Empty>
+    if (results.length === 0 && ownResults.length === 0) return <Empty>Nichts gefunden.</Empty>;
+    return (
+      <>
+        {ownResults.length > 0 && <Entries name="OWN" title="Deine Playlists" entries={ownResults} control={control} />}
+        {results.length > 0 && <Entries name="RESULT" title="Suchergebnisse" entries={results} control={control} />}
+      </>
     );
   }
-  if (favorites.length === 0 && recent.length === 0) {
-    return <Empty>Suche nach Musik. Was dir gefällt, merkst du dir mit dem Herz.</Empty>;
-  }
+  const hint = playlistsHint(playlists, ready);
   return (
     <>
+      {favorites.length === 0 && recent.length === 0 && (
+        <Empty>Suche nach Musik. Was dir gefällt, merkst du dir mit dem Herz.</Empty>
+      )}
       {favorites.length > 0 && <Entries name="FAVORITE" title="Favoriten" entries={favorites} control={control} />}
+      {hint ? (
+        <section aria-label="Playlists" className="mb-[1.6rem]">
+          <h2 className="mb-[0.6rem] text-[1.5rem] font-bold text-slate-300">Playlists</h2>
+          <p className="text-[1.3rem] text-slate-400">{hint}</p>
+          {ready && (playlists.error || playlists.items) && (
+            <Focusable
+              focusKey="MUSIC_PLAYLISTS_RELOAD"
+              onPress={playlists.reload}
+              className="mt-[0.8rem] rounded-full bg-white/10 px-[1.4rem] py-[0.6rem] text-[1.3rem] font-bold"
+            >
+              Erneut laden
+            </Focusable>
+          )}
+        </section>
+      ) : (
+        <Entries name="PLAYLIST" title="Playlists" entries={playlists.items ?? []} control={control} />
+      )}
       {recent.length > 0 && <Entries name="RECENT" title="Zuletzt gehört" entries={recent} control={control} />}
     </>
   );

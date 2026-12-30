@@ -10,7 +10,13 @@ import {
   type MusicPlayback,
   NO_PLAYBACK,
 } from "./music-backend.js";
-import { applyPearMessage, parsePearSearch, PearApiClient, queueIndexOf } from "./pear-api.js";
+import {
+  applyPearMessage,
+  LIBRARY_PLAYLISTS_PARAMS,
+  parsePearSearch,
+  PearApiClient,
+  queueIndexOf,
+} from "./pear-api.js";
 import { PEAR_HOME, type PearApp } from "./pear-app.js";
 
 /** Plays music with Pear Desktop, which runs on its own in the background. */
@@ -44,6 +50,7 @@ export class PearBackend implements MusicBackend {
   private timer: NodeJS.Timeout | null = null;
   private looking: Promise<boolean> | null = null;
   private launching: Promise<void> | null = null;
+  private searches: Promise<unknown> = Promise.resolve();
   /** The latest wish wins: a start that takes long must not replace it. */
   private wish = 0;
   private readonly fetchFn: typeof fetch;
@@ -133,7 +140,12 @@ export class PearBackend implements MusicBackend {
       if (!this.launching) this.start(PEAR_HOME).catch(() => {});
       throw new MusicError("music_starting");
     }
-    return parsePearSearch(await this.api.call("POST", "search", { query }));
+    return this.ask({ query });
+  }
+
+  async listPlaylists(query: string): Promise<MusicHit[]> {
+    const hits = await this.ask({ query, params: LIBRARY_PLAYLISTS_PARAMS });
+    return hits.filter((hit) => hit.kind === "list");
   }
 
   // ---- internals ---------------------------------------------------------------
@@ -152,6 +164,14 @@ export class PearBackend implements MusicBackend {
   private requireApi(): PearApiClient {
     if (!this.api) throw new MusicError("music_offline");
     return this.api;
+  }
+
+  /** One search after the other: the app answers all that are waiting with the first result that arrives. */
+  private async ask(body: { query: string; params?: string }): Promise<MusicHit[]> {
+    const api = this.requireApi();
+    const answer = this.searches.then(() => api.call("POST", "search", body));
+    this.searches = answer.catch(() => {});
+    return parsePearSearch(await answer);
   }
 
   /** `false`: the song did not arrive in the queue. */

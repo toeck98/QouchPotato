@@ -44,11 +44,11 @@ const repair = (extra: Parameters<typeof runRepair>[0] = {}) =>
   runRepair({ installDir: dir, env: {}, now: () => FIXED_NOW, dataDir, ...extra });
 
 describe("runRepair: data directories", () => {
-  it("recreates all 12 standard sub directories and reports them", async () => {
+  it("recreates all 13 standard sub directories and reports them", async () => {
     const s = await repair();
     expect(s.ok).toBe(true);
     expect(s.dataDir).toBe(dataDir);
-    expect(DATA_DIR_KEYS).toHaveLength(12);
+    expect(DATA_DIR_KEYS).toHaveLength(13);
     const dirs = getDataDirs(dataDir);
     for (const key of DATA_DIR_KEYS) expect(existsSync(dirs[key])).toBe(true);
     expect(s.createdDirs).toEqual([dataDir, ...DATA_DIR_KEYS.map((k) => dirs[k])]);
@@ -88,7 +88,7 @@ describe("runRepair: data directories", () => {
     // With an explicit data dir the data directory is still repaired, but the run is not "ok".
     const withDataDir = await repair();
     expect(withDataDir.ok).toBe(false);
-    expect(withDataDir.createdDirs.length).toBe(13);
+    expect(withDataDir.createdDirs.length).toBe(14);
     expect(readFileSync(file, "utf8")).toBe("{ not json");
   });
 
@@ -319,7 +319,7 @@ describe("repair CLI", () => {
     const text = formatRepairSummary(s);
     expect(text).toMatch(/^QouchPotato repair: OK/);
     expect(text).toContain(`data dir:  ${dataDir}`);
-    expect(text).toContain("13 directories");
+    expect(text).toContain("14 directories");
     expect(formatRepairSummary({ ...s, ok: false, errors: ["bad"] })).toMatch(/FAILED[\s\S]*error: {3}bad/);
   });
 });

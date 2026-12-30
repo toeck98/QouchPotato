@@ -25,8 +25,10 @@ import { type NavTarget, primaryAction } from "./catalog-ui";
 import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
 import type { PlayHandler } from "./HeroInfo";
+import { IdleBackground } from "./IdleBackground";
 import { MiniPlayer } from "./MiniPlayer";
 import { MusicPage } from "./MusicPage";
+import { type GalleryControls, PhotoGallery } from "./PhotoGallery";
 import { PhotosPage } from "./PhotosPage";
 import { PairPhoneOverlay } from "./PairPhoneOverlay";
 import { ProfilePickerOverlay } from "./ProfilePickerOverlay";
@@ -193,6 +195,7 @@ const OVERLAY_KEYS: Record<OverlayRoute["name"], string> = {
   details: "DETAILS_PAGE",
   bluetooth: "BT_PAGE",
   system: "SYSTEM_PAGE",
+  gallery: "GALLERY_PAGE",
 };
 
 interface SteamAsk {
@@ -342,7 +345,10 @@ export default function App() {
     focusLater(pickerReturn.current, fallbackKey());
   };
 
+  const gallery = useRef<GalleryControls>(null);
   const goBack = (): boolean => {
+    // A photo over the whole screen goes back to the grid first.
+    if (gallery.current?.back()) return true;
     // The System page has its own update state, see above.
     if (live.current.overlay?.name === "system") void live.current.updates.refresh();
     return back();
@@ -417,7 +423,10 @@ export default function App() {
   const handleItemFocus = useCallback((item: CatalogItem | null) => {
     focusedItem.current = item;
   }, []);
+  /** A title is selected on the section page: the idle background gives way to its backdrop. */
+  const [selection, setSelection] = useState(false);
   const openDetails = useCallback((item: CatalogItem) => open({ name: "details", item }), [open]);
+  const openGallery = useCallback(() => open({ name: "gallery" }), [open]);
   /** PLAY_PAUSE / gamepad X: starts the item on screen; `false` if there is none. */
   const playCurrent = (): boolean => {
     const { overlay: top, panel: openPanel, pairOpen: pairing, pickerOpen: picking } = live.current;
@@ -553,10 +562,22 @@ export default function App() {
 
   const banner: PlayMessage | null = daemon.lastError ? { kind: "error", text: daemon.lastError } : message;
 
+  const sectionPage = page.name !== "settings" && page.name !== "photos" && page.name !== "music";
+  const onScreen = state?.active_app === undefined || state.active_app === "launcher";
+
   return (
     <FocusContext.Provider value={focusKey}>
       <OledProtection ui={ui} />
       <div ref={ref} className="qp-page-y relative flex h-screen w-screen flex-col gap-[1rem] overflow-clip">
+        {/* First: everything else is painted above it. */}
+        <IdleBackground
+          client={client}
+          mode={ui.idle_background}
+          image={ui.idle_background_image}
+          immich={settings.settings?.immich?.enabled === true}
+          visible={sectionPage && !selection}
+          paused={ambient.active || !onScreen}
+        />
         <TopNav
           active={page.name}
           onNavigate={handleNavigate}
@@ -579,7 +600,7 @@ export default function App() {
             {...(page.tab ? { initialTab: page.tab } : {})}
           />
         ) : page.name === "photos" ? (
-          <PhotosPage client={client} onOpenSettings={openSettings} />
+          <PhotosPage client={client} onOpenSettings={openSettings} onOpenGallery={openGallery} />
         ) : page.name === "music" ? (
           <MusicPage client={client} music={state?.music} onOpenSettings={openSettings} />
         ) : (
@@ -593,6 +614,7 @@ export default function App() {
             onDetails={openDetails}
             onOpenSettings={openSettings}
             onItemFocus={handleItemFocus}
+            onSelectionChange={setSelection}
             accounts={state?.profiles?.jellyfin_accounts}
             profile={accountFilter}
             onProfileChange={setAccountFilter}
@@ -638,6 +660,15 @@ export default function App() {
           />
         )}
         {overlay?.name === "system" && <SystemPage client={client} onClose={goBack} />}
+        {overlay?.name === "gallery" && (
+          <PhotoGallery
+            ref={gallery}
+            client={client}
+            slideDurationS={settings.settings?.ambient?.slide_duration_s ?? 12}
+            onClose={goBack}
+            covered={ambient.active}
+          />
+        )}
 
         {panel === "quick" && (
           <QuickSettingsDrawer

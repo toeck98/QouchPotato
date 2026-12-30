@@ -142,6 +142,8 @@ export const DATA_SUBDIRS = {
   logs: ["logs"],
   updates: ["updates"],
   vpn: ["vpn"],
+  /** Pictures the user puts there for the launcher background. */
+  backgrounds: ["backgrounds"],
 } as const satisfies Record<string, readonly string[]>;
 export type DataDirKey = keyof typeof DATA_SUBDIRS;
 export const DATA_DIR_KEYS = Object.keys(DATA_SUBDIRS) as DataDirKey[];

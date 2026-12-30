@@ -18,6 +18,7 @@ import {
 import { NAV_ITEMS } from "./catalog-ui";
 import { Focusable } from "./Focusable";
 import { AmbientSettingsPanel } from "./AmbientSettingsPanel";
+import { BackgroundSettings } from "./BackgroundSettings";
 import { backdropLoader } from "./imageLoader";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
@@ -46,7 +47,7 @@ const SECTIONS = NAV_ITEMS.filter(
   (item): item is { id: UiSettings["default_section"]; label: string } => item.id !== "settings",
 );
 
-function DisplaySettings({ store }: { store: UseSettings }) {
+function DisplaySettings({ client, store }: { client: DaemonClient; store: UseSettings }) {
   const ui = uiSettingsOf(store.settings);
   const save = (patch: Partial<UiSettings>): void => void store.save({ ui: patch });
   if (!store.settings) {
@@ -73,6 +74,7 @@ function DisplaySettings({ store }: { store: UseSettings }) {
           onChange={(default_section) => save({ default_section })}
         />
       </SettingRow>
+      <BackgroundSettings client={client} store={store} />
       <SettingRow title="Animationen" description="„Reduziert“ schaltet Überblendungen und Bewegungen ab.">
         <Choice
           name="SET_ANIM"
@@ -372,7 +374,7 @@ export function SettingsPage({ client, store, initialTab = "display", trailerSta
             </div>
           )}
           <Panel key={tab}>
-            {tab === "display" && <DisplaySettings store={store} />}
+            {tab === "display" && <DisplaySettings client={client} store={store} />}
             {tab === "system" && (
               <>
                 {onOpenSetup && (

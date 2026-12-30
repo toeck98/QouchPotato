@@ -59,6 +59,10 @@
               "default": true,
               "type": "boolean"
             },
+            "map": {
+              "default": true,
+              "type": "boolean"
+            },
             "now_playing": {
               "default": true,
               "type": "boolean"
@@ -74,7 +78,8 @@
             "album",
             "location",
             "taken_at",
-            "now_playing"
+            "now_playing",
+            "map"
           ],
           "type": "object"
         },
@@ -634,6 +639,29 @@
           ],
           "type": "string"
         },
+        "idle_background": {
+          "default": "default",
+          "enum": [
+            "default",
+            "static",
+            "immich"
+          ],
+          "type": "string"
+        },
+        "idle_background_image": {
+          "anyOf": [
+            {
+              "const": "",
+              "type": "string"
+            },
+            {
+              "maxLength": 128,
+              "pattern": "^(?!\\.)[^/\\\\:\\u0000-\\u001f]+\\.([Jj][Pp][Ee]?[Gg]|[Pp][Nn][Gg]|[Ww][Ee][Bb][Pp]|[Aa][Vv][Ii][Ff])$",
+              "type": "string"
+            }
+          ],
+          "default": ""
+        },
         "language": {
           "default": "de",
           "enum": [
@@ -679,7 +707,9 @@
         "pixel_shift_px",
         "pixel_shift_interval_min",
         "max_ui_luminance_pct",
-        "default_section"
+        "default_section",
+        "idle_background",
+        "idle_background_image"
       ],
       "type": "object"
     },

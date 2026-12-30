@@ -62,6 +62,8 @@ describe("defaults & schema", () => {
       pixel_shift_interval_min: 3,
       max_ui_luminance_pct: 80,
       default_section: "home",
+      idle_background: "default",
+      idle_background_image: "",
     });
     expect(v.jellyfin).toEqual({
       enabled: false,

@@ -7,10 +7,12 @@ import { navKeyOf } from "./TopNav";
 
 /**
  * Router stack of the launcher. Pages (sections and settings) replace each other above the start section; details,
- * Bluetooth and system lie on top of the page, which stays mounted underneath and keeps its rows and position.
+ * Bluetooth, system and the photo gallery lie on top of the page, which stays mounted underneath and keeps its rows
+ * and position.
  */
 export type PageRoute = { name: CatalogSection } | { name: "settings"; tab?: SettingsTab };
-export type OverlayRoute = { name: "details"; item: CatalogItem } | { name: "bluetooth" } | { name: "system" };
+export type OverlayRoute =
+  { name: "details"; item: CatalogItem } | { name: "bluetooth" } | { name: "system" } | { name: "gallery" };
 
 type OverlayEntry = OverlayRoute & {
   /** Focused again when the overlay is closed. */

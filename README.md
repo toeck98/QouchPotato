@@ -118,8 +118,10 @@ Unterschiede der Installationsarten, portables ZIP, Appliance-Skript, Einstellun
 [`docs/user/install.md`](docs/user/install.md). Neue Versionen: [`docs/user/updates.md`](docs/user/updates.md).
 
 Der Installer legt eine **Startmenü-Verknüpfung** an (abwählbar) und auf Wunsch ein **Desktop-Symbol** (standardmäßig
-aus). Ein Klick startet den Daemon, falls er nicht läuft, und holt den Launcher nach vorn. Klappt das nicht, steht der
-Grund in `logs\open.log` im Datenverzeichnis.
+aus). Ein Klick zeigt sofort den Startbildschirm (`bin\qp-splash.exe`, ohne Konsolenfenster), startet den Daemon, falls
+er nicht läuft, und holt den Launcher nach vorn; derselbe Startbildschirm erscheint beim Autostart nach der Anmeldung.
+Spätestens nach 20 Sekunden verschwindet er. Klappt der Start nicht, steht der Grund in `logs\open.log` im
+Datenverzeichnis.
 
 ### Linux – Entwicklung & `--simulate`
 
@@ -234,6 +236,12 @@ beendet ihn, ohne sonst etwas auszulösen. Ein laufender Trailer darf vorher zu 
   `asset.view` und `memory.read`. Er liegt im Secret-Store und wird nie an Launcher oder Handy ausgegeben.
 - **Auswahl:** Alben wählst du unter „Fotos“ oder in der PWA unter „System“. Dazu kommen auf Wunsch die Erinnerungen
   des Tages. Videos werden ausgelassen.
+- **Galerie:** „Fotos → Galerie“ am TV zeigt alle Fotos der Diashow, neueste zuerst, oder ein einzelnes Album. OK öffnet
+  ein Foto im Vollbild: Links/Rechts blättert, OK startet oder stoppt die Diashow ab diesem Foto, „Zurück“ führt ins
+  Raster. Wird nichts gedrückt, übernimmt auch hier nach der eingestellten Zeit der Bildschirmschoner.
+- **Weltkarte:** Kennt Immich den Aufnahmeort eines Fotos (GPS), zeigt der Bildschirmschoner ihn oben rechts auf einer
+  kleinen Weltkarte. Die Karte ist eingebaut; es wird kein Kartendienst aufgerufen. Abschaltbar unter
+  „Einblenden → Weltkarte“.
 - **Scharf in 4K:** QouchPotato zeigt die Vorschaubilder von Immich. Für einen 4K-Fernseher dort unter
   „Administration → Einstellungen → Bilder“ die Vorschaugröße auf 2160p stellen.
 - **Anpassen:** Startzeit, Fotowechsel, Hochformat, Einblendungen, Ambilight und das Ausschalten des Fernsehers stehen
