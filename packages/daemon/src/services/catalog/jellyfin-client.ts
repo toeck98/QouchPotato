@@ -46,6 +46,8 @@ export class JellyfinError extends Error {
 }
 
 export const JELLYFIN_TIMEOUT_MS = 7000;
+const TRICKPLAY_TIMEOUT_MS = 20_000;
+const MAX_TRICKPLAY_BYTES = 16 * 1024 * 1024;
 
 export interface JellyfinUserData {
   PlaybackPositionTicks?: number;
@@ -101,6 +103,8 @@ export interface JellyfinItem {
   RemoteTrailers?: { Url?: string; Name?: string }[];
   LocalTrailerCount?: number;
   UserData?: JellyfinUserData;
+  /** `{ mediaSourceId: { width: info } }`, see `parseTrickplay`. */
+  Trickplay?: unknown;
 }
 
 export interface JellyfinView {
@@ -233,6 +237,48 @@ export class JellyfinClient {
       if (e instanceof JellyfinError && e.code === "not_found") return [];
       throw e;
     }
+  }
+
+  /** One JPEG sheet of trickplay pictures. */
+  async getTrickplaySheet(
+    sheet: { itemId: string; mediaSourceId: string; width: number; index: number },
+    token: string,
+    deviceId: string,
+    signal: AbortSignal,
+  ): Promise<Uint8Array> {
+    const { itemId, mediaSourceId, width, index } = sheet;
+    const url = new URL(`${this.baseUrl()}/Videos/${enc(itemId)}/Trickplay/${width}/${index}.jpg`);
+    url.searchParams.set("mediaSourceId", mediaSourceId);
+    if (!this.tokenAllowed(token, url.origin)) {
+      throw new JellyfinError("auth_failed", "This account belongs to another Jellyfin server, sign in again");
+    }
+    const fetchImpl = this.options.fetch ?? globalThis.fetch;
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    let status: number;
+    try {
+      const res = await fetchImpl(url.toString(), {
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(TRICKPLAY_TIMEOUT_MS)]),
+        headers: { Authorization: this.authorization(deviceId, token) },
+      });
+      status = res.status;
+      if (!res.ok) await res.body?.cancel();
+      else {
+        for await (const chunk of res.body ?? []) {
+          size += chunk.byteLength;
+          // Leaving the loop cancels the download.
+          if (size > MAX_TRICKPLAY_BYTES) break;
+          chunks.push(chunk);
+        }
+      }
+    } catch {
+      throw new JellyfinError("unreachable", "The trickplay pictures cannot be loaded");
+    }
+    if (status === 404) throw new JellyfinError("not_found", "Not found on the Jellyfin server");
+    if (status !== 200) throw new JellyfinError("upstream_error", `Jellyfin answered ${status}`);
+    if (size > MAX_TRICKPLAY_BYTES) throw new JellyfinError("upstream_error", "The trickplay sheet is too large");
+    return Buffer.concat(chunks);
   }
 
   /** Base URL without trailing slash (keeps a reverse-proxy path prefix). */
@@ -475,7 +521,7 @@ export class JellyfinClient {
 
   /** `null` if the item does not exist or the user may not see it. */
   getItemDetail(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
-    const fields = "Overview,Genres,MediaStreams,MediaSources,People,ImageBlurHashes";
+    const fields = "Overview,Genres,MediaStreams,MediaSources,People,ImageBlurHashes,Trickplay";
     return this.getItem(itemId, userId, token, deviceId, fields);
   }
 

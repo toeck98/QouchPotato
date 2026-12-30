@@ -16,6 +16,7 @@ import type { ActivityTracker } from "./activity-tracker.js";
 import { ChildProcessRunner, type ManagedProcess, type ProcessRunner } from "./app-manager.js";
 import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "./media-bridge.js";
 import type { MpvProvider } from "./mpv-provider.js";
+import { SEEK_MESSAGE, SEEK_SECTION, SeekPreview, type SeekPreviewSource } from "./player/seek-preview.js";
 import { TrackMenu } from "./track-menu.js";
 import { pickTvAudioEndpoint, TV_NAME } from "./tv-audio-output.js";
 
@@ -81,11 +82,15 @@ export class MpvIpcClient {
     stream.on("close", () => this.drop());
   }
 
-  command(command: readonly unknown[], timeoutMs = this.options.requestTimeoutMs ?? 5000): Promise<unknown> {
+  /** `command`: the words, or an object for the commands that need named arguments. */
+  command(
+    command: readonly unknown[] | Readonly<Record<string, unknown>>,
+    timeoutMs = this.options.requestTimeoutMs ?? 5000,
+  ): Promise<unknown> {
     if (this.closed) return Promise.reject(new Error("mpv connection is closed"));
     const id = this.nextId++;
     // Only the command name goes into errors: arguments may carry secrets.
-    const name = String(command[0]);
+    const name = String(Array.isArray(command) ? command[0] : (command as Record<string, unknown>)["name"]);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -325,6 +330,8 @@ interface Session {
   tracks: PlayerTrack[];
   menu: TrackMenu;
   menuTimer: unknown;
+  /** Set once there are pictures to show while seeking. */
+  preview: SeekPreview | null;
   /** The file is loaded, and the viewer was told about the track menu. */
   loaded: boolean;
   hinted: boolean;
@@ -559,6 +566,34 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     return true;
   }
 
+  /**
+   * Left and right show a preview of the target instead of seeking right away. Only for the playback `request`
+   * started: `false` if that one is over.
+   */
+  async enableSeekPreview(request: PlayRequest, source: SeekPreviewSource): Promise<boolean> {
+    const s = this.current();
+    if (!s?.client || s.request !== request || s.preview) return false;
+    const preview = new SeekPreview({
+      source,
+      // The client changes with a new connection.
+      command: (command) => s.client?.command(command) ?? Promise.reject(new Error("mpv connection is closed")),
+      status: () => this.statusOf(s),
+      setTimeout: this.setTimer,
+      clearTimeout: this.clearTimer,
+      ...(this.options.log ? { log: this.options.log } : {}),
+    });
+    s.preview = preview;
+    try {
+      await this.armPreview(s);
+    } catch (e) {
+      this.options.log?.warn(`[player] no seek preview: ${errMsg(e)}`);
+      await s.client?.command(["disable-section", SEEK_SECTION]).catch(() => undefined);
+      preview.dispose();
+      return false;
+    }
+    return true;
+  }
+
   async seek(positionSec: number): Promise<boolean> {
     const s = this.current();
     if (!s?.client) return false;
@@ -658,6 +693,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       tracks: [],
       menu: new TrackMenu(),
       menuTimer: null,
+      preview: null,
       loaded: false,
       hinted: false,
       reconnects: 0,
@@ -705,6 +741,10 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     try {
       if (attempt > MAX_RECONNECTS) throw new Error("connection lost repeatedly");
       await this.attach(session, 2000);
+      // Input sections end with the connection that defined them.
+      await this.armPreview(session).catch((e: unknown) => {
+        this.options.log?.warn(`[player] seek preview lost: ${errMsg(e)}`);
+      });
     } catch (e) {
       if (session.hasExited || session.ending) return;
       this.options.log?.warn(`[player] lost the mpv connection: ${errMsg(e)}`);
@@ -763,6 +803,15 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     }
   }
 
+  // ---- seek preview ----------------------------------------------------------
+
+  private async armPreview(session: Session): Promise<void> {
+    if (!session.preview) return;
+    await session.preview.arm();
+    // The section enabled last wins: an open track menu keeps its keys.
+    if (session.menu.isOpen) await session.client?.command(["enable-section", MENU_SECTION]);
+  }
+
   // ---- track menu ------------------------------------------------------------
 
   /** Nobody would guess that OK does something while a film runs. */
@@ -778,6 +827,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     const { menu } = session;
     try {
       if (action === "open") {
+        await session.preview?.close();
         if (!menu.open(session.tracks)) {
           await client.command(["show-text", "Keine weiteren Ton- oder Untertitelspuren", 3000]);
           return;
@@ -838,6 +888,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         break;
       case "seek":
         session.seeking = true;
+        // Somebody else jumped: the target in the preview is outdated.
+        void session.preview?.close();
         break;
       case "file-loaded":
         void this.addSubtitles(session).then(() => {
@@ -847,6 +899,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         break;
       case "client-message":
         if (event.args?.[0] === MENU_MESSAGE) void this.onMenuMessage(session, event.args[1]);
+        else if (event.args?.[0] === SEEK_MESSAGE && !session.menu.isOpen) void session.preview?.handle(event.args[1]);
         break;
       case "playback-restart":
         if (!session.seeking) break;
@@ -955,6 +1008,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
   private async teardown(session: Session, reason: PlayerEndReason): Promise<void> {
     this.clearTimer(session.pauseTimer);
     this.clearTimer(session.menuTimer);
+    session.preview?.dispose();
     // The last observed position, also at `eof`: a stream that broke off ends the same way, and reporting the
     // full duration would mark the item as watched.
     const info: PlayerEndInfo = { reason, positionSec: session.positionSec, durationSec: session.durationSec };

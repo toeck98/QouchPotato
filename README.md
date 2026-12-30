@@ -233,6 +233,13 @@ höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spiele
 - **Falscher Trailer?** In der PWA den Titel unter „Mediathek“ öffnen und einen YouTube-Link einfügen. Unter „System“
   stehen Fortschritt und Speicher; dort lassen sich die Downloads anhalten und der Cache leeren.
 
+### Spulvorschau (eingebauter Player)
+
+Hat Jellyfin für einen Titel Trickplay-Bilder erzeugt (je Bibliothek einzuschalten), öffnet Links/Rechts im eingebauten
+Player eine Vorschau mit Zeitleiste (10 s je Schritt, Hoch/Runter 60 s). Der Film läuft dabei weiter: OK springt zur
+gewählten Stelle, „Zurück“ bricht ab. Die Bilder schneidet `ffmpeg` zu (kommt mit den Trailer-Werkzeugen oder aus dem
+`PATH`). Ohne Trickplay-Daten oder `ffmpeg` spult mpv wie gewohnt. Jellyfin Media Player ist davon nicht betroffen.
+
 ### Fotos und Bildschirmschoner
 
 Ohne Eingabe zeigt der Launcher nach 10 Minuten einen Bildschirmschoner: Fotos aus [Immich](https://immich.app/) mit
