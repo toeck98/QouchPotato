@@ -6,7 +6,7 @@ import path from "node:path";
 import { launchParamsSchema } from "@qouchpotato/protocol";
 import type { QouchPotatoConfig } from "../config/index.js";
 import { defaultDataDir } from "../core/install-context.js";
-import { FocusGuard, type WindowController, type WindowHandle } from "../platform/win32-window.js";
+import { FocusGuard, SW, type WindowController, type WindowHandle } from "../platform/win32-window.js";
 import type { AppId } from "../state/types.js";
 import type { StateStore } from "../state/state-store.js";
 import type { YoutubeBridge } from "./youtube-bridge.js";
@@ -158,6 +158,8 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
   emulationstation: "exe",
   // A state set by the Steam game watcher, never a process of its own.
   steam_game: "exe",
+  // Windows itself: "launching" it closes the launcher.
+  desktop: "exe",
 });
 
 /**
@@ -414,6 +416,7 @@ const DEFAULT_MATCHERS: Record<AppId, WindowMatcher> = {
   steam: { titleIncludes: ["Steam Big Picture", "Steam"] },
   emulationstation: { titleIncludes: ["ES-DE", "EmulationStation"] },
   steam_game: { titleIncludes: [] }, // matches no window
+  desktop: { titleIncludes: [] },
 };
 
 function hasFlag(args: readonly string[], name: string): boolean {
@@ -688,6 +691,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
    * affect a newly spawned process (a `uri` app re-opens its deep link), `return_to` is always taken over.
    */
   launch(app: AppId, params?: AppLaunchParams, trusted?: TrustedLaunchOptions): Promise<AppLaunchResult> {
+    if (app === "desktop") return this.enqueue(() => this.doLaunch(app));
     if (app === "steam_game") {
       // The running game is already on screen; there is nothing that could be started under this id.
       return this.getActiveApp() === app
@@ -868,8 +872,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   restoreFocus(): Promise<boolean> {
     return this.enqueue(async () => {
       const active = this.getActiveApp();
-      // The game's window is not ours to choose, and the launcher must not cover it.
-      if (active === "steam_game") return false;
+      // The game's window is not ours to choose, and the launcher must not cover it. The desktop was asked for.
+      if (active === "steam_game" || active === "desktop") return false;
       if (this.claim?.app === active) {
         const handle = this.claimWindow();
         return handle !== null && this.windows.setForegroundWindow(handle);
@@ -1072,7 +1076,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
         return { command: cmd.command, args: [...cmd.args, ...extra] };
       }
       case "steam_game":
-        throw new AppLaunchError("unsupported", "steam_game cannot be launched");
+      case "desktop":
+        throw new AppLaunchError("unsupported", `${app} has no process of its own`);
       case "emulationstation": {
         const cmd = buildEmulationStationCommand(this.config);
         return { command: cmd.command, args: [...cmd.args, ...extra] };
@@ -1207,6 +1212,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     params: AppLaunchParams = {},
     trusted?: TrustedLaunchOptions,
   ): Promise<AppLaunchResult> {
+    if (app === "desktop") return this.showDesktop();
     const resolved = this.resolveApp(app);
     const returnTo = params.return_to !== undefined && params.return_to !== app ? params.return_to : resolved.returnTo;
     await this.takeScreen(app, resolved.type);
@@ -1251,6 +1257,36 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     if (entry.type === "kiosk") entry.shown ||= this.hasOwnWindow(entry);
     await this.closeOthers(app, this.opts.closeOthersOnSwitch === true);
     return { app, started, focused, pid: entry.proc.pid };
+  }
+
+  /**
+   * Leaves the appliance for the Windows desktop: the launcher is closed on purpose (nothing restarts it and the
+   * FocusGuard has no target) until something is launched again. Other apps keep running, minimized.
+   */
+  private async showDesktop(): Promise<AppLaunchResult> {
+    const previous = this.getActiveApp();
+    await this.takeScreen("desktop", this.resolveApp("desktop").type);
+    this.focusGuard.setTarget(null);
+    // Before anything is stopped: an app that is no longer active does not return to the launcher.
+    this.state.setActiveApp("desktop");
+    await this.closeOthers("desktop");
+    // A launcher this manager lost track of (restart limit, earlier run) would stay on top.
+    if (this.running.has("launcher")) await this.doStop("launcher");
+    else await this.endLeftoverBrowser("launcher");
+    this.minimizeApps(previous);
+    return { app: "desktop", started: false, focused: false, pid: undefined };
+  }
+
+  /** Gets fullscreen apps out of the way; `previous` may live on in a process that is not tracked (Steam). */
+  private minimizeApps(previous: AppId): void {
+    for (const app of new Set([...this.running.keys(), previous])) {
+      const entry = this.running.get(app);
+      if (app === "launcher" || entry?.type === "background") continue;
+      // By title only for what hands its window to another process: a title can also be somebody else's window.
+      const handedOff = app === previous && (app === "steam" || this.resolveApp(app).type === "uri");
+      const handle = entry ? this.resolveWindow(app) : handedOff ? this.findWindowByMatcher(app) : null;
+      if (handle !== null) this.windows.showWindow(handle, SW.MINIMIZE);
+    }
   }
 
   private async closeOthers(app: AppId, all = false): Promise<void> {

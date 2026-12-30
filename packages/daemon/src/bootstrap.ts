@@ -358,6 +358,11 @@ export interface CreateDaemonOptions {
    * sent, stores flushed). The CLI exits the process here; default: nothing.
    */
   onUpdateShutdown?: () => void;
+  /**
+   * Called after the viewer quit QouchPotato from the launcher and the daemon stopped itself. The CLI exits the
+   * process with code 0 here, so the scheduled task does not restart it; default: nothing.
+   */
+  onQuit?: () => void;
 }
 
 export type DaemonWinHelper = IdleSource &
@@ -509,6 +514,9 @@ export class SimulatedSystemPowerController implements SystemPowerController {
     this.logger?.info(`[power] simulated "${action}" (host untouched)`);
   }
 }
+
+/** Lets the answer to `quit` leave before the API closes. */
+const QUIT_DELAY_MS = 200;
 
 const PACKAGES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -1210,6 +1218,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       mpv,
       appInstaller: new WingetAppInstaller({ env, log, ...(native ? {} : createSimulatedWinget()) }),
       power,
+      quit: () => requestQuit(),
       settings,
       youtubeUserAgent: config.apps.youtube.user_agent,
       youtubeBridge: {
@@ -1392,6 +1401,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   hotkeyAdapter?.on("hotkey_error", (e) => log.warn(`[hotkeys] ${e.message}`));
 
   // ---- lifecycle ----------------------------------------------------------------
+  let quitting = false;
+  /** Quit from the launcher: the regular stop (which also closes every app this daemon started). */
+  const requestQuit = (): void => {
+    if (quitting) return;
+    quitting = true;
+    log.info("[daemon] quit requested from the launcher, shutting down");
+    setTimeout(() => void stop().then(() => options.onQuit?.()), QUIT_DELAY_MS);
+  };
+
   let started: Promise<ListenInfo> | null = null;
   let stopping: Promise<void> | null = null;
 

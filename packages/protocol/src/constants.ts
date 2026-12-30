@@ -11,7 +11,8 @@ export const SUPPORTED_PROTOCOL_VERSIONS = [1, PROTOCOL_VERSION] as const;
 
 /**
  * Values of `state.active_app`. `steam_game` is set by the daemon while a game started through Steam runs; it is a
- * state, not an app that can be launched.
+ * state, not an app that can be launched. `desktop` closes the launcher and leaves the Windows desktop on screen until
+ * something else is launched.
  */
 export const APP_IDS = [
   "launcher",
@@ -21,6 +22,7 @@ export const APP_IDS = [
   "steam",
   "emulationstation",
   "steam_game",
+  "desktop",
 ] as const;
 export type AppId = (typeof APP_IDS)[number];
 
@@ -50,6 +52,13 @@ export const SYSTEM_POWER_ACTIONS = ["suspend", "reboot", "poweroff", "tv_on", "
 export type SystemPowerAction = (typeof SYSTEM_POWER_ACTIONS)[number];
 /** UI name of {@link SystemPowerAction}. */
 export type PowerAction = SystemPowerAction;
+
+/** `POST /api/v1/system/app`: leave for the Windows desktop, or quit QouchPotato (only from the launcher). */
+export const SYSTEM_APP_ACTIONS = ["desktop", "quit"] as const;
+export type SystemAppAction = (typeof SYSTEM_APP_ACTIONS)[number];
+
+/** `state.updates.state` values during which an updater is at work: QouchPotato must not be quit then. */
+export const UPDATE_RUNNING_STATES: readonly string[] = ["downloading", "verifying", "installing"];
 
 /**
  * Commands the daemon pushes to the UIs (v1: `UI_COMMAND`, v2: `EVENT { name: "ui_command" }`).

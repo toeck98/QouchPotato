@@ -8,6 +8,7 @@ import {
   MEDIA_TRANSPORT_ACTIONS,
   REMOTE_KEYS,
   type RemoteKey,
+  SYSTEM_APP_ACTIONS,
   SYSTEM_POWER_ACTIONS,
   VOLUME_KEYS,
 } from "./constants.js";
@@ -74,6 +75,7 @@ export const vpnActionBodySchema = z
   });
 
 export const powerBodySchema = z.object({ action: z.enum(SYSTEM_POWER_ACTIONS) }).strict();
+export const systemAppBodySchema = z.object({ action: z.enum(SYSTEM_APP_ACTIONS) }).strict();
 
 /** Longest accepted seek position (7 days). */
 export const MAX_SEEK_POSITION_S = 604_800;

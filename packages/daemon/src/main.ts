@@ -53,6 +53,8 @@ async function main(): Promise<void> {
     ...(args.simulate || isSimulateEnv() ? { simulate: true } : {}),
     // Self-update handoff: the daemon already said BYE and stopped; exiting lets qp-updater install.
     onUpdateShutdown: () => process.exit(0),
+    // Exit code 0: the scheduled task only restarts a daemon that failed.
+    onQuit: () => process.exit(0),
   });
   const log = daemon.logger;
 

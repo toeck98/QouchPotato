@@ -34,6 +34,7 @@ import {
   Wifi,
   WifiOff,
   Hand,
+  Monitor,
   X,
 } from "lucide-react";
 import {
@@ -593,6 +594,12 @@ function RemoteApp({
               </Btn>
               <Btn onPress={() => confirmPower("poweroff", "PC Herunterfahren")} className="col-span-2 !bg-rose-600/50">
                 <Power className="h-5 w-5" /> PC Poweroff
+              </Btn>
+              <Btn
+                onPress={() => d.systemApp("desktop")}
+                className={`col-span-2 ${state?.active_app === "desktop" ? "!bg-indigo-600 ring-2 ring-indigo-300" : ""}`}
+              >
+                <Monitor className="h-5 w-5" /> Zum Windows-Desktop
               </Btn>
             </div>
           </Section>

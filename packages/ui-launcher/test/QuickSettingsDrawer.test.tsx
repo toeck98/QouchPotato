@@ -16,6 +16,7 @@ function renderDrawer(state = makeState()) {
     onOpenBluetooth: vi.fn(),
     onOpenPairPhone: vi.fn(),
     onPower: vi.fn(),
+    onSystemApp: vi.fn(),
   };
   render(<QuickSettingsDrawer state={state} {...handlers} />);
   return handlers;
@@ -77,5 +78,33 @@ describe("QuickSettingsDrawer", () => {
     expect(onPower.mock.calls.map((c) => c[0])).toEqual(["tv_standby", "suspend", "reboot"]);
     press("Wirklich herunterfahren?");
     expect(onPower).toHaveBeenLastCalledWith("poweroff");
+  });
+
+  it("leaves for the Windows desktop at once", () => {
+    const { onSystemApp } = renderDrawer();
+    press("Zum Windows-Desktop");
+    expect(onSystemApp.mock.calls).toEqual([["desktop"]]);
+  });
+
+  it("quits only after the dialog was confirmed", () => {
+    const { onSystemApp } = renderDrawer();
+    press("QouchPotato beenden");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    press("Abbrechen");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onSystemApp).not.toHaveBeenCalled();
+    press("QouchPotato beenden");
+    press("Beenden");
+    expect(onSystemApp.mock.calls).toEqual([["quit"]]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("cannot be quit while an update runs", () => {
+    const updates = { state: "installing" } as NonNullable<ReturnType<typeof makeState>["updates"]>;
+    const { onSystemApp } = renderDrawer(makeState({ updates }));
+    press("QouchPotato beenden");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "QouchPotato beenden" })).toHaveAttribute("aria-disabled", "true");
+    expect(onSystemApp).not.toHaveBeenCalled();
   });
 });

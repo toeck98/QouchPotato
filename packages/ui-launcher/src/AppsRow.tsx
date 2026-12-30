@@ -3,7 +3,7 @@ import { FocusRow } from "./CatalogRow";
 import { Focusable } from "./Focusable";
 import type { AppId } from "./types";
 
-export type LaunchableApp = Exclude<AppId, "launcher" | "steam_game">;
+export type LaunchableApp = Exclude<AppId, "launcher" | "steam_game" | "desktop">;
 
 interface AppTile {
   id: LaunchableApp;

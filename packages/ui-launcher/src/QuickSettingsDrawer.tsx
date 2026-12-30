@@ -1,9 +1,11 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
+import { FocusContext, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import {
   Bluetooth,
   Lightbulb,
+  LogOut,
   Minus,
+  Monitor,
   Moon,
   Plus,
   Power,
@@ -15,10 +17,10 @@ import {
   Tv,
   X,
 } from "lucide-react";
-import { ambilightEffectsOf } from "@qouchpotato/ui-core";
+import { ambilightEffectsOf, UPDATE_RUNNING_STATES } from "@qouchpotato/ui-core";
 import { DEFAULT_EFFECT, MODE_LABELS, MODE_ORDER, stepBrightness } from "./ambilight";
 import { Focusable } from "./Focusable";
-import type { AmbilightMode, AmbilightPatch, PowerAction, SystemState } from "./types";
+import type { AmbilightMode, AmbilightPatch, PowerAction, SystemAppAction, SystemState } from "./types";
 
 /** Restarting or shutting down needs a second press within this time. */
 export const POWER_CONFIRM_MS = 5000;
@@ -32,6 +34,48 @@ const POWER_ACTIONS: readonly { action: PowerAction; label: string; icon: typeof
 
 const TILE =
   "flex items-center gap-[0.9rem] rounded-[1.1rem] px-[1.4rem] py-[0.9rem] text-[1.35rem] font-semibold leading-tight";
+
+/** Asked before QouchPotato is quit: nothing but the PC itself brings it back. */
+function QuitDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+  const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
+    focusKey: "QUIT_DIALOG",
+    isFocusBoundary: true,
+    focusBoundaryDirections: ["up", "down", "left", "right"],
+    preferredChildFocusKey: "QUIT_CANCEL",
+    saveLastFocusedChild: false,
+  });
+  useEffect(() => {
+    focusSelf();
+  }, [focusSelf]);
+
+  return (
+    <FocusContext.Provider value={focusKey}>
+      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80">
+        <div
+          ref={ref}
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="QouchPotato beenden?"
+          className="flex w-[40rem] flex-col gap-[1.6rem] rounded-[1.6rem] bg-[#0b0d16] p-[2.4rem] ring-1 ring-white/15"
+        >
+          <h2 className="text-[2rem] font-extrabold">QouchPotato beenden?</h2>
+          <p className="text-[1.35rem] text-slate-300">
+            Laufende Apps werden geschlossen, Handy und Home Assistant erreichen das Gerät nicht mehr. Zurück geht es
+            über die Verknüpfung oder mit der nächsten Anmeldung.
+          </p>
+          <div className="grid grid-cols-2 gap-[0.8rem]">
+            <Focusable focusKey="QUIT_CANCEL" onPress={onCancel} className={`${TILE} justify-center bg-white/10`}>
+              Abbrechen
+            </Focusable>
+            <Focusable focusKey="QUIT_CONFIRM" onPress={onConfirm} className={`${TILE} justify-center bg-rose-600/60`}>
+              Beenden
+            </Focusable>
+          </div>
+        </div>
+      </div>
+    </FocusContext.Provider>
+  );
+}
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -52,6 +96,7 @@ export interface QuickSettingsDrawerProps {
   onOpenBluetooth: () => void;
   onOpenPairPhone: () => void;
   onPower: (action: PowerAction) => void;
+  onSystemApp: (action: SystemAppAction) => void;
 }
 
 /** Slide-out panel for everything that is changed in passing (yellow key or the button in the navigation). */
@@ -64,6 +109,7 @@ export function QuickSettingsDrawer({
   onOpenBluetooth,
   onOpenPairPhone,
   onPower,
+  onSystemApp,
 }: QuickSettingsDrawerProps) {
   const { ref, focusKey, focusSelf } = useFocusable<object, HTMLDivElement>({
     focusKey: "QUICK_SETTINGS",
@@ -82,6 +128,13 @@ export function QuickSettingsDrawer({
     const timer = window.setTimeout(() => setConfirming(null), POWER_CONFIRM_MS);
     return () => window.clearTimeout(timer);
   }, [confirming]);
+
+  const [askingQuit, setAskingQuit] = useState(false);
+  const updating = UPDATE_RUNNING_STATES.includes(state?.updates?.state ?? "");
+  const closeQuitDialog = (): void => {
+    setAskingQuit(false);
+    setFocus("QS_QUIT");
+  };
 
   const amb = state?.ambilight;
   const vpn = state?.vpn;
@@ -240,10 +293,34 @@ export function QuickSettingsDrawer({
                   {confirming === action ? confirm : label}
                 </Focusable>
               ))}
+              <Focusable focusKey="QS_DESKTOP" onPress={() => onSystemApp("desktop")} className={`${TILE} bg-white/10`}>
+                <Monitor className="h-[1.6rem] w-[1.6rem] shrink-0" aria-hidden="true" />
+                Zum Windows-Desktop
+              </Focusable>
+              <Focusable
+                focusKey="QS_QUIT"
+                onPress={() => setAskingQuit(true)}
+                disabled={updating}
+                className={`${TILE} bg-white/10`}
+              >
+                <LogOut className="h-[1.6rem] w-[1.6rem] shrink-0" aria-hidden="true" />
+                QouchPotato beenden
+              </Focusable>
             </div>
+            {updating && <div className="text-[1.25rem] text-amber-200">Während eines Updates nicht möglich.</div>}
           </Group>
         </div>
       </div>
+      {/* An update that starts meanwhile takes the question away. */}
+      {askingQuit && !updating && (
+        <QuitDialog
+          onCancel={closeQuitDialog}
+          onConfirm={() => {
+            closeQuitDialog();
+            onSystemApp("quit");
+          }}
+        />
+      )}
     </FocusContext.Provider>
   );
 }
