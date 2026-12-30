@@ -9,10 +9,16 @@ import { WebSocket, WebSocketServer } from "ws";
 import { createDaemon, type QouchPotatoDaemon } from "../src/bootstrap.js";
 import { loadConfig, migrateLegacy, type QouchPotatoConfig } from "../src/config/index.js";
 import { MemorySecretStore } from "../src/core/secret-store.js";
+import { MediaUrlSigner } from "../src/security/media-signer.js";
 import { SettingsStore } from "../src/core/settings-store.js";
 import { roleAllows, routePermission } from "../src/security/pairing.js";
 import { resolveAccount, type ResolveAccountInput } from "../src/services/catalog/account-resolver.js";
-import { hashPin, type JellyfinSocket, verifyPin } from "../src/services/catalog/jellyfin-account-manager.js";
+import {
+  AVATAR_REFRESH_MS,
+  hashPin,
+  type JellyfinSocket,
+  verifyPin,
+} from "../src/services/catalog/jellyfin-account-manager.js";
 import { createJellyfinIntegration } from "../src/services/catalog/jellyfin-integration.js";
 import { defaultConfig, waitFor } from "./helpers/fakes.js";
 
@@ -83,6 +89,10 @@ class FakeJellyfin {
   readonly quickConnect = new Map<string, User | null>();
   readonly password = `pw-${randomUUID()}`;
   imageRedirect: string | null = null;
+  /** `PrimaryImageTag` per user; users without an entry have no picture. */
+  readonly pictures = new Map<User, string>();
+  /** `false`: a server before 10.9, without `/UserImage`. */
+  userImageRoute = true;
 
   async start(): Promise<void> {
     const { app } = this;
@@ -92,7 +102,11 @@ class FakeJellyfin {
     const session = (user: User) => {
       const token = randomUUID();
       this.tokens.set(token, user);
-      return { AccessToken: token, User: { Id: `u-${user}`, Name: user } };
+      return { AccessToken: token, User: userBody(user) };
+    };
+    const userBody = (user: User) => {
+      const tag = this.pictures.get(user);
+      return { Id: `u-${user}`, Name: user, ...(tag ? { PrimaryImageTag: tag } : {}) };
     };
     const userOf = (req: FastifyRequest): User => {
       const token = /Token="([^"]+)"/.exec(req.headers.authorization ?? "")?.[1] ?? "";
@@ -173,6 +187,10 @@ class FakeJellyfin {
         : reply.header("Content-Type", "image/png").send(PNG);
     app.get("/Items/:id/Images/:type", image);
     app.get("/Items/:id/Images/:type/0", image);
+
+    app.get("/Users/:userId", async (req) => userBody(userOf(req)));
+    app.get("/UserImage", async (req, reply) => (this.userImageRoute ? image(req, reply) : reply.code(404).send()));
+    app.get("/Users/:userId/Images/Primary", image);
 
     this.url = await app.listen({ host: "127.0.0.1", port: 0 });
     app.server.on("upgrade", (req, socket, head) => {
@@ -627,6 +645,108 @@ describe("image proxy", () => {
     } finally {
       await elsewhere.close();
     }
+  });
+});
+
+describe("profile pictures", () => {
+  const avatarOf = (name: string): string | undefined =>
+    daemon.state.getState().profiles?.jellyfin_accounts.find((a) => a.name === name)?.avatar_url;
+
+  it("signs the picture in the state and on the cards, only for users who have one", async () => {
+    fake.pictures.set("alice", "pa");
+    await startDaemon();
+    await loginAll();
+    expect(avatarOf("alice")).toMatch(/^\/img\/v1\/jf\/u-alice~User~pa\?exp=\d+&sig=/);
+    expect(avatarOf("bob")).toBeUndefined();
+    const exp = Number(new URL(avatarOf("alice") as string, fake.url).searchParams.get("exp"));
+    expect(exp - Date.now() / 1000).toBeGreaterThan(24 * 3600 - 60);
+
+    const badges = row(await section("home"), "latest")[0]?.accounts ?? [];
+    expect(badges.find((a) => a.name === "alice")?.avatar_url).toContain("/u-alice~User~pa?");
+    expect(badges.find((a) => a.name === "bob")).not.toHaveProperty("avatar_url");
+  });
+
+  it.each([
+    ["/UserImage", true, "/UserImage?userId=u-alice&tag=pa"],
+    ["the older route", false, "/Users/u-alice/Images/Primary?tag=pa"],
+  ])("serves the picture from %s with the token added server side", async (_name, modern, upstream) => {
+    fake.pictures.set("alice", "pa");
+    fake.userImageRoute = modern;
+    await startDaemon();
+    await login("alice");
+    const res = await daemon.api.app.inject({ method: "GET", url: avatarOf("alice") as string });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/png");
+    expect(fake.requests.at(-1)?.url).toContain(upstream);
+    expect(fake.requests.at(-1)?.authorization).toContain("Token=");
+  });
+
+  it("rejects a tampered or expired signature and users that are not connected", async () => {
+    fake.pictures.set("alice", "pa");
+    await startDaemon();
+    await login("alice");
+    const url = avatarOf("alice") as string;
+    for (const bad of [url.replace("~pa?", "~other?"), url.replace(/exp=\d+/, "exp=1")]) {
+      expect((await daemon.api.app.inject({ method: "GET", url: bad })).statusCode).toBe(403);
+    }
+    await expect(daemon.imageProxy.get("jf", "u-bob~User~pb")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("reads the pictures again on a timer, renews the URL and stops without accounts", async () => {
+    fake.pictures.set("alice", "pa");
+    await startDaemon((c) => {
+      c.jellyfin.server_url = "";
+      c.jellyfin.enabled = false;
+    });
+    let now = Date.parse("2026-12-24T12:00:00Z");
+    const settings = new SettingsStore({
+      file: path.join(dir, "own.json"),
+      debounceMs: 0,
+      defaults: { jellyfin: { server_url: fake.url } },
+    });
+    const signer = new MediaUrlSigner("k".repeat(32), { now: () => now });
+    const make = () =>
+      createJellyfinIntegration({
+        config: testConfig().jellyfin,
+        settings,
+        secrets,
+        state: daemon.state,
+        catalog: daemon.catalog,
+        imageProxy: daemon.imageProxy,
+        signer,
+        instanceId: "inst",
+        version: "1.0.0",
+        timers,
+        webSocket: null,
+      });
+    const jf = make();
+    jf.start();
+    expect(timers.pending.size).toBe(0);
+    const account = await jf.accounts.loginWithPassword({ username: "alice", password: fake.password });
+    const first = account.avatar_url as string;
+    expect(timers.scheduled).toContain(AVATAR_REFRESH_MS);
+
+    now += 24 * 3600_000;
+    timers.fire();
+    await waitFor(() => avatarOf("alice") !== first);
+    expect(avatarOf("alice")).toContain("~User~pa?");
+
+    fake.pictures.set("alice", "pa2");
+    timers.fire();
+    await waitFor(() => avatarOf("alice")?.includes("~User~pa2?") === true);
+
+    // A restart reads the tag from the server.
+    jf.stop();
+    const restarted = make();
+    restarted.start();
+    await waitFor(() => restarted.accounts.summaries()[0]?.avatar_url !== undefined);
+
+    fake.pictures.delete("alice");
+    timers.fire();
+    await waitFor(() => avatarOf("alice") === undefined);
+    await restarted.accounts.deleteAccount(account.id);
+    expect(timers.pending.size).toBe(0);
+    restarted.stop();
   });
 });
 
