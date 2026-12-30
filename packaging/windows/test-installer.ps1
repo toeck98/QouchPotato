@@ -7,7 +7,7 @@
     User mode (default, no admin rights needed):
       1. /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=<temp>\app /DATADIR=<temp>\data /LOG=<log>
       2. install.json parses, mode == "user", data_dir / install_dir / installer_version / installed_at are right
-      3. bundled node.exe runs packages\daemon\dist\main.js --help; qp-winhelper/qp-broker/qp-updater exist
+      3. bundled node.exe runs packages\daemon\dist\main.js --help; qp-winhelper/qp-broker/qp-updater/qp-splash exist
       4. data directories exist, the last-good installer copy exists
       5. "repair --json" (resolves the data dir from install.json) is ok; after deleting a data sub directory and
          corrupting settings.json, repair recreates the directory and moves settings.json aside
@@ -154,7 +154,7 @@ try {
     Check ($rawText -match '"installed_at"\s*:\s*"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"') ('install.json installed_at is ISO-8601 UTC ({0})' -f $ij.installed_at)
 
     # --- payload ------------------------------------------------------------------------------------------
-    foreach ($exe in @('node.exe', 'bin\qp-winhelper.exe', 'bin\qp-broker.exe', 'bin\qp-updater.exe')) {
+    foreach ($exe in @('node.exe', 'bin\qp-winhelper.exe', 'bin\qp-broker.exe', 'bin\qp-updater.exe', 'bin\qp-splash.exe')) {
         Check (Test-Path -LiteralPath (Join-Path $appDir $exe) -PathType Leaf) ('{0} installed' -f $exe)
     }
     foreach ($exe in @('bin\qp-broker.exe', 'bin\qp-updater.exe')) {
@@ -181,7 +181,8 @@ try {
     $daemonTask = Get-QpTask 'Daemon'
     if ($daemonTask) {
         Check ($daemonTask.Principal.RunLevel -eq 'Limited') 'scheduled task \QouchPotato\Daemon is not elevated (RunLevel Limited)'
-        Check (Same-Path $daemonTask.Actions[0].Execute (Join-Path $appDir 'node.exe')) 'scheduled task runs the bundled node.exe'
+        Check (Same-Path $daemonTask.Actions[0].Execute (Join-Path $appDir 'bin\qp-splash.exe')) 'scheduled task runs qp-splash.exe'
+        Check ($daemonTask.Actions[0].Arguments -eq '--daemon') 'scheduled task runs qp-splash.exe --daemon'
     } elseif ($system) {
         Check $false 'scheduled task \QouchPotato\Daemon registered'
     } else {

@@ -1,4 +1,4 @@
-
+﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -16,6 +16,8 @@ EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Qp.Updater", "src\Qp.Updater\Qp.Updater.csproj", "{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C44}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Qp.Native.Tests", "tests\Qp.Native.Tests\Qp.Native.Tests.csproj", "{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C45}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Qp.Splash", "src\Qp.Splash\Qp.Splash.csproj", "{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C46}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -43,6 +45,10 @@ Global
 		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C45}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C45}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C45}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C46}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C46}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C46}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C46}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -53,5 +59,6 @@ Global
 		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C43} = {7A2C3D4E-5F60-4B7C-9D8E-0F1A2B3C4D51}
 		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C44} = {7A2C3D4E-5F60-4B7C-9D8E-0F1A2B3C4D51}
 		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C45} = {7A2C3D4E-5F60-4B7C-9D8E-0F1A2B3C4D52}
+		{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C46} = {7A2C3D4E-5F60-4B7C-9D8E-0F1A2B3C4D51}
 	EndGlobalSection
 EndGlobal

@@ -13,7 +13,7 @@
     3. Assembles <OutputRoot>\app with the workspace layout the daemon expects (config\default.yaml,
        packages\daemon\dist\main.js, packages\ui-*\dist, install.json next to them); workspace links are
        materialised as real copies and the tree is checked to contain no reparse points.
-    4. Publishes the NativeAOT helpers (qp-winhelper, qp-broker, qp-updater; win-x64) into app\bin.
+    4. Publishes the NativeAOT programs (qp-winhelper, qp-broker, qp-updater, qp-splash; win-x64) into app\bin.
     5. Smoke-tests "node.exe packages\daemon\dist\main.js --help" with the bundled node.exe.
     6. Writes <OutputRoot>\dist\QouchPotato-<version>-win-x64.zip (single top-level folder; also the update
        package format expected by qp-updater).
@@ -212,7 +212,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'qp-tasks.ps1') -Destination (Jo
 # --- 4. NativeAOT helpers -------------------------------------------------------------------------------------
 $binDir = Join-Path $AppDir 'bin'
 New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-$natives = [ordered]@{ 'Qp.WinHelper' = 'qp-winhelper.exe'; 'Qp.Broker' = 'qp-broker.exe'; 'Qp.Updater' = 'qp-updater.exe' }
+$natives = [ordered]@{ 'Qp.WinHelper' = 'qp-winhelper.exe'; 'Qp.Broker' = 'qp-broker.exe'; 'Qp.Updater' = 'qp-updater.exe'; 'Qp.Splash' = 'qp-splash.exe' }
 foreach ($project in $natives.Keys) {
     $out = Join-Path $RepoRoot "native\out\$project"
     if (-not $SkipNativeAot) {

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Native launch screen: shows a black full screen window at once and starts the (slow) Node.js daemon or
+    "open" command hidden behind it. Plain Win32 + GDI+, no UI framework, so it is on screen within milliseconds.
+  -->
+  <PropertyGroup>
+    <!-- WinExe: no console window, neither for this process nor for the node.exe it starts. -->
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>qp-splash</AssemblyName>
+    <RootNamespace>Qp.Splash</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>..\..\..\packaging\windows\qouchpotato.ico</ApplicationIcon>
+    <!-- NativeAOT only for the Windows publish; Linux `dotnet test` never needs a native toolchain. -->
+    <PublishAot Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</PublishAot>
+    <EventSourceSupport>false</EventSourceSupport>
+  </PropertyGroup>
+
+</Project>

@@ -1255,6 +1255,11 @@ export class DaemonApiServer {
     });
   }
 
+  /** Whether a launcher page is up (it said HELLO). */
+  launcherConnected(): boolean {
+    return this.wsClientInfos().some((c) => c.clientKind === "launcher");
+  }
+
   /**
    * Sends `BYE { reason }` to every v2 client (v1 clients have no BYE message) and closes the matching sockets
    * with a reason-specific close code; sockets that do not finish the close handshake within `graceMs` are
@@ -1830,6 +1835,9 @@ export class DaemonApiServer {
     }));
 
     app.get("/api/v1/state", async () => this.deps.state.getState());
+
+    // `open` keeps the native splash up until the launcher page is there (master token only, like unlisted routes).
+    app.get("/api/v1/apps/launcher", async () => ({ connected: this.launcherConnected() }));
 
     // Authenticated like every /api/v1/* route: install mode, platform and features are not for unpaired devices.
     app.get("/api/v1/capabilities", async (req) => this.resolveCapabilities(req.socket.localAddress));

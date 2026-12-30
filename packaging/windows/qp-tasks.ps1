@@ -5,8 +5,8 @@
     (installed as {app}\scripts\qp-tasks.ps1); can also be run by hand to repair the tasks.
 
 .DESCRIPTION
-    \QouchPotato\Daemon   node.exe packages\daemon\dist\main.js, at logon, NOT elevated (RunLevel Limited),
-                          no execution time limit, restarted on failure.
+    \QouchPotato\Daemon   bin\qp-splash.exe --daemon (launch screen + hidden node.exe packages\daemon\dist\main.js),
+                          at logon, NOT elevated (RunLevel Limited), no execution time limit, restarted on failure.
                           system mode: any interactive user (BUILTIN\Users group principal)
                           user mode:   the current user only
     \QouchPotato\Updater  system mode only: daily "qp-updater.exe check --current <version>" (not elevated)
@@ -84,7 +84,14 @@ function Register-QpTasks {
         if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw ('Missing file: {0}' -f $f) }
     }
 
-    $action = New-ScheduledTaskAction -Execute $node -Argument ('"{0}"' -f $entry) -WorkingDirectory $AppDir
+    # qp-splash is a window program: it covers the start with the launch screen, runs node.exe without a console
+    # window, ends it when the task is stopped and passes its exit code on (restart on failure).
+    $splash = Join-Path $AppDir 'bin\qp-splash.exe'
+    if (Test-Path -LiteralPath $splash -PathType Leaf) {
+        $action = New-ScheduledTaskAction -Execute $splash -Argument '--daemon' -WorkingDirectory $AppDir
+    } else {
+        $action = New-ScheduledTaskAction -Execute $node -Argument ('"{0}"' -f $entry) -WorkingDirectory $AppDir
+    }
     $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
         -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -StartWhenAvailable -MultipleInstances IgnoreNew
