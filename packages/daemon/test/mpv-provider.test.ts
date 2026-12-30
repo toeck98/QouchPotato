@@ -6,7 +6,14 @@ import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mpvConfigSchema } from "../src/config/index.js";
-import { type LockedDownload, MPV_LOCK, MpvProvider, type MpvProviderOptions, PlayerHost } from "../src/index.js";
+import {
+  DownloadRegistry,
+  type LockedDownload,
+  MPV_LOCK,
+  MpvProvider,
+  type MpvProviderOptions,
+  PlayerHost,
+} from "../src/index.js";
 
 let dir: string;
 beforeEach(() => {
@@ -117,6 +124,31 @@ describe("MpvProvider.install", () => {
     expect(mpv.status().error).toContain("404");
     expect(mpv.missingMessage()).toContain("404");
     mpv.dispose();
+  });
+
+  it("repeats a failed new load, although the old copy is still there", async () => {
+    let answer = () => new Response(new Uint8Array(archive));
+    const fetchImpl = vi.fn<typeof fetch>(async () => answer());
+    const downloads = new DownloadRegistry();
+    const mpv = onWindows([], {
+      dir,
+      lock,
+      fetch: fetchImpl,
+      env: {},
+      downloads,
+      // The target of the installer and the Windows path of the provider meet in the temp directory.
+      exists: (file) => existsSync(path.join(dir, path.win32.basename(file))),
+    });
+    await expect(mpv.install()).resolves.toBe(true);
+    answer = () => new Response("nope", { status: 404 });
+    expect(mpv.reload()).toBe(true);
+    await vi.waitFor(() => expect(downloads.get("tool:mpv")?.status).toBe("failed"));
+    expect(mpv.status().available).toBe(true);
+
+    answer = () => new Response(new Uint8Array(archive));
+    await downloads.retry("tool:mpv", { source: "launcher" });
+    await vi.waitFor(() => expect(downloads.get("tool:mpv")?.status).toBe("completed"));
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
   it("pins a release of the mpv project", () => {

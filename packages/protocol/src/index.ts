@@ -18,6 +18,7 @@ export * from "./music.js";
 export * from "./twitch.js";
 export * from "./photos.js";
 export * from "./ambient.js";
+export * from "./cache.js";
 export * from "./updates.js";
 export * from "./downloads.js";
 export * from "./json-schema.js";

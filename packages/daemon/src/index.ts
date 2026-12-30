@@ -33,6 +33,8 @@ export * from "./services/catalog/steam-provider.js";
 export * from "./services/catalog/vdf.js";
 export * from "./services/steam-game-watcher.js";
 export * from "./services/image-proxy.js";
+export * from "./services/cache/image-index.js";
+export * from "./services/cache/cache-service.js";
 export * from "./services/mdns-advertiser.js";
 export * from "./services/metadata/igdb.js";
 export * from "./services/metadata/json-client.js";

@@ -221,6 +221,9 @@ höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spiele
 - **Tempo und Auflösung:** Unter „Einstellungen → Trailer“ stehen die Stufen Schonend (60 pro Stunde, 300 pro Tag),
   Normal (120/600, Standard) und Schnell (200/1000); lehnt YouTube einen Download ab, gilt wieder Schonend. Geladen
   wird in 1080p (4K wählbar) und vorab nur für sichtbare Titel („Vorab laden: Alles“ nimmt ganze Bibliotheken dazu).
+- **Cache:** Unter „Einstellungen → Cache“ stehen Speicherplatz, frei zu lassender Platz und Aufbewahrung, die
+  Downloads mit Warteschlange und je Kategorie (Trailer, Bilder, Fotos, Werkzeuge) die gespeicherten Einträge zum
+  Ansehen, Löschen und Neuladen. Einträge von Konten mit PIN sind dort ausgeblendet, bis man sie einschaltet.
 - **Werkzeuge:** ffmpeg, yt-dlp und deno (rund 190 MB) werden beim ersten Bedarf aus den GitHub-Releases der Projekte
   geladen und geprüft; `trailers.tools.auto_install: false` verhindert das.
 - **Im Launcher:** Der Trailer der ausgewählten Karte startet nach 3 Sekunden (0–10 s einstellbar) stumm. `M` (Tastatur), `Y` (Gamepad)

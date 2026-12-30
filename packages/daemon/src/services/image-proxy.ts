@@ -7,7 +7,9 @@ import net, { type LookupFunction } from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
+import type { CacheImageCategory } from "@qouchpotato/protocol";
 import { atomicWriteFile } from "../core/atomic-write.js";
+import { type CachedFile, ImageIndex, type ImageMeta, type ImageRecord } from "./cache/image-index.js";
 
 /**
  * Signed image proxy (PR 10): `GET /img/v1/:provider/:ref?exp=&sig=` serves artwork (posters, game covers,
@@ -23,7 +25,8 @@ import { atomicWriteFile } from "../core/atomic-write.js";
  *   to the original origin.
  * - Only raster images are served (`image/jpeg|png|webp|avif|gif`, verified by magic bytes – never SVG or HTML),
  *   at most 10 MiB, with a 10 s upstream timeout.
- * - Disk LRU cache under `<dataDir>/cache/images/` (SHA-256 file names, no path traversal possible).
+ * - Disk LRU cache under `<dataDir>/cache/images/` (SHA-256 file names, no path traversal possible), with an index
+ *   of what the files are (`cache/image-index.ts`).
  *
  * - Local providers (Steam artwork) serve files of their own `allowedLocalDirs` without any HTTP request: both the
  *   directory and the file are resolved with `realpath()` and the file must stay inside; same type and size limits.
@@ -202,7 +205,11 @@ export interface ImageProvider {
   accepts?(ref: string): boolean;
   /** Keep fetched images in the disk cache (default `true`), or in one of the provider's own. */
   cache?: boolean | DiskImageCache;
+  /** Name and owners of an image for the cache menu; `null` = not known (right now). */
+  describe?(ref: string): ImageDescription | null;
 }
+
+export type ImageDescription = Pick<ImageMeta, "title" | "profileIds">;
 
 /** Provider of files on this machine: no URLs, no network, nothing outside `allowedLocalDirs`. */
 export interface LocalImageProvider {
@@ -372,18 +379,30 @@ export class ImageProxy {
   }
 
   /** Image for `provider` + `ref` from the cache or upstream. Throws {@link ImageProxyError}. */
-  get(providerName: string, ref: string): Promise<ProxiedImage> {
+  get(providerName: string, ref: string, options: { touch?: boolean } = {}): Promise<ProxiedImage> {
     const provider = this.providers.get(providerName);
     if (!provider) return Promise.reject(new ImageProxyError("unknown_provider", "Unknown image provider"));
     if (typeof ref !== "string" || ref === "" || ref.length > MAX_IMAGE_REF_LENGTH) {
       return Promise.reject(new ImageProxyError("not_found", "Invalid image reference"));
     }
-    const key = createHash("sha256").update(`${providerName}\u0000${ref}`, "utf8").digest("hex");
+    const key = imageKey(providerName, ref);
     const running = this.inflight.get(key);
     if (running) return running;
-    const job = this.load(key, provider, ref).finally(() => this.inflight.delete(key));
+    const job = this.load(key, providerName, provider, ref, options).finally(() => this.inflight.delete(key));
     this.inflight.set(key, job);
     return job;
+  }
+
+  /** Loads a cached image from upstream again; the old file stays if that fails. */
+  async refresh(providerName: string, ref: string): Promise<void> {
+    const provider = this.providers.get(providerName);
+    if (!provider) throw new ImageProxyError("unknown_provider", "Unknown image provider");
+    await this.load(imageKey(providerName, ref), providerName, provider, ref, { force: true });
+  }
+
+  describe(providerName: string, ref: string): ImageDescription | null {
+    const provider = this.providers.get(providerName);
+    return provider && !isLocalProvider(provider) ? (provider.describe?.(ref) ?? null) : null;
   }
 
   /** Empties the shared disk cache (not the caches providers keep for themselves); returns how many images. */
@@ -441,12 +460,22 @@ export class ImageProxy {
     }
   }
 
-  private async load(key: string, provider: ImageProvider | LocalImageProvider, ref: string): Promise<ProxiedImage> {
+  private async load(
+    key: string,
+    name: string,
+    provider: ImageProvider | LocalImageProvider,
+    ref: string,
+    { force = false, touch = true }: { force?: boolean; touch?: boolean },
+  ): Promise<ProxiedImage> {
     if (isLocalProvider(provider)) return this.loadLocal(provider, ref);
     if (provider.accepts?.(ref) === false) throw new ImageProxyError("not_found", "Image not found");
     const cache = provider.cache === false ? null : typeof provider.cache === "object" ? provider.cache : this.cache;
-    const hit = await cache?.get(key);
-    if (hit) return { ...hit, fromCache: true };
+    const meta = (): ImageMeta => ({ provider: name, ref, ...provider.describe?.(ref) });
+    const hit = force ? null : await cache?.get(key, { touch });
+    if (hit) {
+      if (touch) await cache?.describe(key, meta());
+      return { ...hit, fromCache: true };
+    }
     let target: ImageProviderTarget | null;
     try {
       target = await provider.resolve(ref);
@@ -455,12 +484,19 @@ export class ImageProxy {
     }
     if (!target) throw new ImageProxyError("not_found", "Image not found");
     const { fallbackUrl } = target;
-    const image = await this.fetchUpstream(provider, target).catch((e: unknown) => {
-      if (!fallbackUrl || !(e instanceof ImageProxyError) || e.code !== "not_found") throw e;
-      return this.fetchUpstream(provider, { ...target, url: fallbackUrl });
-    });
+    const sourceUrl = target.url;
+    const image = await this.fetchUpstream(provider, target)
+      .catch((e: unknown) => {
+        if (!fallbackUrl || !(e instanceof ImageProxyError) || e.code !== "not_found") throw e;
+        return this.fetchUpstream(provider, { ...target, url: fallbackUrl });
+      })
+      .catch(async (e: unknown) => {
+        if (e instanceof ImageProxyError) await cache?.failed(key, { ...meta(), sourceUrl }, e.code).catch(() => {});
+        throw e;
+      });
     try {
       await cache?.put(key, image.contentType, image.body);
+      await cache?.describe(key, { ...meta(), sourceUrl });
     } catch {
       /* caching is best effort */
     }
@@ -629,6 +665,27 @@ interface CacheEntry {
   file: string;
   size: number;
   contentType: ImageContentType;
+  mtime: number;
+}
+
+const asCached = ({ size, contentType, mtime }: CacheEntry): CachedFile => ({
+  bytes: size,
+  mimeType: contentType,
+  mtime,
+});
+
+const imageKey = (provider: string, ref: string): string =>
+  createHash("sha256").update(`${provider}\u0000${ref}`, "utf8").digest("hex");
+
+/** A file of the cache, or a download that failed (`record.error`, no bytes). */
+export interface CachedImage {
+  key: string;
+  category: CacheImageCategory;
+  record: ImageRecord | null;
+  bytes: number;
+  mimeType: string | null;
+  createdAt: number;
+  lastAccessedAt: number;
 }
 
 /**
@@ -645,12 +702,24 @@ export class DiskImageCache {
   private readonly index = new Map<string, CacheEntry>();
   private total = 0;
   private ready: Promise<void> | null = null;
+  private readonly meta: ImageIndex;
+  private readonly category: CacheImageCategory;
 
-  constructor(dir: string, options: { maxBytes?: number; fs?: CacheFs; platform?: NodeJS.Platform } = {}) {
+  constructor(
+    dir: string,
+    options: { maxBytes?: number; fs?: CacheFs; platform?: NodeJS.Platform; category?: CacheImageCategory } = {},
+  ) {
     this.dir = dir;
     this.maxBytes = options.maxBytes ?? DEFAULT_IMAGE_CACHE_BYTES;
     this.fs = options.fs ?? nodeFs;
     this.platform = options.platform;
+    this.category = options.category ?? "other_images";
+    this.meta = new ImageIndex({
+      dir,
+      category: this.category,
+      fs: this.fs,
+      ...(options.platform ? { platform: options.platform } : {}),
+    });
   }
 
   get totalBytes(): number {
@@ -668,7 +737,7 @@ export class DiskImageCache {
   private init(): Promise<void> {
     this.ready ??= (async () => {
       await this.fs.mkdir(this.dir, { recursive: true });
-      const found: { key: string; entry: CacheEntry; mtime: number }[] = [];
+      const found: { key: string; entry: CacheEntry }[] = [];
       for (const name of (await this.fs.readdir(this.dir)).map(String)) {
         const m = CACHE_FILE_PATTERN.exec(name);
         const file = path.join(this.dir, name);
@@ -680,28 +749,30 @@ export class DiskImageCache {
         try {
           const st = await this.fs.stat(file);
           if (!st.isFile()) continue;
-          found.push({
-            key: m[1] as string,
-            entry: { file, size: st.size, contentType: TYPE_BY_EXT[m[2] as string] as ImageContentType },
-            mtime: st.mtimeMs,
-          });
+          const contentType = TYPE_BY_EXT[m[2] as string] as ImageContentType;
+          found.push({ key: m[1] as string, entry: { file, size: st.size, contentType, mtime: st.mtimeMs } });
         } catch {
           /* vanished */
         }
       }
-      found.sort((a, b) => a.mtime - b.mtime);
+      found.sort((a, b) => a.entry.mtime - b.entry.mtime);
       for (const f of found) {
         const old = this.index.get(f.key);
         if (old) this.total -= old.size;
         this.index.set(f.key, f.entry);
         this.total += f.entry.size;
       }
+      await this.meta.load(new Map([...this.index].map(([key, entry]) => [key, asCached(entry)])));
       await this.evict();
     })();
     return this.ready;
   }
 
-  async get(key: string): Promise<{ body: Buffer; contentType: ImageContentType } | null> {
+  /** `touch: false` (previews of the cache menu) leaves the order of use as it is. */
+  async get(
+    key: string,
+    { touch = true }: { touch?: boolean } = {},
+  ): Promise<{ body: Buffer; contentType: ImageContentType } | null> {
     await this.init();
     const entry = this.index.get(key);
     if (!entry) return null;
@@ -711,13 +782,18 @@ export class DiskImageCache {
     } catch {
       this.index.delete(key);
       this.total -= entry.size;
+      this.meta.delete(key);
       return null;
     }
+    if (!touch) return { body, contentType: entry.contentType };
     // Most recently used: move to the end, persist the order via mtime (best effort).
     this.index.delete(key);
     this.index.set(key, entry);
     const now = new Date();
     await this.fs.utimes(entry.file, now, now).catch(() => {});
+    const writtenAt = entry.mtime;
+    entry.mtime = now.getTime();
+    this.meta.used(key, asCached(entry), writtenAt);
     return { body, contentType: entry.contentType };
   }
 
@@ -737,8 +813,10 @@ export class DiskImageCache {
       this.total -= old.size;
       if (old.file !== file) await this.fs.unlink(old.file).catch(() => {});
     }
-    this.index.set(key, { file, size: body.length, contentType });
+    const entry = { file, size: body.length, contentType, mtime: Date.now() };
+    this.index.set(key, entry);
     this.total += body.length;
+    this.meta.stored(key, asCached(entry));
     await this.evict();
   }
 
@@ -747,7 +825,70 @@ export class DiskImageCache {
     await this.init();
     const count = this.index.size;
     await this.evict(-1);
+    for (const key of [...this.meta.entries().keys()]) this.meta.delete(key);
     return count;
+  }
+
+  /** Everything in the cache, and the downloads that failed. */
+  async list(): Promise<CachedImage[]> {
+    await this.init();
+    const files = [...this.index].map(([key, entry]): CachedImage => {
+      const record = this.meta.get(key) ?? null;
+      return {
+        key,
+        category: record?.category ?? this.category,
+        record,
+        bytes: entry.size,
+        mimeType: entry.contentType,
+        createdAt: record?.created_at ?? entry.mtime,
+        lastAccessedAt: record?.last_accessed_at ?? entry.mtime,
+      };
+    });
+    const failed = [...this.meta.entries()]
+      .filter(([key, record]) => record.error !== null && !this.index.has(key))
+      .map(([key, record]) => ({
+        key,
+        category: record.category,
+        record,
+        bytes: 0,
+        mimeType: null,
+        createdAt: record.created_at,
+        lastAccessedAt: record.last_accessed_at,
+      }));
+    return [...files, ...failed];
+  }
+
+  /** Deletes one image; `false`: the file is in use and stays. */
+  async remove(key: string): Promise<boolean> {
+    await this.init();
+    const entry = this.index.get(key);
+    if (entry) {
+      try {
+        await this.fs.unlink(entry.file);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false;
+      }
+      this.index.delete(key);
+      this.total -= entry.size;
+    }
+    this.meta.delete(key);
+    return true;
+  }
+
+  async describe(key: string, meta: ImageMeta): Promise<void> {
+    await this.init();
+    this.meta.describe(key, meta);
+  }
+
+  /** Remembers a download that failed; a file that is there already stays what it is. */
+  async failed(key: string, meta: ImageMeta, error: string): Promise<void> {
+    await this.init();
+    if (!this.index.has(key)) this.meta.failed(key, meta, error);
+  }
+
+  /** Writes pending changes of the index now. */
+  flush(): Promise<void> {
+    return this.meta.flush();
   }
 
   private async evict(maxBytes = this.maxBytes): Promise<void> {
@@ -757,6 +898,7 @@ export class DiskImageCache {
       const entry = this.index.get(oldest.value) as CacheEntry;
       this.index.delete(oldest.value);
       this.total -= entry.size;
+      this.meta.delete(oldest.value);
       await this.fs.unlink(entry.file).catch(() => {});
     }
   }

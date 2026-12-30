@@ -87,6 +87,21 @@ export class ToolInstaller {
     return this.running;
   }
 
+  /**
+   * Loads a tool (and those from the same archive) again. The old files stay in place until the new ones are there.
+   */
+  async reinstall(tool: ToolName, signal: AbortSignal): Promise<boolean> {
+    await this.running?.catch(() => false);
+    const state = await this.readState();
+    const entry = this.lock.find(({ tools }) => tool in tools);
+    if (!entry) return false;
+    for (const name of Object.keys(entry.tools)) delete state.tools[name];
+    // The pinned version comes first, then whatever is newer.
+    if (tool === "yt-dlp") state.yt_dlp_checked_at = 0;
+    await this.writeState(state);
+    return this.ensure(signal);
+  }
+
   status(): Partial<Record<ToolName, ToolStatus>> {
     const result: Partial<Record<ToolName, ToolStatus>> = {};
     for (const { tools } of this.lock) {

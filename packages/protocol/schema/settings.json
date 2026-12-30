@@ -134,6 +134,19 @@
       ],
       "type": "object"
     },
+    "cache": {
+      "additionalProperties": false,
+      "properties": {
+        "show_protected_in_cache": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "show_protected_in_cache"
+      ],
+      "type": "object"
+    },
     "experimental": {
       "additionalProperties": false,
       "properties": {
@@ -849,7 +862,8 @@
     "trailers",
     "pairing",
     "setup",
-    "experimental"
+    "experimental",
+    "cache"
   ],
   "title": "QouchPotato runtime settings",
   "type": "object"
