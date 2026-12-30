@@ -3,45 +3,21 @@ import { FocusRow } from "./CatalogRow";
 import { Focusable } from "./Focusable";
 import type { AppId } from "./types";
 
-export type LaunchableApp = Exclude<AppId, "launcher" | "steam_game">;
+export type LaunchableApp = Exclude<AppId, "launcher" | "steam_game" | "desktop">;
 
 interface AppTile {
   id: LaunchableApp;
   name: string;
-  sub: string;
-  gradient: string;
+  /** A calm colour on which the logo (`public/apps/<id>.svg`) stands out. */
+  background: string;
   key: string;
 }
 
 const APP_TILES: readonly AppTile[] = [
-  {
-    id: "youtube",
-    name: "YouTube TV",
-    sub: "Rot · F2",
-    gradient: "from-red-600 to-rose-900",
-    key: "TILE_YOUTUBE",
-  },
-  {
-    id: "jellyfin",
-    name: "Jellyfin",
-    sub: "Grün · F3",
-    gradient: "from-fuchsia-600 to-indigo-900",
-    key: "TILE_JELLYFIN",
-  },
-  {
-    id: "steam",
-    name: "Steam",
-    sub: "Big Picture",
-    gradient: "from-sky-700 to-slate-900",
-    key: "TILE_STEAM",
-  },
-  {
-    id: "emulationstation",
-    name: "EmulationStation",
-    sub: "ES-DE · Retro Gaming",
-    gradient: "from-emerald-600 to-teal-950",
-    key: "TILE_EMULATIONSTATION",
-  },
+  { id: "youtube", name: "YouTube TV", background: "bg-[#c4001a]", key: "TILE_YOUTUBE" },
+  { id: "jellyfin", name: "Jellyfin", background: "bg-[#141a30]", key: "TILE_JELLYFIN" },
+  { id: "steam", name: "Steam", background: "bg-[#1b2838]", key: "TILE_STEAM" },
+  { id: "emulationstation", name: "EmulationStation", background: "bg-[#26272f]", key: "TILE_EMULATIONSTATION" },
 ];
 
 export const APPS_ROW_KEY = "ROW_APPS";
@@ -75,10 +51,10 @@ export const AppsRow = memo(function AppsRow({ activeApp, compact, onLaunch, onR
           onPress={() => onLaunch(tile.id)}
           onFocus={onFocus}
           label={tile.name}
-          className={`relative shrink-0 rounded-[1.6rem] bg-gradient-to-br ${tile.gradient}`}
+          className={`relative shrink-0 rounded-[1.6rem] ${tile.background}`}
         >
           <div
-            className="flex flex-col justify-end p-[1.6rem]"
+            className="flex items-center justify-center"
             style={{ width: `${TILE_WIDTH}rem`, height: `${height}rem` }}
           >
             {(activeApp === tile.id || (activeApp === "steam_game" && tile.id === "steam")) && (
@@ -86,8 +62,8 @@ export const AppsRow = memo(function AppsRow({ activeApp, compact, onLaunch, onR
                 <span className="h-[0.8rem] w-[0.8rem] rounded-full bg-emerald-400" /> AKTIV
               </span>
             )}
-            <div className="text-[2.6rem] font-black leading-none">{tile.name}</div>
-            <div className="mt-[0.5rem] text-[1.3rem] text-white/80">{tile.sub}</div>
+            {/* The tile is named by its `label`; the logo is decoration. */}
+            <img alt="" src={`/apps/${tile.id}.svg`} className="qp-app-logo h-1/2 w-1/2 object-contain" />
           </div>
         </Focusable>
       )}

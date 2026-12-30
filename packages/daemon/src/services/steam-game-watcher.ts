@@ -168,7 +168,8 @@ export class SteamGameWatcher {
       source: "steam",
       account_id: game.accountId,
     });
-    this.options.state.setActiveApp("steam_game");
+    // On the Windows desktop the game is the viewer's own business: afterwards the desktop stays, not the launcher.
+    if (this.options.state.getState().active_app !== "desktop") this.options.state.setActiveApp("steam_game");
   }
 
   private release(): void {

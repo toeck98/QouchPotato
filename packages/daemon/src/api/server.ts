@@ -69,10 +69,12 @@ import {
   SYSTEM_POWER_ACTIONS,
   type SystemPowerAction,
   subscribeMessageSchema,
+  systemAppBodySchema,
   textBodySchema,
   UI_COMMAND_EVENT,
   UI_COMMANDS,
   type UiCommand,
+  UPDATE_RUNNING_STATES,
   type UpdateStatusDto,
   type UpdateTriggerSource,
   type VolumeKey,
@@ -398,6 +400,8 @@ export interface DaemonApiDeps {
   appInstaller?: AppInstaller;
   /** Default: `WindowsSystemPowerController`. */
   power?: SystemPowerController;
+  /** `POST /api/v1/system/app` `quit`: stops the daemon once the request is answered (absent: 503). */
+  quit?: () => void;
   /** `GET/PATCH /api/v1/settings` (absent: 503 `settings_unavailable`). */
   settings?: ApiSettings;
   /** `GET /api/v1/diagnostics` (absent: 503 `diagnostics_unavailable`). */
@@ -518,7 +522,7 @@ export interface UiAckResult {
 /** Per-client-IP request budgets per `timeWindowMs` for the sensitive REST routes. */
 export interface ApiRateLimits {
   timeWindowMs: number;
-  /** `POST /api/v1/system/power` */
+  /** `POST /api/v1/system/power` and `/api/v1/system/app` */
   power: number;
   /** `POST /api/v1/input/*` (shared budget) */
   input: number;
@@ -1521,16 +1525,33 @@ export class DaemonApiServer {
   }
 
   /**
+   * Quitting is left to the TV: afterwards nothing answers the phone or Home Assistant any more. Refused while an
+   * updater is at work, which expects the daemon to hand over.
+   */
+  private quitAction(req: FastifyRequest): void {
+    this.requireLauncher(req, "QouchPotato can only be quit from the launcher on the TV");
+    if (!this.deps.quit) throw new ApiError(503, "quit_unavailable", "QouchPotato cannot be quit from here");
+    const update = this.deps.updates?.status().state;
+    if (update && UPDATE_RUNNING_STATES.includes(update)) {
+      throw new ApiError(409, "update_in_progress", "Während eines Updates kann QouchPotato nicht beendet werden");
+    }
+    this.deps.quit();
+  }
+
+  /**
    * Installing software is left to the TV: the master token (routes unlisted in the policy), no declared `remote` /
    * `ha` source and a request from this PC itself – the UAC prompt appears here and nobody else could answer it.
    */
-  private requireLauncher(req: FastifyRequest): void {
+  private requireLauncher(
+    req: FastifyRequest,
+    message = "Apps can only be installed from the launcher on the TV",
+  ): void {
     const source = updateSourceFor(req.auth?.role ?? "device", firstHeader(req.headers[UPDATE_SOURCE_HEADER]));
     const plain = (address: string | undefined): string => (address ?? "").replace(/^::ffff:/, "");
     const ip = plain(this.proxies.clientIp(req.raw));
     const local = ip === "::1" || ip.startsWith("127.") || (ip !== "" && ip === plain(req.socket.localAddress));
     if (source !== "launcher" || !local) {
-      throw new ApiError(403, "forbidden", "Apps can only be installed from the launcher on the TV");
+      throw new ApiError(403, "forbidden", message);
     }
   }
 
@@ -1990,6 +2011,13 @@ export class DaemonApiServer {
     app.post("/api/v1/system/power", limited("power"), async (req) => {
       const { action } = parse(powerBodySchema, req.body);
       return { ok: true, action, ...(await this.powerAction(action)) };
+    });
+
+    app.post("/api/v1/system/app", limited("power"), async (req) => {
+      const { action } = parse(systemAppBodySchema, req.body);
+      if (action === "desktop") await this.deps.apps.launch("desktop");
+      else this.quitAction(req);
+      return { ok: true, action };
     });
 
     app.post("/api/v1/ambient", async (req) => ({

@@ -83,6 +83,8 @@ export class AmbientService {
   /** Started by a person. Rejects with {@link AmbientBlockedError}. */
   async begin(): Promise<void> {
     if (this.active) return;
+    // Starting it would bring the launcher back over the desktop.
+    if (this.onDesktop()) throw new AmbientBlockedError("Der Windows-Desktop ist geöffnet.");
     const blocked = this.inhibitors().find((kind) => (BLOCKING as string[]).includes(kind)) as
       | HardInhibitor
       | undefined;
@@ -171,7 +173,7 @@ export class AmbientService {
       this.starting = false;
     }
     // Waiting for the launcher takes a moment; somebody may have come back.
-    if (reason === "idle" && this.inhibitors().length > 0) return;
+    if (this.onDesktop() || (reason === "idle" && this.inhibitors().length > 0)) return;
     this.active = { reason, since: this.now() };
     this.releasedAt = null;
     this.standbyAsked = false;
@@ -219,11 +221,18 @@ export class AmbientService {
     return [
       ...hard_inhibitors.map((h) => h.kind).filter((kind) => !(anywhere && kind === "active_app_not_launcher")),
       ...effective_soft_inhibitors,
+      // Regardless of `only_in_launcher`.
+      ...(this.onDesktop() ? ["desktop"] : []),
     ];
+  }
+
+  private onDesktop(): boolean {
+    return this.options.state.getState().active_app === "desktop";
   }
 
   /** The block by hand only concerns the automatic start. */
   private mustEnd(): boolean {
+    if (this.onDesktop()) return true;
     const { hard_inhibitors } = this.options.activity.getSnapshot();
     return hard_inhibitors.some(({ kind }) => kind !== "manual" || this.active?.reason === "idle");
   }

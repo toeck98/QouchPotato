@@ -34,8 +34,18 @@ Ohne Token erreichbar sind nur:
 | GET     | `/api/v1/diagnostics`               | Diagnose ohne Secrets                                                       |   –   |  ✓  |
 | GET     | `/api/v1/settings`                  | Einstellungen lesen                                                         |   ✓   |  ✓  |
 | PATCH   | `/api/v1/settings`                  | Einstellungen ändern, nur die genannten Felder                              |   –   |  –  |
+| POST    | `/api/v1/system/app`                | `desktop`: zum Windows-Desktop; `quit`: beenden (nur Launcher am Gerät)     |   ✓   |  ✓  |
 | POST    | `/api/v1/system/power`              | TV an/Standby, Energiesparen, Neustart, Herunterfahren                      |   ✓   |  ✓  |
 | POST    | `/api/v1/activity/manual-inhibitor` | Bildschirmschoner und automatische Updates sperren oder freigeben           |   ✓   |  ✓  |
+
+`POST /api/v1/system/app` `{ "action": "desktop" | "quit" }`:
+
+- `desktop` schließt den Launcher und zeigt den Windows-Desktop (`state.active_app: "desktop"`). Daemon, Handy,
+  Home Assistant und CEC laufen weiter; bis etwas gestartet wird, startet der Launcher nicht neu und der
+  Bildschirmschoner ruht. Dasselbe macht `apps.launch` mit `app: "desktop"`, zurück geht es mit `app: "launcher"`.
+- `quit` beendet den Daemon samt den von ihm gestarteten Apps (Exit-Code 0). Erlaubt ist das nur dem Launcher auf dem
+  Gerät selbst (Master-Token, Anfrage von diesem PC), sonst 403; während ein Update läuft 409 `update_in_progress`.
+  Über den WebSocket gibt es die Aktion nicht.
 
 ## Apps, Eingaben, Wiedergabe
 
@@ -217,7 +227,7 @@ Client  REQUEST { id, method, params }     Daemon  RESPONSE { id, ok, result | e
 
 ## Grenzen
 
-- Pro Minute und Client: Power 10, Koppeln 10, Bluetooth 60, Einstellungen 120, Tasten 600, Bilder 600, Videos 600. Darüber
+- Pro Minute und Client: Power und `system/app` zusammen 10, Koppeln 10, Bluetooth 60, Einstellungen 120, Tasten 600, Bilder 600, Videos 600. Darüber
   antwortet der Daemon mit 429.
 - WebSocket: 64 KiB pro Nachricht, höchstens `server.max_ws_per_ip` Verbindungen pro Adresse.
 - Unbekannte `Host`-Namen weist der Daemon mit 400 `invalid_host` ab (`server.allowed_hosts`).

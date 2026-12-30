@@ -195,7 +195,8 @@
                 "twitch",
                 "steam",
                 "emulationstation",
-                "steam_game"
+                "steam_game",
+                "desktop"
               ],
               "type": "string"
             },
@@ -1634,7 +1635,8 @@
                 "twitch",
                 "steam",
                 "emulationstation",
-                "steam_game"
+                "steam_game",
+                "desktop"
               ],
               "type": "string"
             },

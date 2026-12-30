@@ -23,8 +23,11 @@ export {
   PROTOCOL_VERSION,
   REMOTE_KEY_EVENT,
   REMOTE_KEYS,
+  SYSTEM_APP_ACTIONS,
   SYSTEM_POWER_ACTIONS,
+  type SystemAppAction,
   UI_COMMANDS,
+  UPDATE_RUNNING_STATES,
 } from "@qouchpotato/protocol";
 
 export * from "./capabilities.js";

@@ -86,6 +86,48 @@ set-blocking, setprototypeof, split2, which-module, y18n, yaml, yargs-parser
 - **koffi** und **@koromix/koffi-win32-x64** (MIT, © Niels Martignène) – FFI für die Win32-Anbindung: Fenster, Eingabe,
   globale Hotkeys und DPAPI. Beide liegen dem Installer und dem ZIP bei.
 
+## Logos und Marken
+
+Die App-Kacheln des Launchers zeigen Logos fremder Anbieter (`packages/ui-launcher/public/apps/`). Logos und Namen
+sind Marken der jeweiligen Inhaber; die Markenrechte sind **nicht** Teil der MIT-Lizenz von QouchPotato. Sie dienen
+allein dazu, die App zu benennen, die eine Kachel startet. QouchPotato ist ein unabhängiges Projekt, steht in keiner
+Verbindung zu den Anbietern und wird von ihnen weder unterstützt noch gesponsert.
+
+| Datei                  | Marke / Projekt      | Herkunft der Grafik                                                                  |
+| ---------------------- | -------------------- | ------------------------------------------------------------------------------------ |
+| `youtube.svg`          | YouTube (Google LLC) | [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0-1.0), weiß gefärbt |
+| `jellyfin.svg`         | Jellyfin             | [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0-1.0), Farbverlauf  |
+| `steam.svg`            | Steam (Valve Corp.)  | [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0-1.0), weiß gefärbt |
+| `emulationstation.svg` | ES-DE                | [ES-DE](https://gitlab.com/es-de/emulationstation-de) (MIT), Titel ergänzt           |
+
+Die CC0-Freigabe von Simple Icons betrifft nur das Urheberrecht an den SVG-Dateien, nicht die Markenrechte.
+
+`emulationstation.svg` entspricht `es-app/assets/org.es_de.frontend.svg` aus ES-DE:
+
+```text
+Copyright (c) 2024-2027 Northwestern Software AB
+Copyright (c) 2020-2024 Leon Styhre
+Copyright (c) 2014 Alec Lofquist
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## Aktualisieren
 
 ```bash
@@ -105,3 +147,7 @@ permissive licenses (MIT, ISC, BlueOak-1.0.0, BSD-3-Clause, 0BSD); the per-licen
 Third-party applications (Edge, Steam, ES-DE, Jellyfin Media Player, NordVPN, WireGuard, libCEC, Hyperion/HyperHDR)
 are installed separately by the user and remain under their own licenses. `koffi` (MIT)
 is included and only used on Windows.
+
+The app tiles show third-party logos (see „Logos und Marken“ above). They are trademarks of their respective owners,
+are not covered by QouchPotato's MIT license and are used only to identify the app a tile starts. QouchPotato is an
+independent project that is not affiliated with, endorsed or sponsored by any of these providers.

@@ -375,6 +375,15 @@ describe("Remote App: power", () => {
     expect(powerPosts()).toEqual([{ action: "tv_on" }, { action: "tv_standby" }, { action: "suspend" }]);
   });
 
+  it("offers the Windows desktop but no way to quit", async () => {
+    await renderLive();
+    fireEvent.click(button(/Zum Windows-Desktop/));
+    await flushAsync();
+    const posted = fakes.posts.filter((c) => c.url.endsWith("/api/v1/system/app")).map((c) => c.body);
+    expect(posted).toEqual([{ action: "desktop" }]);
+    expect(screen.queryByRole("button", { name: /beenden/i })).toBeNull();
+  });
+
   it("reboot and poweroff require confirmation", async () => {
     const confirm = vi
       .spyOn(window, "confirm")

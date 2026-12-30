@@ -92,6 +92,17 @@ Die Tasten gelten systemweit und lassen sich unter `keymaps.global_intercept_key
 `SHIFT+` oder `WIN+` davor. `F12` gibt Windows meist nicht frei. Ein Gamepad hat noch keine Ausstiegstaste. Welche
 Tasten der Daemon belegen konnte, steht im Log unter `[hotkeys]`.
 
+### Zum Windows-Desktop und beenden
+
+Beides steht in den Schnelleinstellungen unter **Ein/Aus**.
+
+- **Zum Windows-Desktop** schließt den Launcher, bis du zurückkommst: mit `Home` (TV- oder Bluetooth-Fernbedienung,
+  Handy), `Strg+Umschalt+H` oder der Verknüpfung „QouchPotato“. Daemon, Handy, Home Assistant und CEC laufen weiter,
+  der Bildschirmschoner von QouchPotato ruht. Steam, Jellyfin und ES-DE bleiben minimiert offen, YouTube und Twitch
+  werden beendet. Den Desktop kannst du auch vom Handy oder aus Home Assistant wählen.
+- **QouchPotato beenden** beendet nach einer Rückfrage alles, was QouchPotato gestartet hat, und geht nur am Gerät
+  selbst. Zurück geht es über die Verknüpfung oder mit der nächsten Anmeldung. Während eines Updates ist das gesperrt.
+
 ### Windows als Appliance
 
 Das Skript `deploy\windows\setup-appliance.ps1` stellt Windows für den Betrieb am Fernseher ein: automatische Anmeldung,
@@ -186,5 +197,9 @@ works on your PC under "System → Funktionen".
 - **Leaving YouTube or Twitch:** `Ctrl+Shift+H`, `Alt+Home` or `Alt+F4` on a keyboard, the Browser Home key of a
   Bluetooth remote, a long press on Back (or Home, if the TV passes it on) on the TV remote, or Home on the phone. A gamepad
   has no exit button yet. The keys are set in `keymaps.global_intercept_keys`.
+- **Windows desktop / quit:** both are in the quick settings under _Ein/Aus_. _Zum Windows-Desktop_ closes the launcher
+  until you come back with Home, `Ctrl+Shift+H` or the QouchPotato shortcut (daemon, phone, Home Assistant and CEC keep
+  running; phone and Home Assistant may choose it too). _QouchPotato beenden_ stops everything after a confirmation, only
+  on the appliance itself and not during an update; the shortcut or the next sign-in starts it again.
 - **Repair:** `.\node.exe packages\daemon\dist\main.js repair` in the program folder.
 - **Uninstall:** keeps your data; `unins000.exe /PURGEDATA` deletes it as well.

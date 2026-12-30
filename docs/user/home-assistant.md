@@ -49,7 +49,7 @@ Unter _Geräte & Dienste → QouchPotato → Konfigurieren_:
 ### Aktionen
 
 `qouchpotato.send_text` (`text`, optional `submit`) tippt einen Text, `qouchpotato.launch_app` (`app`: `launcher`,
-`youtube`, `jellyfin`, `twitch`, `steam`, `emulationstation`) startet eine App, `qouchpotato.switch_steam_account` (`account`: Profilname oder SteamID64) wechselt das
+`youtube`, `jellyfin`, `twitch`, `steam`, `emulationstation`, `desktop` = Windows-Desktop) startet eine App, `qouchpotato.switch_steam_account` (`account`: Profilname oder SteamID64) wechselt das
 Steam-Konto. Bei mehreren HTPCs zusätzlich `config_entry_id` angeben.
 
 ### Medienbrowser

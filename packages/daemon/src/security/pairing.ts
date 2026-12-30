@@ -147,6 +147,8 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/vpn/disconnect": "vpn",
   "POST /api/v1/ambilight/state": "ambilight",
   "POST /api/v1/system/power": "power",
+  // `quit` additionally demands the launcher on this PC.
+  "POST /api/v1/system/app": "apps",
   "GET /api/v1/settings": "settings.read",
   "PATCH /api/v1/settings": "settings.write",
   "GET /api/v1/diagnostics": "diagnostics.read",
