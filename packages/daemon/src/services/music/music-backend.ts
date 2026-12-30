@@ -44,6 +44,8 @@ export class MusicError extends Error {
 
 export interface MusicPlayback {
   state: MusicState["state"];
+  /** The app says it plays, but nothing has moved yet: `state` stays `paused` until it does. */
+  unproven: boolean;
   songId: string | null;
   title: string | null;
   artist: string | null;
@@ -60,6 +62,7 @@ export interface MusicPlayback {
 
 export const NO_PLAYBACK: Readonly<MusicPlayback> = Object.freeze({
   state: "idle",
+  unproven: false,
   songId: null,
   title: null,
   artist: null,

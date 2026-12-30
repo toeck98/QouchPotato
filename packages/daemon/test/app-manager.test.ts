@@ -353,6 +353,79 @@ describe("AppManager", () => {
     expect(runner.spawned).toHaveLength(2); // launcher kept running → no respawn
   });
 
+  describe("leaving a kiosk with Alt+F4", () => {
+    const front = (): number | undefined => windows.getWindowInfo(windows.getForegroundWindow() ?? 0)?.pid;
+    const open = async (graceMs = 0) => {
+      await mgr.dispose();
+      mgr = new AppManager({
+        config,
+        state,
+        windows,
+        runner,
+        options: { ...FAST, windowGoneGraceMs: graceMs },
+      });
+      await mgr.launch("launcher");
+      const launcher = runner.last().proc;
+      await mgr.launch("youtube");
+      return { launcher, youtube: runner.last().proc };
+    };
+
+    it("brings the launcher to the front as soon as the YouTube process is gone", async () => {
+      const { launcher, youtube } = await open();
+      windows.removeWindowsOfPid(youtube.pid);
+      youtube.exit({ code: 0, signal: null });
+      await flush();
+      expect(state.getState().active_app).toBe("launcher");
+      expect(front()).toBe(launcher.pid);
+      expect(runner.spawned).toHaveLength(2);
+    });
+
+    it("ends an Edge that stays in the background without its window", async () => {
+      const { launcher, youtube } = await open();
+      windows.removeWindowsOfPid(youtube.pid);
+      mgr.focusGuard.enforceOnce();
+      await flush();
+      expect(youtube.killed).toBe(true);
+      expect(mgr.isRunning("youtube")).toBe(false);
+      expect(state.getState().active_app).toBe("launcher");
+      expect(front()).toBe(launcher.pid);
+    });
+
+    it("is not fooled by another window with YouTube in its title", async () => {
+      const { youtube } = await open();
+      windows.addWindow({ pid: 999, title: "YouTube Music", className: "Chrome_WidgetWin_1" });
+      windows.removeWindowsOfPid(youtube.pid);
+      mgr.focusGuard.enforceOnce();
+      expect(youtube.killed).toBe(true);
+    });
+
+    it("waits a moment: a window that is only being replaced does not end the app", async () => {
+      const { youtube } = await open(60_000);
+      windows.removeWindowsOfPid(youtube.pid);
+      mgr.focusGuard.enforceOnce();
+      windows.addWindow({ pid: youtube.pid, title: "YouTube on TV" });
+      mgr.focusGuard.enforceOnce();
+      expect(youtube.killed).toBe(false);
+      expect(state.getState().active_app).toBe("youtube");
+    });
+
+    it("never ends a kiosk that has not shown a window yet", async () => {
+      runner.createWindow = false;
+      await mgr.launch("youtube");
+      mgr.focusGuard.enforceOnce();
+      expect(runner.last().proc.killed).toBe(false);
+    });
+
+    it("starts a launcher anew whose window was closed, too", async () => {
+      const { launcher } = await open();
+      windows.removeWindowsOfPid(launcher.pid);
+      await mgr.launch("launcher");
+      expect(launcher.killed).toBe(true);
+      expect(mgr.getPid("launcher")).not.toBe(launcher.pid);
+      expect(front()).toBe(mgr.getPid("launcher"));
+    });
+  });
+
   it("relaunches the launcher if it was not running when the active app crashed", async () => {
     await mgr.launch("jellyfin");
     runner.last().proc.exit({ code: 139, signal: null });

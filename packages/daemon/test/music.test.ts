@@ -148,6 +148,8 @@ describe("WindowsPearApp", () => {
 describe("answers of the app", () => {
   it("follows the player", () => {
     let p = applyPearMessage(NO_PLAYBACK, info())!;
+    p = applyPearMessage(p, { type: "POSITION_CHANGED", position: 13 })!;
+    p = applyPearMessage(p, { type: "POSITION_CHANGED", position: 12 })!;
     expect(p).toMatchObject({ state: "playing", songId: SONG, title: "Nachtzug", positionSec: 12, volume: 40 });
     p = applyPearMessage(p, { type: "PLAYER_STATE_CHANGED", isPlaying: false, position: 15 })!;
     expect(p).toMatchObject({ state: "paused", positionSec: 15 });
@@ -160,6 +162,28 @@ describe("answers of the app", () => {
     });
     expect(applyPearMessage(p, { type: "SOMETHING" })).toBeNull();
     expect(applyPearMessage(p, "x")).toBeNull();
+  });
+
+  // After a start the app restores the last song and calls it playing, although nothing can be heard.
+  it("believes a loaded song to be playing only once its position moves", () => {
+    let p = applyPearMessage(NO_PLAYBACK, info({ position: 0 }))!;
+    expect(p).toMatchObject({ state: "paused", unproven: true, title: "Nachtzug" });
+    for (const position of [0, 0, 90]) p = applyPearMessage(p, { type: "POSITION_CHANGED", position })!;
+    expect(p).toMatchObject({ state: "paused", unproven: true, positionSec: 90 });
+    p = applyPearMessage(p, { type: "POSITION_CHANGED", position: 91 })!;
+    expect(p).toMatchObject({ state: "playing", unproven: false });
+    // The next song of running music goes on playing.
+    p = applyPearMessage(p, { type: "VIDEO_CHANGED", song: song({ videoId: "bbbbbbbbbbb" }), position: 0 })!;
+    expect(p).toMatchObject({ state: "playing", unproven: false });
+  });
+
+  it("takes a song loaded later with the same caution, and a reported pause at its word", () => {
+    let p = applyPearMessage(NO_PLAYBACK, { type: "PLAYER_INFO", isPlaying: false })!;
+    p = applyPearMessage(p, { type: "VIDEO_CHANGED", song: song(), position: 0 })!;
+    expect(p).toMatchObject({ state: "paused", unproven: true });
+    p = applyPearMessage(p, { type: "PLAYER_STATE_CHANGED", isPlaying: false, position: 1 })!;
+    p = applyPearMessage(p, { type: "POSITION_CHANGED", position: 2 })!;
+    expect(p).toMatchObject({ state: "paused", unproven: false });
   });
 
   it("finds a song in the queue, also behind its video version", () => {
@@ -220,6 +244,8 @@ class FakePear implements PearApp {
   readonly starts: (string | undefined)[] = [];
   readonly calls: string[] = [];
   queue: string[] = [];
+  /** Whether "play" is followed by the sound of it. */
+  plays = true;
   private url: string | undefined;
   private sockets = new Set<WebSocket>();
   private readonly server: Server;
@@ -245,6 +271,8 @@ class FakePear implements PearApp {
       if (route === "queue" && req.method === "POST") this.queue.push(JSON.parse(body).videoId);
       if (route === "search") return void json({});
       res.writeHead(204).end();
+      const { position = 0 } = this.hello as { position?: number };
+      if (route === "play" && this.plays) this.push({ type: "POSITION_CHANGED", position: position + 1 });
     });
     this.server.on("upgrade", (req, socket, head) => {
       if (!this.running || req.url !== "/api/v1/ws?token=jwt") return void socket.destroy();
@@ -300,6 +328,8 @@ describe("PearBackend", () => {
     pear.running = true;
     backend.connect(() => {});
     await until(() => backend.status === "ready");
+    pear.push({ type: "POSITION_CHANGED", position: 13 });
+    await until(() => backend.playback.state === "playing");
   };
 
   beforeEach(async () => {
@@ -334,7 +364,9 @@ describe("PearBackend", () => {
     await until(() => backend.status === "setup");
     await backend.setup();
     expect(backend.status).toBe("ready");
-    expect(backend.playback).toMatchObject({ state: "playing", title: "Nachtzug" });
+    expect(backend.playback).toMatchObject({ state: "paused", title: "Nachtzug" });
+    pear.push({ type: "POSITION_CHANGED", position: 13 });
+    await until(() => backend.playback.state === "playing");
     expect(await secrets.get("ytmusic.api_token")).toMatch(/^qouchpotato-[0-9a-f]{32}$/);
     expect(pear.clients).toEqual([await secrets.get("ytmusic.api_token")]);
     expect(pear.starts).toEqual(["https://music.youtube.com"]);
@@ -388,6 +420,33 @@ describe("PearBackend", () => {
     await playing;
     expect(pear.starts).toEqual([undefined]);
     expect(backend.playback.state).toBe("playing");
+  });
+
+  it.each(["toggle", "play"] as const)(
+    "shows the song from last time as not playing after a start, and %s plays it",
+    async (command) => {
+      await secrets.set("ytmusic.api_token", CLIENT);
+      pear.clients = [CLIENT];
+      pear.running = true;
+      pear.hello = info({ position: 0 });
+      backend.connect(() => {});
+      await until(() => backend.status === "ready");
+      expect(backend.playback).toMatchObject({ state: "paused", title: "Nachtzug" });
+      await backend.transport(command);
+      expect(pear.calls).toEqual(["POST play"]);
+      await until(() => backend.playback.state === "playing");
+    },
+  );
+
+  it("presses play on a freshly started app that only says it plays", async () => {
+    await secrets.set("ytmusic.api_token", CLIENT);
+    pear.clients = [CLIENT];
+    pear.hello = info({ position: 0 });
+    backend.connect(() => {});
+    await until(() => backend.status === "offline");
+    await backend.transport("play");
+    expect(pear.calls).toContain("POST play");
+    await until(() => backend.playback.state === "playing");
   });
 
   it("the latest wish wins", async () => {
@@ -490,6 +549,48 @@ describe("MusicService", () => {
     await service.play(entry);
     await settings.patch({ music: { enabled: false } });
     expect(music()).toMatchObject({ status: "off", state: "idle", title: null });
+  });
+
+  describe("an app that starts before the music was seen to play", () => {
+    const unproven = async () => {
+      const backend = new SimulatedMusicBackend(() => now);
+      let changed = () => {};
+      backend.connect = (onChange) => {
+        changed = onChange;
+      };
+      await service.stop();
+      await create(backend).start();
+      await settings.patch({ music: { enabled: true } });
+      backend.playback = { ...NO_PLAYBACK, state: "paused", unproven: true, title: "Nachtzug" };
+      const transport = vi.spyOn(backend, "transport").mockResolvedValue();
+      const report = (state: "playing" | "paused") => {
+        backend.playback = { ...backend.playback, state, unproven: false };
+        changed();
+      };
+      return { transport, report };
+    };
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("silences it as soon as it does play, and lets it go on afterwards", async () => {
+      const { transport, report } = await unproven();
+      await service.hold();
+      expect(transport).not.toHaveBeenCalled();
+      report("playing");
+      expect(transport.mock.calls).toEqual([["pause"]]);
+      report("paused");
+      service.release("auto");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(transport.mock.calls.at(-1)).toEqual(["play"]);
+    });
+
+    it("does not start music that never played", async () => {
+      const { transport } = await unproven();
+      await service.hold();
+      service.release("auto");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(transport).not.toHaveBeenCalled();
+    });
   });
 
   it("signs covers of the provider only", async () => {

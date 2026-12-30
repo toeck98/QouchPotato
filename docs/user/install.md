@@ -60,6 +60,21 @@ Authenticode-Signatur; Windows SmartScreen warnt deshalb beim Start.
    auch am Handy.
 6. **Home Assistant:** siehe [Home Assistant](home-assistant.md).
 
+### YouTube und Twitch verlassen
+
+Beide laufen als Edge-Fenster im Kiosk-Modus. `Escape` geht dort an die App selbst und führt nicht zum Launcher.
+
+| Womit                   | So geht es zurück zum Launcher                                               |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| Tastatur                | `Strg+Umschalt+H` oder `Alt+Pos1`; `Alt+F4` schließt die App                 |
+| Bluetooth-Fernbedienung | `Home`, sofern sie die Taste „Browser Home“ sendet                           |
+| TV-Fernbedienung (CEC)  | `Back` lange halten (ab ca. 0,8 s) oder `Home`, sofern der TV sie weitergibt |
+| Handy                   | `Home` in der Fernbedienung                                                  |
+
+Die Tasten gelten systemweit und lassen sich unter `keymaps.global_intercept_keys` ändern, auch mit `CTRL+`, `ALT+`,
+`SHIFT+` oder `WIN+` davor. `F12` gibt Windows meist nicht frei. Ein Gamepad hat noch keine Ausstiegstaste. Welche
+Tasten der Daemon belegen konnte, steht im Log unter `[hotkeys]`.
+
 ### Windows als Appliance
 
 Das Skript `deploy\windows\setup-appliance.ps1` stellt Windows für den Betrieb am Fernseher ein: automatische Anmeldung,
@@ -151,6 +166,8 @@ works on your PC under "System → Funktionen".
   converted using their metadata, profile 7 uses the base layer); for real Dolby Vision use the Jellyfin app on the TV.
   Atmos is bitstreamed: TrueHD needs a direct HDMI connection to the receiver or eARC, E-AC3 also works over ARC, and
   Windows must allow exclusive mode. `config\mpv.conf` applies to Jellyfin Media Player only.
-- **Leaving an app:** press Home or hold Back on the TV remote.
+- **Leaving YouTube or Twitch:** `Ctrl+Shift+H`, `Alt+Home` or `Alt+F4` on a keyboard, the Browser Home key of a
+  Bluetooth remote, a long press on Back (or Home, if the TV passes it on) on the TV remote, or Home on the phone. A gamepad
+  has no exit button yet. The keys are set in `keymaps.global_intercept_keys`.
 - **Repair:** `.\node.exe packages\daemon\dist\main.js repair` in the program folder.
 - **Uninstall:** keeps your data; `unins000.exe /PURGEDATA` deletes it as well.
