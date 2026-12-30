@@ -2,6 +2,7 @@
 import { bootstrapDaemon, isSimulateEnv } from "./bootstrap.js";
 import { type CliArgs, parseArgs, USAGE } from "./cli.js";
 import { createIcaclsAclRepairHook, formatRepairSummary, runRepair } from "./core/repair.js";
+import { signalSplash, takeSplashSignal } from "./core/splash-signal.js";
 import { openFromShortcut } from "./open.js";
 
 /**
@@ -36,8 +37,9 @@ async function main(): Promise<void> {
     process.exitCode = await repair(args);
     return;
   }
+  const splashSignal = takeSplashSignal(process.env);
   if (args.command === "open") {
-    process.exitCode = await openFromShortcut(args);
+    process.exitCode = await openFromShortcut(args, splashSignal);
     return;
   }
   const daemon = await bootstrapDaemon({
@@ -67,6 +69,13 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
 
   const info = await daemon.start();
+  if (splashSignal) {
+    // Without auto launch there is no launcher to wait for.
+    void signalSplash(splashSignal, {
+      ready: () => !daemon.config.apps.launcher.auto_launch || daemon.api.launcherConnected(),
+      timeoutMs: 20_000,
+    });
+  }
   log.info(`[daemon] QouchPotato daemon running${daemon.simulate ? " (simulate mode)" : ""}`);
   log.info(`[daemon] listening on ${info.host}:${info.port}`);
   log.info(`[daemon] Launcher:      ${info.url}/`);

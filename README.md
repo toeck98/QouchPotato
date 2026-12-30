@@ -118,8 +118,10 @@ Unterschiede der Installationsarten, portables ZIP, Appliance-Skript, Einstellun
 [`docs/user/install.md`](docs/user/install.md). Neue Versionen: [`docs/user/updates.md`](docs/user/updates.md).
 
 Der Installer legt eine **Startmenü-Verknüpfung** an (abwählbar) und auf Wunsch ein **Desktop-Symbol** (standardmäßig
-aus). Ein Klick startet den Daemon, falls er nicht läuft, und holt den Launcher nach vorn. Klappt das nicht, steht der
-Grund in `logs\open.log` im Datenverzeichnis.
+aus). Ein Klick zeigt sofort den Startbildschirm (`bin\qp-splash.exe`, ohne Konsolenfenster), startet den Daemon, falls
+er nicht läuft, und holt den Launcher nach vorn; derselbe Startbildschirm erscheint beim Autostart nach der Anmeldung.
+Spätestens nach 20 Sekunden verschwindet er. Klappt der Start nicht, steht der Grund in `logs\open.log` im
+Datenverzeichnis.
 
 ### Linux – Entwicklung & `--simulate`
 

@@ -264,6 +264,14 @@ describe("API token auth (REST)", () => {
     expect(preflight.headers["access-control-allow-headers"]).toBe("Content-Type, Authorization, X-API-Token");
   });
 
+  it("tells the holder of the token whether a launcher page is up (native splash)", async () => {
+    const { api } = makeServer({ auth_token: TOKEN });
+    const url = "/api/v1/apps/launcher";
+    expect((await api.app.inject({ method: "GET", url })).statusCode).toBe(401);
+    const res = await api.app.inject({ method: "GET", url, headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(res.json()).toEqual({ connected: false });
+  });
+
   it("GET /health also works without auth", async () => {
     const { api } = makeServer();
     expect((await api.app.inject({ method: "GET", url: "/health" })).json().ok).toBe(true);

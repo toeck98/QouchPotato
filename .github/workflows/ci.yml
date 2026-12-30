@@ -230,7 +230,7 @@ jobs:
       - name: Publish NativeAOT helpers (win-x64)
         shell: pwsh
         run: |
-          foreach ($name in @('Qp.WinHelper', 'Qp.Broker', 'Qp.Updater')) {
+          foreach ($name in @('Qp.WinHelper', 'Qp.Broker', 'Qp.Updater', 'Qp.Splash')) {
             dotnet publish "native/src/$name/$name.csproj" -c Release -r win-x64 -p:PublishAot=true --nologo -o "native/out/$name"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
