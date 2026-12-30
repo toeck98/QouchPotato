@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.17](https://github.com/toeck98/QouchPotato/compare/v0.2.16...v0.2.17) (2026-12-30)
+
+
+### Features
+
+* keep the launch screen until the launcher is visible and show an update screen ([#143](https://github.com/toeck98/QouchPotato/issues/143)) ([750117e](https://github.com/toeck98/QouchPotato/commit/750117ec3ef0a2d5ea83f27c14a3236bf99512f2))
+* leave YouTube with Back and keep it paused on Home ([#142](https://github.com/toeck98/QouchPotato/issues/142)) ([d8a221c](https://github.com/toeck98/QouchPotato/commit/d8a221c1faface8b04ded2cc0f4ac4dddee5daa2))
+
 ## [0.2.16](https://github.com/toeck98/QouchPotato/compare/v0.2.15...v0.2.16) (2026-12-30)
 
 
