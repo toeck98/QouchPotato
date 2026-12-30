@@ -16,7 +16,7 @@ import type { SettingsStore } from "../../core/settings-store.js";
 import type { MediaUrlSigner } from "../../security/media-signer.js";
 import type { StateStore } from "../../state/state-store.js";
 import type { ImageProxy } from "../image-proxy.js";
-import { type MusicBackend, MusicError } from "./music-backend.js";
+import { type MusicBackend, MusicError, type MusicHit } from "./music-backend.js";
 
 /** Background music for all clients: `state.music`, favourites, what was started last, and covers. */
 
@@ -167,11 +167,12 @@ export class MusicService {
   }
 
   async search(query: string): Promise<MusicItem[]> {
-    const { backend } = this.requireOn();
-    if (backend.status === "not_installed") throw new MusicError("music_not_installed");
-    if (backend.status === "setup") throw new MusicError("music_not_set_up");
-    const hits = await backend.search(query);
-    return hits.map(({ artwork, ...hit }) => ({ ...hit, artwork_url: this.sign(artwork) }));
+    return this.items(await this.connectedBackend().search(query));
+  }
+
+  /** Playlists of the signed-in account. */
+  async playlists(query: string): Promise<MusicItem[]> {
+    return this.items(await this.connectedBackend().listPlaylists(query));
   }
 
   /** An app is about to start: pauses, and remembers whether there was music. */
@@ -251,6 +252,17 @@ export class MusicService {
   private requireOn(): { backend: MusicBackend } {
     if (!this.options.settings.get().music.enabled) throw new MusicError("music_off");
     return this.options;
+  }
+
+  private connectedBackend(): MusicBackend {
+    const { backend } = this.requireOn();
+    if (backend.status === "not_installed") throw new MusicError("music_not_installed");
+    if (backend.status === "setup") throw new MusicError("music_not_set_up");
+    return backend;
+  }
+
+  private items(hits: readonly MusicHit[]): MusicItem[] {
+    return hits.map(({ artwork, ...hit }) => ({ ...hit, artwork_url: this.sign(artwork) }));
   }
 
   private known(id: string): MusicEntry | undefined {

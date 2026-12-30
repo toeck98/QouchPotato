@@ -118,6 +118,7 @@ Nennen die Details eine `media_item_id` (nächste Folge einer Serie), gehört si
 | ------- | ------------------------- | ------------------------------------------ | :---: | :-: |
 | GET     | `/api/v1/music/library`   | Favoriten und zuletzt Gehörtes             |   ✓   |  ✓  |
 | GET     | `/api/v1/music/search`    | Suche                                      |   ✓   |  ✓  |
+| GET     | `/api/v1/music/playlists` | Playlists aus der eigenen Mediathek        |   ✓   |  ✓  |
 | POST    | `/api/v1/music/play`      | Titel, Playlist, Album oder Link abspielen |   ✓   |  ✓  |
 | POST    | `/api/v1/music/transport` | Wiedergabe steuern                         |   ✓   |  ✓  |
 | POST    | `/api/v1/music/volume`    | Lautstärke                                 |   ✓   |  ✓  |

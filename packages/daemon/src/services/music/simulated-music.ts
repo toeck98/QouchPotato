@@ -16,6 +16,14 @@ const SONGS = ["Morgenlicht", "Regen am Fenster", "Nachtzug", "Kaffeepause"].map
   durationSec: 180 + i * 20,
 }));
 
+const PLAYLISTS = ["Morgenroutine", "Abendruhe"].map((title, i) => ({
+  kind: "list" as const,
+  id: `simulated-list-${i}`,
+  title,
+  subtitle: `Playlist • ${SONGS.length} Titel`,
+  artwork: null,
+}));
+
 /** Music without an app, for development and tests. */
 export class SimulatedMusicBackend implements MusicBackend {
   readonly artworkHosts = [];
@@ -90,6 +98,12 @@ export class SimulatedMusicBackend implements MusicBackend {
       subtitle: s.artist,
       artwork: null,
     }));
+  }
+
+  async listPlaylists(query: string): Promise<MusicHit[]> {
+    if (this.status !== "ready") throw new MusicError("music_offline");
+    const wanted = query.toLowerCase();
+    return PLAYLISTS.filter((p) => p.title.toLowerCase().includes(wanted));
   }
 
   private load(index: number): void {

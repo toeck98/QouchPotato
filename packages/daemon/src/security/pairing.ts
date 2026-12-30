@@ -182,6 +182,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "GET /api/v1/music/library": "music",
   "PUT /api/v1/music/favorites": "music",
   "GET /api/v1/music/search": "music",
+  "GET /api/v1/music/playlists": "music",
   "POST /api/v1/music/transport": "music",
   "POST /api/v1/music/volume": "music",
   "POST /api/v1/music/mode": "music",

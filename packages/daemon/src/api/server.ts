@@ -84,6 +84,7 @@ import {
   type MusicLibraryResponse,
   musicModeRequestSchema,
   musicPlayRequestSchema,
+  musicPlaylistsQuerySchema,
   musicSearchQuerySchema,
   type MusicSearchResponse,
   type MusicState,
@@ -449,7 +450,7 @@ export interface DaemonApiDeps {
 
 export type ApiMusic = Pick<
   MusicService,
-  "library" | "setFavorites" | "search" | "setup" | "transport" | "setVolume" | "setMode" | "play"
+  "library" | "setFavorites" | "search" | "playlists" | "setup" | "transport" | "setVolume" | "setMode" | "play"
 >;
 
 export type ApiTwitch = Pick<TwitchService, "status" | "beginLogin" | "cancelLogin" | "disconnect">;
@@ -2330,6 +2331,11 @@ export class DaemonApiServer {
     app.get("/api/v1/music/search", async (req): Promise<MusicSearchResponse> => {
       const { q } = parse(musicSearchQuerySchema, req.query, "query");
       return { ok: true, items: await this.requireMusic().search(q) };
+    });
+
+    app.get("/api/v1/music/playlists", async (req): Promise<MusicSearchResponse> => {
+      const { q } = parse(musicPlaylistsQuerySchema, req.query, "query");
+      return { ok: true, items: await this.requireMusic().playlists(q) };
     });
 
     app.post("/api/v1/music/setup", limited("settings"), async (req) => {

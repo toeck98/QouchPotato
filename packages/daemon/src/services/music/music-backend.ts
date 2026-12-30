@@ -101,4 +101,9 @@ export interface MusicBackend {
   /** Resolves once it is playing, which can take a while. */
   play(entry: Pick<MusicEntry, "kind" | "id">): Promise<void>;
   search(query: string): Promise<MusicHit[]>;
+  /**
+   * Playlists in the library of the signed-in account that match `query` (empty: any). Never starts the app. They are
+   * played with {@link play}.
+   */
+  listPlaylists(query: string): Promise<MusicHit[]>;
 }
