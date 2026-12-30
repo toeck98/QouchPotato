@@ -26,6 +26,7 @@ function install(setup: Partial<Settings["setup"]> = {}) {
       mpv.status = { ...mpv.status, installing: true };
     }
     if (path.startsWith("/api/v1/player/mpv")) return Response.json({ ok: true, ...mpv.status });
+    if (path === "/api/v1/setup/apps") return Response.json({ ok: true, apps: [] });
     return base(input, init);
   });
   return { routes, mpv };
