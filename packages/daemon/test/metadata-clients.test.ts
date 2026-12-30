@@ -197,6 +197,19 @@ describe("films and shows", () => {
     expect(new Headers(t.calls[0]!.init.headers).has("x-api-key")).toBe(false);
   });
 
+  it("has KinoCheck on by default, and the switch of the settings turns it off", async () => {
+    expect(metadataSchema.parse({})).toMatchObject({ kinocheck: { enabled: true }, tmdb: { enabled: false } });
+    let on = false;
+    const t = setup(
+      { "api.kinocheck.com": () => json({ trailer: kinocheckVideo("kc") }) },
+      { config: metadataSchema.parse({}), secret: async () => null, kinocheck: () => on },
+    );
+    expect(idsOf(await t.service.videoTrailers({ kind: "movie", tmdb: 1 }))).toEqual([]);
+    expect(t.calls).toEqual([]);
+    on = true;
+    expect(idsOf(await t.service.videoTrailers({ kind: "movie", tmdb: 1 }))).toEqual(["kc"]);
+  });
+
   it("prefers a German season trailer, an English one stays behind the German one of the show", async () => {
     let season = "de";
     const t = setup({
@@ -237,7 +250,7 @@ describe("films and shows", () => {
   });
 
   it("falls back to the links from Jellyfin, also without any service", async () => {
-    const t = setup({}, { config: metadataSchema.parse({}) });
+    const t = setup({}, { config: metadataSchema.parse({ kinocheck: { enabled: false } }) });
     const result = await t.service.videoTrailers({
       kind: "movie",
       tmdb: 1,
@@ -390,12 +403,16 @@ describe("failures", () => {
 });
 
 describe("configuration", () => {
-  it("is off by default and has no place for keys", () => {
-    const off = { tmdb: { enabled: false }, kinocheck: { enabled: false }, igdb: { enabled: false, client_id: "" } };
+  it("has only KinoCheck on by default and has no place for keys", () => {
+    const defaults = {
+      tmdb: { enabled: false },
+      kinocheck: { enabled: true },
+      igdb: { enabled: false, client_id: "" },
+    };
     const config = loadConfig();
-    expect(config.metadata).toEqual(off);
+    expect(config.metadata).toEqual(defaults);
     const { metadata: _, ...older } = config;
-    expect(applyConfigDefaults(older).metadata).toEqual(off);
+    expect(applyConfigDefaults(older).metadata).toEqual(defaults);
     expect(metadataSchema.safeParse({ tmdb: { enabled: true, token: "x" } }).success).toBe(false);
     expect(metadataSchema.safeParse({ igdb: { client_id: "a b" } }).success).toBe(false);
   });

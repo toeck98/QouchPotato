@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import {
   type CatalogSection,
   type SystemState,
+  TRAILER_PACE_LIMITS,
   TRAILER_QUEUE_LIMIT,
   TRAILER_QUEUE_STATUSES,
   type TrailerItemResponse,
@@ -98,6 +99,8 @@ export interface TrailerSyncOptions {
   tools?: ((signal: AbortSignal) => Promise<boolean>) | null;
   /** Why {@link tools} could not install something. */
   toolError?: () => string | null;
+  /** Sets the pace of the settings to `gentle`, after YouTube rejected a download. */
+  slowDown?: () => Promise<unknown>;
   /** Runs before every comparison, e.g. to look at the display. */
   prepare?: () => Promise<void>;
   /** Nobody is there: TV off or no input for a while. */
@@ -150,6 +153,8 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private readonly focused = new Set<string>();
   /** Title of the card asked for last: the only one that may go ahead of the normal pace. */
   private current: string | null = null;
+  /** The KinoCheck switch of the last look at the settings. */
+  private kinocheck: boolean;
   /** Wait that was logged last. */
   private loggedWait: string | null = null;
   /** Title id → cards that wait for it. */
@@ -185,21 +190,31 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     this.timings = { ...TRAILER_SYNC_TIMINGS, ...options.timings };
     this.now = options.now ?? Date.now;
     this.toolsReady = !options.tools;
-    const { youtube } = options.config;
+    this.kinocheck = options.settings().kinocheck;
     const lane = (limits: LaneLimits) => new TrailerLane(limits, this.now, options.random);
     this.lanes = {
       jellyfin: lane(LIMITS.jellyfin),
       steam: lane(LIMITS.steam),
-      youtube: lane({
-        minGapMs: youtube.min_interval_s * 1000,
-        maxGapMs: youtube.max_interval_s * 1000,
-        perHour: youtube.max_per_hour,
-        perDay: youtube.max_per_day,
-        threshold: 3,
-        openMs: 6 * HOUR_MS,
-        maxOpenMs: 48 * HOUR_MS,
-        urgent: YOUTUBE_URGENT,
-      }),
+      youtube: new TrailerLane(() => this.youtubeLimits(), this.now, options.random),
+    };
+  }
+
+  /** The pace of the settings, never above a ceiling of the config. */
+  private youtubeLimits(): LaneLimits {
+    const { min_interval_s: min, max_interval_s: max, max_per_hour, max_per_day } = this.options.config.youtube;
+    const pace = TRAILER_PACE_LIMITS[this.options.settings().pace];
+    const perHour = Math.min(pace.per_hour, max_per_hour ?? pace.per_hour);
+    // A fast pace needs shorter distances, otherwise its hourly limit could never be reached.
+    const longest = Math.min(max, Math.max(min, (2 * 3600) / perHour - min));
+    return {
+      minGapMs: min * 1000,
+      maxGapMs: longest * 1000,
+      perHour,
+      perDay: Math.min(pace.per_day, max_per_day ?? pace.per_day),
+      threshold: 3,
+      openMs: 6 * HOUR_MS,
+      maxOpenMs: 48 * HOUR_MS,
+      urgent: YOUTUBE_URGENT,
     };
   }
 
@@ -234,6 +249,17 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
 
   /** Settings changed: compare now. */
   refresh(): void {
+    const { kinocheck, pace } = this.options.settings();
+    // One more service to ask: look up everything again. Switching it off keeps what was found.
+    if (kinocheck && !this.kinocheck && this.opened) {
+      for (const entry of this.options.index.titles.values()) entry.resolve_at = 0;
+      this.options.index.changed();
+    }
+    this.kinocheck = kinocheck;
+    if (pace !== "gentle" && this.opened && this.lanes.youtube.stats().slowed_down_at) {
+      this.lanes.youtube.slowedDown(0);
+      this.saveLane("youtube");
+    }
     this.onState();
     this.lastSyncAt = Number.NEGATIVE_INFINITY;
     this.scheduleSync(0);
@@ -382,12 +408,19 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       ready: this.enabled ? ready : entries,
       failed: this.enabled ? failed : 0,
       youtube_breaker: this.lanes.youtube.status(),
+      youtube_stats: this.youtubeStats(),
       waiting: this.enabled && this.opened ? this.waiting() : null,
       disk_used_mb: Math.round(this.options.store.totalBytes() / MB),
       disk_budget_mb: Math.round(settings.max_cache_gb * 1024),
       ...this.toolStatus(),
       ...(this.lastError ? { last_error: this.lastError } : {}),
     };
+  }
+
+  private youtubeStats(): NonNullable<TrailerSyncState["youtube_stats"]> {
+    const { slowed_down_at, ...counts } = this.lanes.youtube.stats();
+    const slowed = slowed_down_at > 0 && this.options.settings().pace === "gentle";
+    return { ...counts, slowed_down_at: slowed ? new Date(slowed_down_at).toISOString() : null };
   }
 
   /** Everything that is not in the cache yet: running first, then by importance. */
@@ -561,17 +594,20 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     const view = async (section: CatalogSection, account?: string) =>
       (await this.options.catalog.getSection(section, account)).response;
     const { ids, all } = this.options.accounts();
+    const scope = this.options.settings().load_scope;
     const home = await view("home");
     const sections = [];
     for (const section of ["movies", "series", "games"] as const) sections.push(await view(section));
     const single = [];
     // With one account its own view is the start page.
-    if (ids.length > 1) for (const id of ids) single.push(await view("home", id));
-    const wanted = planTrailers({
-      home,
-      sections: all ? [...sections, ...single] : sections,
-      stock: all ? [] : single,
-    });
+    // The views of single accounts that are not shown only matter as stock, or for a card somebody waits for.
+    if (ids.length > 1 && (all || scope === "all" || this.focused.size > 0)) {
+      for (const id of ids) single.push(await view("home", id));
+    }
+    const wanted = planTrailers(
+      { home, sections: all ? [...sections, ...single] : sections, stock: all ? [] : single },
+      { scope, keep: this.focused },
+    );
     if (this.stopped.signal.aborted) return;
     for (const { title } of wanted) this.updateKey(title.id, this.options.index.seen(title.id, title.provider));
     this.wanted = new Map(wanted.map((w) => [w.title.id, w]));
@@ -884,8 +920,13 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     this.saveLane(lane);
     this.publish();
     let code: TrailerErrorCode | null = null;
+    // Only YouTube has limits that matter, and only what reached it counts against them.
+    let contacted = lane !== "youtube";
+    const onContact = (): void => {
+      contacted = true;
+    };
     try {
-      const { file } = await pipeline.load(resolver.prepare(candidate, wanted.title), abort.signal);
+      const { file } = await pipeline.load(resolver.prepare(candidate, wanted.title), abort.signal, onContact);
       Object.assign(entry, { bytes: file.bytes, failures: 0, retry_at: 0 });
       this.lastError = null;
       this.laterTitles.delete(id);
@@ -902,10 +943,12 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       this.jobs.delete(lane);
       this.loading.delete(lane);
     }
+    if (!contacted) this.lanes[lane].refund();
     if (this.lanes[lane].finished(code)) {
       const { until } = this.lanes[lane].status();
       this.options.log?.warn(`[trailers] ${lane} is paused until ${until} (${code})`);
     }
+    if (lane === "youtube" && (code === "BOT_CHECK" || code === "RATE_LIMIT")) await this.reducePace(code);
     const network = this.networkFailures.get(lane)?.count ?? 0;
     if (code === "NETWORK") {
       const count = network + 1;
@@ -927,6 +970,16 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     }
     if (ready.length > 0) this.emit("ready", ready);
     this.pump();
+  }
+
+  /** YouTube pushes back: slow down until somebody chooses a faster pace again. */
+  private async reducePace(code: TrailerErrorCode): Promise<void> {
+    const { slowDown, log } = this.options;
+    const { pace } = this.options.settings();
+    if (pace === "gentle" || !slowDown) return;
+    this.lanes.youtube.slowedDown(this.now());
+    log?.warn(`[trailers] YouTube rejected a download (${code}): pace reduced from ${pace} to gentle`);
+    await slowDown().catch((e) => log?.warn(`[trailers] saving the slower pace failed: ${errMsg(e)}`));
   }
 
   private failed(id: string, entry: TitleEntry, candidate: StoredCandidate, code: TrailerErrorCode): void {

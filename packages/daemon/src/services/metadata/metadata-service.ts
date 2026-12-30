@@ -41,6 +41,8 @@ export interface MetadataServiceOptions {
   secret: (key: SecretKey) => Promise<string | null>;
   /** Preferred first, ISO 639-1. */
   languages: () => readonly string[];
+  /** Switch of the settings; `config.kinocheck.enabled: false` wins. */
+  kinocheck?: () => boolean;
   now?: () => number;
   /** Minimum distance of two requests to one service, for tests. */
   gapMs?: number;
@@ -108,7 +110,7 @@ export class MetadataService {
       // The quota is small: only ask for what TMDB does not have in the preferred language.
       const [preferred] = languages;
       const known = [...season, ...search.candidates].some((c) => c.language === preferred && c.type === "Trailer");
-      if (kinocheck && preferred && !known) {
+      if (kinocheck && preferred && !known && this.options.kinocheck?.() !== false) {
         search.add(await search.ask(() => kinocheck.trailers(ref, preferred)));
       }
     }

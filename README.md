@@ -218,6 +218,9 @@ höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spiele
   YouTube-Links, die Jellyfin selbst mitliefert; mehr finden TMDB, KinoCheck und IGDB (`metadata:`).
 - **YouTube:** Das Herunterladen widerspricht den Nutzungsbedingungen von YouTube. `trailers.youtube.enabled: false`
   schaltet nur diese Quelle ab, `trailers.enabled: false` alle.
+- **Tempo und Auflösung:** Unter „Einstellungen → Trailer“ stehen die Stufen Schonend (60 pro Stunde, 300 pro Tag),
+  Normal (120/600, Standard) und Schnell (200/1000); lehnt YouTube einen Download ab, gilt wieder Schonend. Geladen
+  wird in 1080p (4K wählbar) und vorab nur für sichtbare Titel („Vorab laden: Alles“ nimmt ganze Bibliotheken dazu).
 - **Werkzeuge:** ffmpeg, yt-dlp und deno (rund 190 MB) werden beim ersten Bedarf aus den GitHub-Releases der Projekte
   geladen und geprüft; `trailers.tools.auto_install: false` verhindert das.
 - **Im Launcher:** Der Trailer der ausgewählten Karte startet nach 3 Sekunden (0–10 s einstellbar) stumm. `M` (Tastatur), `Y` (Gamepad)
@@ -329,7 +332,7 @@ Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 - **HTTPS ist optional**, mit eigenen Zertifikatsdateien oder über einen Reverse-Proxy: [`docs/user/https.md`](docs/user/https.md).
 - **Authentifizierung ist immer aktiv** (siehe Migrationshinweis unten). `/health` und die UIs bleiben ohne Token erreichbar.
 - **Härtung:** Same-Origin-CORS, `Host`-Allowlist gegen DNS-Rebinding, Rate-Limits auf Power/Input/Bluetooth (HTTP 429), WebSocket-Limits (64 KiB pro Nachricht, 30-s-Heartbeat, max. `max_ws_per_ip` Verbindungen pro IP), Security-Header und eine Content-Security-Policy für die UIs.
-- **Trailer-Suche ist aus**, bis du sie unter `metadata:` einschaltest. TMDB, KinoCheck und IGDB erfahren dann, welche Titel gesucht werden (IDs, bei Spielen ohne Steam-Seite der Name). This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **Trailer-Suche:** KinoCheck ist eingeschaltet (abschaltbar unter „Einstellungen → Trailer“ oder mit `metadata.kinocheck.enabled: false`), TMDB und IGDB erst, wenn du sie unter `metadata:` einschaltest. Die Dienste erfahren, welche Titel gesucht werden (IDs, bei Spielen ohne Steam-Seite der Name). This product uses the TMDB API but is not endorsed or certified by TMDB.
 - **Keine Secrets im Repo** – Token, API-Keys, Passwörter und VPN-Profile nur per Umgebungsvariable oder lokaler Override-Datei.
 - **Keine GPL-Binaries** (`ffmpeg`, `mpv`) im Release-Bundle; siehe [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - Sicherheitslücken bitte privat melden: [`SECURITY.md`](SECURITY.md).

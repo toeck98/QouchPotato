@@ -74,6 +74,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
     fetch: fetchImpl,
     secret: options.secret,
     languages: () => config.languages,
+    kinocheck: () => settings.get().trailers.kinocheck,
     ...logging,
   });
   const steam = new JsonClient({
@@ -139,6 +140,7 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
     }),
     pipeline,
     store,
+    slowDown: () => settings.patch({ trailers: { pace: "gentle" } }, { flush: true }),
     index: new TrailerIndex({
       file: path.join(dirs.trailers, "titles.json"),
       sources: createHash("sha256").update(JSON.stringify(sources)).digest("hex").slice(0, 16),
@@ -232,6 +234,10 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
         failed: s.failed,
         youtube: s.youtube_breaker.state,
         youtube_reason: s.youtube_breaker.reason,
+        youtube_pace: settings.get().trailers.pace,
+        youtube_bot_checks: s.youtube_stats?.bot_checks ?? 0,
+        youtube_rate_limits: s.youtube_stats?.rate_limits ?? 0,
+        youtube_unsuitable: s.youtube_stats?.unsuitable ?? 0,
         disk_used_mb: s.disk_used_mb,
         tools: versions.map(([name, { version }]) => `${name} ${version ?? "-"}`).join(", ") || null,
         tool_error: versions.map(([, { error }]) => error).find((e) => e !== null) ?? null,

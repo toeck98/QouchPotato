@@ -178,6 +178,15 @@ export interface TrailerSyncState {
   /** Titles without a trailer that works. */
   failed: number;
   youtube_breaker: { state: "closed" | "open" | "half_open"; until: string | null; reason: string | null };
+  /** Rejections by YouTube, counted on this computer; absent on older daemons. */
+  youtube_stats?: {
+    bot_checks: number;
+    rate_limits: number;
+    /** Videos that were gone, blocked or unsuitable. */
+    unsuitable: number;
+    /** ISO time the pace was reduced to `gentle` after a rejection; `null`: it was not, or was changed since. */
+    slowed_down_at: string | null;
+  };
   /** Downloads are due but held back by a limit or after network failures; absent on older daemons. */
   waiting?: { reason: TrailerWaitReason; until: string } | null;
   disk_used_mb: number;
@@ -360,6 +369,14 @@ export const trailerSyncStateSchema = z.object({
     until: nullableString,
     reason: nullableString,
   }),
+  youtube_stats: z
+    .object({
+      bot_checks: wholeNumber,
+      rate_limits: wholeNumber,
+      unsuitable: wholeNumber,
+      slowed_down_at: nullableString,
+    })
+    .optional(),
   waiting: z
     .object({ reason: z.enum(TRAILER_WAIT_REASONS), until: z.string() })
     .nullable()

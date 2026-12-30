@@ -386,7 +386,7 @@ export const steamLibrarySchema = z
   .strict();
 export type SteamLibraryConfig = z.output<typeof steamLibrarySchema>;
 
-/** `metadata`: services that know the trailers of a title. All of them are opt-in; keys are secrets, never config. */
+/** `metadata`: services that know the trailers of a title. Keys are secrets, never config. */
 export const metadataSchema = z
   .object({
     /** Token: `QOUCHPOTATO_TMDB_READ_ACCESS_TOKEN`. */
@@ -394,9 +394,12 @@ export const metadataSchema = z
       .object({ enabled: z.boolean().default(false) })
       .strict()
       .prefault({}),
-    /** Works without a key; `QOUCHPOTATO_KINOCHECK_API_KEY` raises the quota. */
+    /**
+     * On by default: works without a key; `QOUCHPOTATO_KINOCHECK_API_KEY` raises the quota. Can also be switched off
+     * in the settings of the launcher.
+     */
     kinocheck: z
-      .object({ enabled: z.boolean().default(false) })
+      .object({ enabled: z.boolean().default(true) })
       .strict()
       .prefault({}),
     /** Client secret of an own confidential Twitch application: `QOUCHPOTATO_IGDB_CLIENT_SECRET`. */
@@ -438,8 +441,9 @@ export const trailersSchema = z
         rate_limit_mbit: z.number().min(1).max(1000).default(50),
         min_interval_s: seconds.min(10).default(10),
         max_interval_s: seconds.default(30),
-        max_per_hour: z.number().int().min(1).max(60).default(60),
-        max_per_day: z.number().int().min(1).max(500).default(300),
+        /** Optional ceilings; without them the pace chosen in the settings of the launcher decides. */
+        max_per_hour: z.number().int().min(1).max(200).optional(),
+        max_per_day: z.number().int().min(1).max(1000).optional(),
       })
       .strict()
       .refine((v) => v.max_interval_s >= v.min_interval_s, "max_interval_s must not be below min_interval_s")

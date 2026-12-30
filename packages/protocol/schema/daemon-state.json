@@ -857,6 +857,39 @@
             "reason"
           ],
           "type": "object"
+        },
+        "youtube_stats": {
+          "additionalProperties": false,
+          "properties": {
+            "bot_checks": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rate_limits": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "slowed_down_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unsuitable": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "bot_checks",
+            "rate_limits",
+            "unsuitable",
+            "slowed_down_at"
+          ],
+          "type": "object"
         }
       },
       "required": [

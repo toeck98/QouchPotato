@@ -223,6 +223,52 @@ describe("TrailerLane", () => {
     expect(lane.readyIn()).toBe(0);
   });
 
+  it("counts nothing for a job that never asked the source", () => {
+    const { clock, lane } = setup();
+    lane.started();
+    clock.now += 100;
+    lane.refund();
+    lane.finished("ABORTED");
+    expect(lane.readyIn()).toBe(0);
+    expect(lane.snapshot()).toMatchObject({ starts: [], urgent: [], skipped: [] });
+  });
+
+  it("counts videos that do not work on their own, with limits of their own", () => {
+    const { clock, make, lane } = setup();
+    for (const code of ["GONE", "AGE_GATE", "UNSUITABLE"] as const) {
+      // The next candidate does not wait.
+      expect(lane.readyIn()).toBe(0);
+      lane.started();
+      lane.finished(code);
+      clock.now += 1;
+    }
+    expect(lane.snapshot().starts).toEqual([]);
+    expect(lane.snapshot().skipped).toHaveLength(3);
+    expect(lane.stats()).toMatchObject({ unsuitable: 3, bot_checks: 0 });
+    // Three per hour are allowed: the videos that did not work cannot go on for ever either.
+    expect(lane.limit()?.reason).toBe("hourly_limit");
+    const restarted = make();
+    restarted.restore(JSON.parse(JSON.stringify(lane.snapshot())));
+    expect(restarted.readyIn()).toBeGreaterThan(3_500_000);
+    expect(restarted.stats().unsuitable).toBe(3);
+  });
+
+  it("follows limits that change and counts rejections", () => {
+    const clock = { now: 1_000_000_000 };
+    let perHour = 1;
+    const lane = new TrailerLane(
+      () => ({ ...limits, perHour }),
+      () => clock.now,
+    );
+    lane.started();
+    lane.finished("BOT_CHECK");
+    expect(lane.limit()?.reason).toBe("hourly_limit");
+    perHour = 2;
+    expect(lane.limit()).toBeNull();
+    lane.finished("RATE_LIMIT");
+    expect(lane.stats()).toEqual({ bot_checks: 1, rate_limits: 1, unsuitable: 0, slowed_down_at: 0 });
+  });
+
   it("ignores a damaged state and times from the future", () => {
     const { clock, lane } = setup();
     lane.restore("nonsense");
@@ -299,7 +345,17 @@ describe("TrailerStore", () => {
   it("remembers the state of the lanes", async () => {
     const store = new TrailerStore({ dir });
     await store.open();
-    const state = { starts: [1], urgent: [1], rejections: 0, opens: 1, open_until: 5, reason: "BOT_CHECK" };
+    const state = {
+      starts: [1],
+      urgent: [1],
+      skipped: [2],
+      stats: { bot_checks: 1, rate_limits: 0, unsuitable: 1 },
+      slowed_down_at: 3,
+      rejections: 0,
+      opens: 1,
+      open_until: 5,
+      reason: "BOT_CHECK",
+    };
     store.setLaneState("youtube", state);
     await store.flush();
     const again = new TrailerStore({ dir });
@@ -507,6 +563,31 @@ describe("TrailerPipeline", () => {
     return { tools, store, pipeline, lastFfmpeg, load: (c = youtube) => pipeline.load(c, signal()) };
   }
   const tmpFiles = () => readdirSync(path.join(dir, "tmp"));
+
+  it("says when YouTube is really asked, and only then", async () => {
+    const t = await setup();
+    const contact = vi.fn();
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(await codeOf(t.pipeline.load(youtube, aborted.signal, contact))).toBe("ABORTED");
+    const { locate } = t.tools;
+    t.tools.locate = () => null as never;
+    expect(await codeOf(t.pipeline.load(youtube, signal(), contact))).toBe("TOOL_MISSING");
+    t.tools.locate = locate;
+    await t.pipeline.load({ lane: "steam", ref: "1", url: "https://a.steamstatic.com/x" }, signal(), contact);
+    expect(contact).not.toHaveBeenCalled();
+    await t.pipeline.load(youtube, signal(), contact);
+    // From the cache: nobody is asked.
+    await t.pipeline.load(youtube, signal(), contact);
+    expect(contact).toHaveBeenCalledOnce();
+  });
+
+  it.each([1080, 2160])("asks yt-dlp for at most %ip, as the settings say", async (height) => {
+    const t = await setup({ heightLimit: () => height, displayHeight: () => 2160 });
+    await t.load();
+    const args = t.tools.calls.find((c) => c.tool === "yt-dlp")!.args;
+    expect(args[args.indexOf("-f") + 1]).toContain(`[height<=${height}]`);
+  });
 
   it("copies the picture and evens out the loudness", async () => {
     const t = await setup();

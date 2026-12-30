@@ -64,6 +64,10 @@ export function youtubeArgs(videoId: string, dir: string, options: YoutubeFetche
 /** Returns the path of the loaded file. */
 export async function fetchYoutube(videoId: string, job: MediaJob, options: YoutubeFetcherOptions): Promise<string> {
   const args = youtubeArgs(videoId, job.dir, options);
+  // What ends here never reached YouTube and must not count against its limits.
+  if (job.signal.aborted) throw new TrailerError("ABORTED", "aborted");
+  if (!options.tools.locate("yt-dlp")) throw new TrailerError("TOOL_MISSING", "yt-dlp is missing");
+  job.onContact?.();
   const { code, stdout, stderr } = await runTool(options.tools, "yt-dlp", args, TIMEOUT_MS, job);
   if (code !== 0) {
     const reason = classifyYoutubeError(stderr);

@@ -73,6 +73,17 @@ function withoutOldTrailerDelay(data: Record<string, unknown>): Record<string, u
   return debounce_ms === 800 ? { ...data, trailers: rest } : data;
 }
 
+/**
+ * 4K used to be the default and could not be changed in the launcher: a file without `pace`, which came with the new
+ * default of 1080p, holds 2160 only because it was saved as a whole.
+ */
+function withoutOldTrailerHeight(data: Record<string, unknown>): Record<string, unknown> {
+  const trailers = data["trailers"];
+  if (typeof trailers !== "object" || trailers === null || "pace" in trailers) return data;
+  const { max_height, ...rest } = trailers as Record<string, unknown>;
+  return max_height === 2160 ? { ...data, trailers: rest } : data;
+}
+
 /** The timing of the slideshow used to belong to `immich`. Values that differ from the old defaults are kept. */
 function withAmbientSection(data: Record<string, unknown>): Record<string, unknown> {
   const { immich } = data;
@@ -290,7 +301,7 @@ export class SettingsStore {
       warnings.push(`${this.file}: ${(e as Error).message}; using defaults`);
       return warnings;
     }
-    const upgraded = withoutOldTrailerDelay(withoutUnusedTrailerDefaults(migrated.data));
+    const upgraded = withoutOldTrailerHeight(withoutOldTrailerDelay(withoutUnusedTrailerDefaults(migrated.data)));
     const data = deepMerge(this.defaults, withAmbientSection(upgraded)) as Record<string, unknown>;
     const parsed = settingsSchema.safeParse(data);
     let next: Settings;

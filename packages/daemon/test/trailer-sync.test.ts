@@ -18,6 +18,7 @@ import {
   CatalogService,
   createTrailerIntegration,
   JsonClient,
+  laneStateSchema,
   metadataSchema,
   planTrailers,
   type ResolvedTrailers,
@@ -73,15 +74,18 @@ const ids = (count: number, prefix = "m") => Array.from({ length: count }, (_, i
 
 describe("planTrailers", () => {
   it("puts the first cards of every row first and lists every title once", () => {
-    const plan = planTrailers({
-      home: view(
-        "home",
-        ids(5).map((id) => movie(id)),
-        [movie("m4"), movie("x")],
-      ),
-      sections: [view("movies", [movie("m0"), movie("only-section")])],
-      stock: [view("home", [movie("x"), movie("stock", "b")])],
-    });
+    const plan = planTrailers(
+      {
+        home: view(
+          "home",
+          ids(5).map((id) => movie(id)),
+          [movie("m4"), movie("x")],
+        ),
+        sections: [view("movies", [movie("m0"), movie("only-section")])],
+        stock: [view("home", [movie("x"), movie("stock", "b")])],
+      },
+      { scope: "all" },
+    );
     expect(plan.map((w) => [w.title.ref, w.priority])).toEqual([
       ["m0", 1],
       ["m1", 1],
@@ -92,6 +96,16 @@ describe("planTrailers", () => {
       ["only-section", 3],
       ["stock", 4],
     ]);
+  });
+
+  it("plans only what is visible: no whole libraries and no stock, unless somebody waits for it", () => {
+    const games = view("games", [movie("installed")], [movie("owned"), movie("wanted")]);
+    (games.rows[1] as { id: string }).id = "steam_library_1";
+    const views = { home: view("home", [movie("home")]), sections: [games], stock: [view("home", [movie("s", "b")])] };
+    const refs = (options?: Parameters<typeof planTrailers>[1]) => planTrailers(views, options).map((w) => w.title.ref);
+    expect(refs()).toEqual(["home", "installed"]);
+    expect(refs({ keep: new Set(["jf:wanted"]) })).toEqual(["home", "installed", "wanted"]);
+    expect(refs({ scope: "all" })).toEqual(["home", "installed", "owned", "wanted", "s"]);
   });
 
   it("lets the accounts take turns within a priority", () => {
@@ -179,6 +193,8 @@ async function setup(
     settings?: Partial<TrailerSettings>;
     candidates?: (title: TrailerTitle) => ResolvedTrailers;
     result?: (candidate: TrailerCandidate, attempt: number) => TrailerErrorCode | number | Promise<number>;
+    /** `false`: the job ends before it reaches YouTube. */
+    contact?: (candidate: TrailerCandidate, attempt: number) => boolean;
     idle?: boolean;
     free?: number;
     sync?: Partial<TrailerSyncOptions>;
@@ -204,9 +220,10 @@ async function setup(
   const pipeline = {
     keyOf,
     codecs: () => ["vp9", "h264"] as const,
-    load: async (candidate: TrailerCandidate, signal: AbortSignal) => {
+    load: async (candidate: TrailerCandidate, signal: AbortSignal, onContact?: () => void) => {
       loads.push(candidate.ref);
       const attempt = loads.filter((ref) => ref === candidate.ref).length;
+      if (options.contact?.(candidate, attempt) !== false) onContact?.();
       const aborted = new Promise<never>((_resolve, reject) => {
         signal.addEventListener("abort", () => reject(new TrailerError("ABORTED", "aborted")));
       });
@@ -593,6 +610,7 @@ describe("TrailerSync", () => {
 
   it("loads the stock of accounts that are not shown only when nobody is there", async () => {
     const t = await setup({
+      settings: { load_scope: "all" },
       accounts: { ids: ["a", "b"], all: false },
       views: {
         home: view("home", [movie("mine")]),
@@ -605,6 +623,21 @@ describe("TrailerSync", () => {
     expect(t.loads).toEqual(["mine"]);
     t.env.idle = true;
     await waitFor(() => t.loads.length === 2);
+  });
+
+  it("loads hidden accounts only for a card somebody looks at, by default", async () => {
+    const t = await setup({
+      accounts: { ids: ["a", "b"], all: false },
+      views: {
+        home: view("home", [movie("mine")]),
+        "home:b": view("home", [movie("theirs", "b")]),
+      },
+      idle: true,
+    });
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    await t.settled();
+    expect(t.loads).toEqual(["mine"]);
+    expect(t.catalog.getSection).not.toHaveBeenCalledWith("home", "b");
   });
 
   it("leaves slow conversions for later", async () => {
@@ -683,6 +716,111 @@ describe("TrailerSync", () => {
     expect(t.loads).toEqual([]);
     installed[0]?.();
     await waitFor(() => t.state.getState().trailers?.ready === 1);
+  });
+});
+
+describe("TrailerSync and the limits of YouTube", () => {
+  const youtube = (title: TrailerTitle): ResolvedTrailers => ({
+    candidates: [{ lane: "youtube", ref: title.ref }],
+    complete: true,
+  });
+  const game = { running_appid: 1, title: "x", started_at: "2026-12-24T00:00:00Z", source: "steam" } as const;
+
+  it.each([
+    ["does not count a job that was aborted before it reached YouTube", false, 2],
+    ["counts an aborted job that had reached YouTube", true, 1],
+  ] as const)("%s", async (_name, contacted, loads) => {
+    const t = await setup({
+      candidates: youtube,
+      contact: (_c, attempt) => attempt > 1 || contacted,
+      result: (_c, attempt) => (attempt === 1 ? new Promise<number>(() => {}) : 1),
+      sync: { config: trailersSchema.parse({ youtube: { max_per_hour: 1 } }) },
+    });
+    await waitFor(() => t.loads.length === 1);
+    t.state.setGaming(game);
+    await waitFor(() => t.state.getState().trailers?.phase === "paused");
+    t.state.setGaming(null);
+    await waitFor(() =>
+      contacted ? t.state.getState().trailers?.waiting?.reason === "hourly_limit" : t.loads.length === 2,
+    );
+    expect(t.loads).toHaveLength(loads);
+  });
+
+  it("tries the next video at once when one does not work and counts it on its own", async () => {
+    // One download of this hour is already used up.
+    const before = new TrailerStore({ dir: path.join(dir, "cache") });
+    await before.open();
+    before.setLaneState("youtube", { ...laneStateSchema.parse({}), starts: [Date.now() - 20 * 60_000] });
+    await before.flush();
+    const t = await setup({
+      candidates: () => ({
+        candidates: [
+          { lane: "youtube", ref: "bad" },
+          { lane: "youtube", ref: "good" },
+        ],
+        complete: true,
+      }),
+      result: (c) => (c.ref === "bad" ? "GONE" : 1),
+      // Without the shortcut the next job would be ten minutes away; had the bad video counted, the hour were full.
+      sync: {
+        config: trailersSchema.parse({ youtube: { min_interval_s: 600, max_interval_s: 600, max_per_hour: 2 } }),
+      },
+    });
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    expect(t.loads).toEqual(["bad", "good"]);
+    expect(t.state.getState().trailers?.youtube_stats).toMatchObject({ unsuitable: 1, bot_checks: 0 });
+  });
+
+  it.each(["BOT_CHECK", "RATE_LIMIT"] as const)("falls back to the gentle pace after %s", async (code) => {
+    const warn = vi.fn();
+    const slowDown = vi.fn(async () => {
+      t.env.settings = { ...t.env.settings, pace: "gentle" };
+      t.sync.refresh();
+    });
+    const t: Awaited<ReturnType<typeof setup>> = await setup({
+      candidates: youtube,
+      result: () => code,
+      sync: { slowDown, log: { info: () => {}, warn } },
+    });
+    await waitFor(() => t.state.getState().trailers?.youtube_stats?.slowed_down_at != null);
+    expect(slowDown).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("pace reduced from normal to gentle"));
+    const status = trailerSyncStateSchema.parse(t.state.getState().trailers);
+    expect(status.youtube_stats?.[code === "BOT_CHECK" ? "bot_checks" : "rate_limits"]).toBe(1);
+    // Choosing a faster pace again removes the note, the count stays.
+    t.env.settings = { ...t.env.settings, pace: "fast" };
+    t.sync.refresh();
+    await waitFor(() => t.state.getState().trailers?.youtube_stats?.slowed_down_at === null);
+    expect(t.sync.status().youtube_stats).toMatchObject({ [code === "BOT_CHECK" ? "bot_checks" : "rate_limits"]: 1 });
+  });
+
+  it("keeps to the limits of the chosen pace, also when it changes", async () => {
+    const before = new TrailerStore({ dir: path.join(dir, "cache") });
+    await before.open();
+    before.setLaneState("youtube", {
+      ...laneStateSchema.parse({}),
+      starts: Array<number>(60).fill(Date.now() - 60_000),
+    });
+    await before.flush();
+    const t = await setup({ candidates: youtube, settings: { pace: "gentle" } });
+    await waitFor(() => t.state.getState().trailers?.waiting?.reason === "hourly_limit");
+    expect(t.loads).toEqual([]);
+    t.env.settings = { ...t.env.settings, pace: "normal" };
+    t.sync.refresh();
+    await waitFor(() => t.loads.length === 1);
+  });
+
+  it("looks everything up again when KinoCheck is switched on", async () => {
+    const t = await setup({ settings: { kinocheck: false } });
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    await t.settled();
+    t.env.settings = { ...t.env.settings, kinocheck: true };
+    t.sync.refresh();
+    await waitFor(() => t.resolve.mock.calls.length === 2);
+    t.env.settings = { ...t.env.settings, kinocheck: false };
+    t.sync.refresh();
+    await t.settled();
+    expect(t.resolve).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -830,10 +968,41 @@ describe("trailer settings", () => {
 
   it("replaces defaults saved before there were trailers, but nothing somebody chose", async () => {
     const saved = { max_height: 1080, max_cache_gb: 5, retention_days: 30 };
-    const defaults = { max_height: 2160, max_cache_gb: 50, retention_days: 14, min_free_gb: 100 };
+    const defaults = { max_height: 1080, max_cache_gb: 50, retention_days: 14, min_free_gb: 100 };
     expect(await load(saved)).toMatchObject(defaults);
     expect(await load({ ...saved, max_cache_gb: 80 })).toMatchObject({ ...defaults, max_cache_gb: 80 });
     expect(await load({ ...saved, min_free_gb: 100 })).toMatchObject({ ...defaults, ...saved });
+  });
+});
+
+describe("trailer settings for 0.3", () => {
+  const load = async (trailers: Record<string, unknown>) => {
+    const file = path.join(dir, "settings.json");
+    writeFileSync(file, JSON.stringify({ schema_version: 1, trailers: { min_free_gb: 100, ...trailers } }));
+    const store = new SettingsStore({ file });
+    expect(await store.load()).toEqual([]);
+    return store.get().trailers;
+  };
+
+  it("starts with the normal pace, 1080p, visible titles and KinoCheck", async () => {
+    const defaults = { max_height: 1080, pace: "normal", load_scope: "visible", kinocheck: true };
+    expect(defaultSettings().trailers).toMatchObject(defaults);
+    expect(await load({})).toMatchObject(defaults);
+  });
+
+  it("replaces the saved 4K default, but keeps a chosen resolution", async () => {
+    expect((await load({ max_height: 2160 })).max_height).toBe(1080);
+    expect((await load({ max_height: 720 })).max_height).toBe(720);
+    expect((await load({ max_height: 2160, pace: "normal" })).max_height).toBe(2160);
+  });
+
+  it("keeps 4K across a restart once it was chosen", async () => {
+    const file = path.join(dir, "settings.json");
+    const first = new SettingsStore({ file });
+    await first.patch({ trailers: { max_height: 2160 } }, { flush: true });
+    const second = new SettingsStore({ file });
+    await second.load();
+    expect(second.get().trailers.max_height).toBe(2160);
   });
 });
 

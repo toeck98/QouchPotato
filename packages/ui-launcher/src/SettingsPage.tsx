@@ -22,6 +22,7 @@ import {
   trailerProblem,
   trailerSyncLabel,
   trailerYoutubeNotice,
+  trailerYoutubeStats,
   type UiSettings,
   type UseSettings,
   uiSettingsOf,
@@ -167,7 +168,9 @@ function DisplaySettings({ client, store }: { client: DaemonClient; store: UseSe
 function TrailerDownloads({ client, state }: { client: DaemonClient; state: TrailerSyncState }) {
   const [error, setError] = useState<string | null>(null);
   const summary = `${trailerSyncLabel(state)} · ${state.ready} geladen, ${state.queued} ausstehend`;
-  const notes = [trailerProblem(state), trailerYoutubeNotice(state), error].filter((note) => note !== null);
+  const notes = [trailerProblem(state), trailerYoutubeNotice(state), trailerYoutubeStats(state), error].filter(
+    (note) => note !== null,
+  );
   return (
     <SettingRow title="Downloads" description={[summary, ...notes].join(" · ")}>
       <Focusable
@@ -243,6 +246,57 @@ function TrailerSettings({
       {trailers.enabled && (
         <>
           {state && <TrailerDownloads client={client} state={state} />}
+          <SettingRow
+            title="Tempo"
+            description="YouTube-Downloads pro Stunde/Tag: Schonend 60/300, Normal 120/600, Schnell 200/1000. Lehnt YouTube ab, gilt wieder „Schonend“."
+          >
+            <Choice
+              name="SET_TRAILER_PACE"
+              value={trailers.pace}
+              options={[
+                { id: "gentle", label: "Schonend" },
+                { id: "normal", label: "Normal" },
+                { id: "fast", label: "Schnell" },
+              ]}
+              onChange={(pace) => save({ pace })}
+            />
+          </SettingRow>
+          <SettingRow title="Auflösung" description="Gilt für neu geladene Trailer. 4K braucht deutlich mehr Platz.">
+            <Choice
+              name="SET_TRAILER_HEIGHT"
+              value={trailers.max_height >= 2160 ? "2160" : "1080"}
+              options={[
+                { id: "1080", label: "1080p" },
+                { id: "2160", label: "4K" },
+              ]}
+              onChange={(height) => save({ max_height: Number(height) })}
+            />
+          </SettingRow>
+          <SettingRow
+            title="Vorab laden"
+            description="„Alles“ lädt auch ganze Spielebibliotheken und ausgeblendete Konten."
+          >
+            <Choice
+              name="SET_TRAILER_SCOPE"
+              value={trailers.load_scope}
+              options={[
+                { id: "visible", label: "Sichtbare Titel" },
+                { id: "all", label: "Alles" },
+              ]}
+              onChange={(load_scope) => save({ load_scope })}
+            />
+          </SettingRow>
+          <SettingRow
+            title="KinoCheck"
+            description="Sucht deutsche Trailer und überträgt dafür die TMDB-ID des Titels. Ist es in der Konfigurationsdatei abgeschaltet, bleibt es aus."
+          >
+            <Choice
+              name="SET_TRAILER_KINOCHECK"
+              value={trailers.kinocheck ? "on" : "off"}
+              options={ON_OFF}
+              onChange={(value) => save({ kinocheck: value === "on" })}
+            />
+          </SettingRow>
           <SettingRow
             title="Frei lassen"
             description="Ist auf dem Laufwerk weniger frei, werden keine Trailer geladen."
@@ -347,7 +401,7 @@ function TrailerSettings({
 function DataSources() {
   return (
     <section aria-label="Datenquellen" className="px-[1.8rem] py-[0.6rem] text-[1.2rem] text-slate-400">
-      <p>Trailer-Suche, wenn eingeschaltet: TMDB, KinoCheck und IGDB.</p>
+      <p>Trailer-Suche: KinoCheck; TMDB und IGDB, wenn eingeschaltet.</p>
       <p lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
     </section>
   );

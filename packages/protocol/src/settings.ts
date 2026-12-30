@@ -205,11 +205,32 @@ export const twitchSettingsSchema = z
 export const youtubeIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
 export const TRAILER_MAX_OVERRIDES = 500;
 
+/**
+ * How fast trailers are loaded from YouTube. The daemon falls back to `gentle` by itself when YouTube rejects a
+ * download.
+ */
+export const TRAILER_PACES = ["gentle", "normal", "fast"] as const;
+export type TrailerPace = (typeof TRAILER_PACES)[number];
+export const TRAILER_PACE_LIMITS: Readonly<Record<TrailerPace, { per_hour: number; per_day: number }>> = {
+  gentle: { per_hour: 60, per_day: 300 },
+  normal: { per_hour: 120, per_day: 600 },
+  fast: { per_hour: 200, per_day: 1000 },
+};
+
+/** `visible`: what the start page and the sections show; `all`: also whole libraries and hidden accounts. */
+export const TRAILER_LOAD_SCOPES = ["visible", "all"] as const;
+export type TrailerLoadScope = (typeof TRAILER_LOAD_SCOPES)[number];
+
 export const trailerSettingsSchema = z
   .object({
     enabled: z.boolean().default(true),
     cache_enabled: z.boolean().default(true),
-    max_height: z.number().int().min(144).max(2160).default(2160),
+    /** Highest resolution of new downloads; 2160 = 4K. */
+    max_height: z.number().int().min(144).max(2160).default(1080),
+    pace: z.enum(TRAILER_PACES).default("normal"),
+    load_scope: z.enum(TRAILER_LOAD_SCOPES).default("visible"),
+    /** Ask KinoCheck for trailers; `metadata.kinocheck.enabled: false` in the config wins. */
+    kinocheck: z.boolean().default(true),
     max_cache_gb: z.number().min(0.5).max(1000).default(50),
     /** No downloads while less than this is free on the drive. */
     min_free_gb: z.number().min(1).max(2000).default(100),
