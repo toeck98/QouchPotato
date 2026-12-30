@@ -325,7 +325,8 @@ export interface CecKeyEvent {
 
 export interface CecSimplinkEvents {
   /** Global intercept key (colour buttons, root menu, …). */
-  action: [action: GlobalAction, token: string];
+  /** `held`: a BACK that was held down, i.e. the viewer wants to leave the app. */
+  action: [action: GlobalAction, token: string, held?: boolean];
   /** Navigation/media key that was injected via the InputInjector. */
   key: [event: CecKeyEvent];
   /** Key without (valid) mapping. */
@@ -578,7 +579,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
 
   private startBackHold(token: string): void {
     if (!this.reportsReleases) return;
-    this.backHold = setTimeout(() => this.emit("action", ACTION_SWITCH_TO_LAUNCHER, token), this.backHoldMs);
+    this.backHold = setTimeout(() => this.emit("action", ACTION_SWITCH_TO_LAUNCHER, token, true), this.backHoldMs);
     this.backHold.unref?.();
   }
 

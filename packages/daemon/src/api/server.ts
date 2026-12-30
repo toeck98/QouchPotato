@@ -446,6 +446,8 @@ export interface DaemonApiDeps {
   photos?: ApiPhotos;
   /** `apps.youtube.user_agent` for `GET /api/v1/apps/youtube/user-agent` (absent: 503 `settings_unavailable`). */
   youtubeUserAgent?: string;
+  /** `/api/v1/youtube-bridge/*` for the extension in the YouTube kiosk (absent: 401). */
+  youtubeBridge?: ApiYoutubeBridge;
   /** `GET /api/v1/backgrounds` (absent: empty list). */
   backgrounds?: Pick<BackgroundLibrary, "list">;
   /** `/api/v1/music/*` (absent: 503 `music_unavailable`). */
@@ -458,6 +460,13 @@ export interface DaemonApiDeps {
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
   wolMac?: (localAddress?: string) => string | null;
+}
+
+export interface ApiYoutubeBridge {
+  authorize(token: string | undefined): boolean;
+  heartbeat(seq: number | null): Promise<{ seq: number; foreground: boolean }>;
+  /** Leaves YouTube if it is on the screen. */
+  exit(): Promise<void>;
 }
 
 export type ApiMusic = Pick<
@@ -547,6 +556,14 @@ export const PAIRING_BODY_LIMIT = 1024;
 
 /** Public pairing route: exchanges a 6-digit code for a device token (no API token required). */
 export const PAIRING_COMPLETE_PATH = "/api/v1/pairing/complete";
+
+/** Routes of the YouTube extension: loopback only, with the token of the running YouTube instead of an API token. */
+export const YOUTUBE_BRIDGE_ROUTES = {
+  heartbeat: "/api/v1/youtube-bridge/heartbeat",
+  exit: "/api/v1/youtube-bridge/exit",
+} as const;
+const YOUTUBE_BRIDGE_TOKEN_HEADER = "x-qp-bridge-token";
+const youtubeHeartbeatSchema = z.object({ seq: z.number().int().min(0).nullable() }).strict();
 
 /** Signed image proxy route (no API token: `<img>` cannot send headers; the URL signature authorises it). */
 export const IMAGE_PROXY_ROUTE = "/img/v1/:provider/:ref";
@@ -1721,6 +1738,12 @@ export class DaemonApiServer {
       const routeUrl = req.routeOptions.url;
       if (!this.isProtectedApiRequest(routeUrl, req.url)) return;
       if (req.method === "POST" && routeUrl === PAIRING_COMPLETE_PATH) return;
+      // Checked here, before any body is read.
+      if (req.method === "POST" && Object.values<string>(YOUTUBE_BRIDGE_ROUTES).includes(routeUrl ?? "")) {
+        const token = firstHeader(req.headers[YOUTUBE_BRIDGE_TOKEN_HEADER]);
+        if (this.isLoopback(req) && this.deps.youtubeBridge?.authorize(token) === true) return;
+        return reply.code(401).send({ ok: false, error: "unauthorized", message: "Only for the YouTube extension" });
+      }
       const auth = this.authenticate(extractRequestToken(req.headers));
       if (!auth) {
         return reply
@@ -1743,6 +1766,15 @@ export class DaemonApiServer {
         this.deps.activity?.recordActivity("api");
       }
     });
+  }
+
+  /** The request comes from this PC itself, not through a proxy on it. */
+  private isLoopback(req: FastifyRequest): boolean {
+    const loopback = (address: string | undefined): boolean => {
+      const ip = (address ?? "").replace(/^::ffff:/, "");
+      return ip === "::1" || ip.startsWith("127.");
+    };
+    return loopback(req.socket.remoteAddress) && loopback(this.proxies.clientIp(req.raw));
   }
 
   /** Throws 403 `forbidden` unless the WebSocket's role has `permission`. */
@@ -1964,6 +1996,17 @@ export class DaemonApiServer {
       }
       const settings = await this.requireSettings().patch(req.body, { flush: true });
       return { ok: true, settings: redactSettings(settings) };
+    });
+
+    // Both exist only for the extension; `registerAuth` has checked loopback and token.
+    app.post(YOUTUBE_BRIDGE_ROUTES.heartbeat, { bodyLimit: 256 }, async (req) => {
+      const { seq } = parse(youtubeHeartbeatSchema, req.body);
+      return { ok: true, ...(await this.deps.youtubeBridge!.heartbeat(seq)) };
+    });
+    app.post(YOUTUBE_BRIDGE_ROUTES.exit, { bodyLimit: 256 }, async () => {
+      this.deps.activity?.recordActivity("api");
+      await this.deps.youtubeBridge!.exit();
+      return { ok: true };
     });
 
     app.get("/api/v1/apps/youtube/user-agent", async (): Promise<YoutubeUserAgentResponse> => {

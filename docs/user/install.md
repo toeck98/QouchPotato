@@ -69,7 +69,17 @@ den vollen Pfad an.
 
 ### YouTube und Twitch verlassen
 
-Beide laufen als Edge-Fenster im Kiosk-Modus. `Escape` geht dort an die App selbst und führt nicht zum Launcher.
+Beide laufen als Edge-Fenster im Kiosk-Modus. Dafür lädt der Daemon nur in das YouTube-Fenster eine kleine eigene
+Edge-Erweiterung. Mit ihr gilt:
+
+- `Back` bzw. `Escape` auf der YouTube-Startseite beendet YouTube. Im Video, in der Suche, auf Kanalseiten und in
+  Dialogen bleibt `Back` bei YouTube. In Twitch geht `Escape` immer an die App.
+- `Home` pausiert YouTube und holt den Launcher nach vorn. YouTube bleibt offen; beim nächsten Öffnen geht es an
+  derselben Stelle weiter (mit Play).
+- YouTube wird beendet durch `Back` auf der Startseite, langes `Back` am TV, `Alt+F4` oder den Wechsel zu einer
+  anderen App.
+
+Meldet sich die Erweiterung nicht oder bestätigt sie die Pause nicht, wird YouTube beim Verlassen beendet.
 
 | Womit                   | So geht es zurück zum Launcher                                               |
 | ----------------------- | ---------------------------------------------------------------------------- |

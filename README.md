@@ -308,8 +308,8 @@ muss wiederholt werden.
 | Kanal + / −         | Kanalwechsel, solange Twitch läuft               |
 
 **Aus einer App zurück:** `Home` drücken oder `Back` gedrückt halten, auf der Tastatur `Strg+Umschalt+H` oder
-`Alt+Pos1`. YouTube und Twitch werden dabei beendet, Steam und ES-DE laufen im Hintergrund weiter. `Alt+F4` schließt
-YouTube oder Twitch ebenfalls, danach kommt der Launcher nach vorn
+`Alt+Pos1`. YouTube bleibt dabei pausiert im Hintergrund offen, Twitch wird beendet, Steam und ES-DE laufen weiter.
+`Back` auf der YouTube-Startseite, `Back` lange halten und `Alt+F4` beenden YouTube
 ([alle Wege](docs/user/install.md#youtube-und-twitch-verlassen)). Die App erhält beim Halten zuerst ein normales `Back`.
 Das Halten gilt nur für die TV-Fernbedienung (CEC), nicht für Tastatur, Gamepad oder Handy, und ist noch nicht an einem
 echten Fernseher getestet: Meldet der Fernseher das Loslassen nicht oder sofort, bleibt es beim normalen `Back`.

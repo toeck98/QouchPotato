@@ -672,4 +672,180 @@ describe("AppManager", () => {
     await expect(mgr.launch("youtube")).rejects.toThrow(/disposed/);
     await mgr.dispose(); // idempotent
   });
+
+  describe("YouTube behind the launcher (extension present)", () => {
+    class FakeBridge {
+      connected = true;
+      readonly prepared: string[] = [];
+      readonly calls: string[] = [];
+      /** Answer of the next pause; a promise keeps it open. */
+      paused: boolean | Promise<boolean> = true;
+      prepare(dir: string): string {
+        this.prepared.push(dir);
+        return dir;
+      }
+      revoke(): void {
+        this.calls.push("revoke");
+      }
+      background(): Promise<boolean> {
+        this.calls.push("background");
+        return Promise.resolve(this.paused);
+      }
+      bringToForeground(): void {
+        this.calls.push("foreground");
+      }
+    }
+
+    let bridge: FakeBridge;
+    let userAgent: string;
+    let own: AppManager;
+    beforeEach(() => {
+      bridge = new FakeBridge();
+      userAgent = "TV/1";
+      own = new AppManager({
+        config,
+        state,
+        windows,
+        runner,
+        options: { ...FAST, youtubeBridge: bridge, youtubeUserAgent: () => userAgent, ensureDir: () => {} },
+      });
+    });
+    afterEach(async () => {
+      await own.dispose();
+    });
+
+    const procOf = (app: AppId) => runner.spawned.find((s) => s.proc.pid === own.getPid(app))!.proc;
+    const openYoutube = async () => {
+      await own.launch("launcher");
+      await own.launch("youtube");
+      return procOf("youtube");
+    };
+
+    it("loads the extension into the YouTube kiosk only", async () => {
+      await openYoutube();
+      const [launcher, youtube] = runner.spawned;
+      const dir = bridge.prepared[0]!;
+      expect(dir).toBe(`${own.profileDir("youtube")}-bridge`);
+      expect(youtube!.args).toContain(`--load-extension=${dir}`);
+      expect(youtube!.args).toContain("--disable-features=DisableLoadExtensionCommandLineSwitch");
+      expect(launcher!.args.some((a) => a.startsWith("--load-extension"))).toBe(false);
+    });
+
+    it("HOME pauses YouTube and keeps its process; opening it again brings the same one back", async () => {
+      const youtube = await openYoutube();
+      await own.launch("launcher");
+      await flush();
+      expect(state.getState().active_app).toBe("launcher");
+      expect(youtube.killed).toBe(false);
+      expect(own.isRunning("youtube")).toBe(true);
+      expect(bridge.calls).toEqual(["background"]);
+
+      const res = await own.launch("youtube");
+      expect(res).toMatchObject({ started: false, focused: true, pid: youtube.pid });
+      expect(bridge.calls).toEqual(["background", "foreground"]);
+      expect(runner.spawned).toHaveLength(2);
+    });
+
+    it("closes YouTube if the pause is not confirmed", async () => {
+      const youtube = await openYoutube();
+      bridge.paused = false;
+      await own.launch("launcher");
+      await vi.waitFor(() => expect(youtube.killed).toBe(true));
+      expect(own.isRunning("youtube")).toBe(false);
+      expect(state.getState().active_app).toBe("launcher");
+    });
+
+    it("does not close a YouTube the viewer is back on when a late pause fails", async () => {
+      const youtube = await openYoutube();
+      let fail!: (paused: boolean) => void;
+      bridge.paused = new Promise((resolve) => {
+        fail = resolve;
+      });
+      await own.launch("launcher");
+      await own.launch("youtube");
+      fail(false);
+      await flush();
+      expect(youtube.killed).toBe(false);
+      expect(state.getState().active_app).toBe("youtube");
+    });
+
+    it("closes YouTube as before when the extension is not there", async () => {
+      const youtube = await openYoutube();
+      bridge.connected = false;
+      await own.launch("launcher");
+      expect(youtube.killed).toBe(true);
+      expect(bridge.calls).toEqual(["revoke"]);
+    });
+
+    it("another app ends a YouTube that waits in the background", async () => {
+      const youtube = await openYoutube();
+      await own.launch("launcher");
+      await own.launch("jellyfin");
+      expect(youtube.killed).toBe(true);
+      expect(own.isRunning("youtube")).toBe(false);
+      expect(state.getState().active_app).toBe("jellyfin");
+    });
+
+    it("switching straight to another app ends it without pausing", async () => {
+      const youtube = await openYoutube();
+      await own.launch("steam");
+      expect(youtube.killed).toBe(true);
+      expect(bridge.calls).not.toContain("background");
+    });
+
+    it("a claimed player ends it, too", async () => {
+      const youtube = await openYoutube();
+      await own.launch("launcher");
+      await own.claimForeground("jellyfin", { onLeave: () => {} });
+      expect(youtube.killed).toBe(true);
+    });
+
+    it("exit() stops YouTube only while it is on the screen", async () => {
+      const youtube = await openYoutube();
+      await own.launch("launcher");
+      await own.exit("youtube");
+      expect(youtube.killed).toBe(false);
+
+      await own.launch("youtube");
+      await own.exit("youtube");
+      expect(youtube.killed).toBe(true);
+      expect(state.getState().active_app).toBe("launcher");
+      expect(bridge.calls.at(-1)).toBe("revoke");
+    });
+
+    it("starts anew for another URL or a changed User-Agent", async () => {
+      const first = await openYoutube();
+      await own.launch("launcher");
+      userAgent = "TV/2";
+      expect((await own.launch("youtube")).started).toBe(true);
+      expect(first.killed).toBe(true);
+      expect(runner.last().args).toContain("--user-agent=TV/2");
+
+      const second = runner.last().proc;
+      await own.launch("launcher");
+      const res = await own.launch("youtube", { url: "https://www.youtube.com/tv#/watch?v=abc" });
+      expect(res.started).toBe(true);
+      expect(second.killed).toBe(true);
+    });
+
+    it("Twitch is still closed when it leaves the screen", async () => {
+      await own.launch("launcher");
+      await own.launch("twitch", undefined, { url: "http://localhost:8080/twitch" });
+      const twitch = runner.last().proc;
+      expect(runner.last().args.some((a) => a.startsWith("--load-extension"))).toBe(false);
+      await own.launch("launcher");
+      expect(twitch.killed).toBe(true);
+    });
+
+    it("a crash of the waiting YouTube leaves the launcher alone", async () => {
+      const youtube = await openYoutube();
+      await own.launch("launcher");
+      windows.removeWindowsOfPid(youtube.pid);
+      youtube.exit({ code: 1, signal: null });
+      await flush();
+      expect(state.getState().active_app).toBe("launcher");
+      expect(runner.spawned).toHaveLength(2);
+      expect(bridge.calls.at(-1)).toBe("revoke");
+    });
+  });
 });

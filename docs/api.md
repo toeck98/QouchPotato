@@ -66,6 +66,16 @@ Windows-Abfrage (UAC) wird dort mit Maus oder Tastatur bestätigt.
 Der Stand des Einrichtungs-Assistenten steht in den Einstellungen unter `setup` (`finished`, `completed`,
 `skipped`).
 
+### Erweiterung im YouTube-Fenster
+
+Zwei Routen gehören allein der Edge-Erweiterung im YouTube-Kiosk. Sie nehmen keine API-Token an, sondern nur
+Anfragen von diesem PC mit dem Token des laufenden YouTube im Header `X-QP-Bridge-Token`. Das Token entsteht bei
+jedem YouTube-Start und endet mit YouTube; es gilt für nichts anderes.
+
+- `POST /api/v1/youtube-bridge/heartbeat` `{ "seq": <zahl|null> }`: wartet, bis sich etwas ändert (höchstens 20 s),
+  und antwortet `{ ok, seq, foreground }`. Die nächste Anfrage mit derselben `seq` bestätigt, dass pausiert ist.
+- `POST /api/v1/youtube-bridge/exit` `{}`: beendet YouTube, wenn es im Vordergrund ist.
+
 ## Mediathek und Konten
 
 | Methode | Pfad                                                | Zweck                                                                  | Handy | HA  |

@@ -405,7 +405,7 @@ jobs:
           cp -r packages/ui-core/dist "${STAGE_DIR}/packages/ui-core/"
 
           cp packages/daemon/package.json "${STAGE_DIR}/packages/daemon/"
-          cp -r packages/daemon/dist "${STAGE_DIR}/packages/daemon/"
+          cp -r packages/daemon/dist packages/daemon/assets "${STAGE_DIR}/packages/daemon/"
           cp packages/ui-launcher/package.json "${STAGE_DIR}/packages/ui-launcher/"
           cp -r packages/ui-launcher/dist "${STAGE_DIR}/packages/ui-launcher/"
           cp packages/ui-remote/package.json "${STAGE_DIR}/packages/ui-remote/"
@@ -436,6 +436,7 @@ jobs:
           missing=0
           for f in README.md LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md config/default.yaml \
                    deploy/windows/setup-appliance.ps1 packages/daemon/dist/main.js \
+                   packages/daemon/assets/youtube-bridge/manifest.json \
                    packages/protocol/package.json packages/protocol/dist/index.js \
                    packages/protocol/schema/daemon-state.json packages/ui-core/package.json \
                    packages/ui-launcher/dist/index.html packages/ui-remote/dist/index.html; do

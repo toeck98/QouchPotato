@@ -9,6 +9,7 @@ import { defaultDataDir } from "../core/install-context.js";
 import { FocusGuard, type WindowController, type WindowHandle } from "../platform/win32-window.js";
 import type { AppId } from "../state/types.js";
 import type { StateStore } from "../state/state-store.js";
+import type { YoutubeBridge } from "./youtube-bridge.js";
 
 // ---------------------------------------------------------------------------
 // App types, launch parameters, browser profiles
@@ -161,7 +162,8 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
 
 /**
  * Closed as soon as something else is on the screen: a live stream has nothing to come back to, and YouTube would
- * keep playing behind it. Their browser profiles (sign-in) stay on disk.
+ * keep playing behind it. Their browser profiles (sign-in) stay on disk. The one exception: going to the launcher
+ * keeps YouTube open and paused, if its extension is there to pause it (see `backgroundYoutube`).
  */
 const CLOSED_ON_LEAVE: ReadonlySet<AppId> = new Set(["twitch", "youtube"]);
 
@@ -361,6 +363,8 @@ export interface AppManagerOptions {
   browserExecutable?: string;
   /** User-Agent of YouTube TV, asked at every start. Default: `config.apps.youtube.user_agent`. */
   youtubeUserAgent?: () => string;
+  /** Extension of the YouTube kiosk. Without it YouTube is closed when it leaves the screen. */
+  youtubeBridge?: Pick<YoutubeBridge, "prepare" | "revoke" | "connected" | "background" | "bringToForeground">;
   /** Separate Chromium profile for the launcher so it never hands off to the YouTube instance. */
   launcherProfileDir?: string;
   /**
@@ -463,6 +467,18 @@ export function buildYoutubeCommand(
   args = setFlag(args, "--app", url).filter((a) => a !== yt.url && a !== url);
   if (profileDir !== undefined) args = setFlag(args, "--user-data-dir", profileDir);
   return { command: browser ?? yt.executable, args };
+}
+
+/**
+ * Loads an unpacked extension. Chromium builds that dropped `--load-extension` bring it back with the disabled
+ * feature; others ignore the name.
+ */
+function withExtension({ command, args }: LaunchCommand, dir: string): LaunchCommand {
+  const flag = "--disable-features";
+  const feature = "DisableLoadExtensionCommandLineSwitch";
+  const disabled = args.find((a) => a.startsWith(`${flag}=`))?.slice(flag.length + 1);
+  const out = setFlag(args, flag, disabled ? `${disabled},${feature}` : feature);
+  return { command, args: setFlag(out, "--load-extension", dir) };
 }
 
 /** Jellyfin Media Player in TV mode, fullscreen. */
@@ -596,6 +612,10 @@ interface RunningApp {
   goneSince: number | null;
   /** `return_to` of the latest launch request (default: the definition's / `launcher`). */
   returnTo: AppId;
+  /** YouTube only: paused behind the launcher. */
+  backgrounded: boolean;
+  /** YouTube only: the User-Agent it was started with. */
+  userAgent: string | undefined;
   unsubscribe: () => void;
 }
 
@@ -853,6 +873,13 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return this.enqueue(() => this.doStop(app));
   }
 
+  /** The viewer leaves `app` for good (Back on YouTube's start page): stops it, but only if it is on the screen. */
+  exit(app: AppId): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.getActiveApp() === app) await this.doStop(app);
+    });
+  }
+
   /** Stops all apps and the focus guard; the manager is unusable afterwards. */
   async dispose(): Promise<void> {
     if (this.disposed) return;
@@ -1004,14 +1031,19 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       }
     }
     switch (app) {
-      case "youtube":
-        return buildYoutubeCommand(
+      case "youtube": {
+        const profile = this.prepareProfile("youtube");
+        const cmd = buildYoutubeCommand(
           this.config,
           this.opts.browserExecutable,
-          this.prepareProfile("youtube"),
+          profile,
           params.url ?? this.config.apps.youtube.url,
           this.opts.youtubeUserAgent?.(),
         );
+        // Next to the profile, not inside it: the browser owns that directory.
+        const extension = this.opts.youtubeBridge?.prepare(`${profile}-bridge`);
+        return extension ? withExtension(cmd, extension) : cmd;
+      }
       case "jellyfin": {
         const cmd = buildJellyfinCommand(this.config);
         return { command: cmd.command, args: [...cmd.args, ...extra, ...(params.url ? [params.url] : [])] };
@@ -1167,6 +1199,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
 
     let started = false;
     this.dropClosedKiosk(app);
+    if (app === "youtube") this.dropOutdatedYoutube(params);
     const existing = this.running.get(app);
     if (!existing) {
       if (resolved.type === "kiosk") await this.endLeftoverBrowser(app);
@@ -1185,6 +1218,12 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
 
     entry.launching = true;
     this.state.setActiveApp(app);
+    // Before the focus: the video stops the moment the viewer leaves.
+    if (app === "launcher") this.backgroundYoutube();
+    if (app === "youtube" && entry.backgrounded) {
+      entry.backgrounded = false;
+      this.opts.youtubeBridge?.bringToForeground();
+    }
     if (this.allowChildFocus(app)) {
       // Gaming frontends spawn games/emulators in separate windows; do not steal focus back from them.
       this.focusGuard.setTarget(null);
@@ -1202,8 +1241,31 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
 
   private async closeOthers(app: AppId, all = false): Promise<void> {
     for (const other of [...this.running.keys()]) {
-      if (other !== app && other !== "launcher" && (all || CLOSED_ON_LEAVE.has(other))) await this.doStop(other);
+      if (other === app || other === "launcher") continue;
+      const kept = app === "launcher" && this.running.get(other)?.backgrounded === true;
+      if (all || (CLOSED_ON_LEAVE.has(other) && !kept)) await this.doStop(other);
     }
+  }
+
+  /**
+   * Home while YouTube is open: it stays behind the launcher, paused, and comes back as it was. If the extension
+   * is not there or does not confirm the pause, YouTube is closed as before, so nothing keeps playing unseen.
+   */
+  private backgroundYoutube(): void {
+    const bridge = this.opts.youtubeBridge;
+    const entry = this.running.get("youtube");
+    if (!bridge || !entry || entry.backgrounded || this.opts.closeOthersOnSwitch || !bridge.connected) return;
+    entry.backgrounded = true;
+    void bridge
+      .background()
+      .then(async (paused) => {
+        if (paused || this.disposed) return;
+        await this.enqueue(async () => {
+          // Unless the viewer is back on YouTube by now.
+          if (this.running.get("youtube") === entry && entry.backgrounded) await this.doStop("youtube");
+        });
+      })
+      .catch((err: unknown) => this.emit("launch-error", { app: "youtube", error: toError(err) }));
   }
 
   /** Stops a claimed player, tells the previous app it is being left and prepares the launch of `app`. */
@@ -1253,6 +1315,8 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       shown: false,
       goneSince: null,
       returnTo,
+      backgrounded: false,
+      userAgent: app === "youtube" ? this.opts.youtubeUserAgent?.() : undefined,
       unsubscribe: () => {},
     };
     entry.unsubscribe = proc.onExit((exit) => this.handleExit(app, entry, exit));
@@ -1360,9 +1424,23 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private dropClosedKiosk(app: AppId): void {
     const entry = this.running.get(app);
     if (entry?.type !== "kiosk" || !entry.shown || this.hasOwnWindow(entry)) return;
+    this.drop(app, entry);
+  }
+
+  /** A paused YouTube in the background is started anew for another URL or a changed User-Agent. */
+  private dropOutdatedYoutube(params: AppLaunchParams): void {
+    const entry = this.running.get("youtube");
+    if (!entry?.backgrounded) return;
+    if (params.url === undefined && entry.userAgent === this.opts.youtubeUserAgent?.()) return;
+    this.drop("youtube", entry);
+  }
+
+  /** Ends a process that is about to be replaced: no exit events, no return to another app. */
+  private drop(app: AppId, entry: RunningApp): void {
     entry.unsubscribe();
     this.running.delete(app);
     entry.proc.kill();
+    if (app === "youtube") this.opts.youtubeBridge?.revoke();
   }
 
   private async doStop(app: AppId): Promise<void> {
@@ -1374,6 +1452,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     entry.unsubscribe();
     this.running.delete(app);
     entry.proc.kill();
+    if (app === "youtube") this.opts.youtubeBridge?.revoke();
     this.emit("exited", { app, code: null, signal: "SIGTERM", unexpected: false });
     this.afterExit({
       app,
@@ -1407,6 +1486,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     if (this.running.get(app) !== entry) return; // already replaced / stopped
     this.running.delete(app);
     entry.unsubscribe();
+    if (app === "youtube") this.opts.youtubeBridge?.revoke();
     // Steam often hands off `-gamepadui` to an already-running tray instance and exits with code 0. The OS opener
     // of a `uri` app always exits right away (explorer.exe even with code 1 on success).
     const steamHandOff =

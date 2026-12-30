@@ -714,6 +714,16 @@ describe("Cec: holding BACK leaves the app", () => {
     expect(injector.virtualKeys).toEqual([VK.VK_ESCAPE, VK.VK_ESCAPE]);
   });
 
+  it("marks only the held BACK as a wish to leave the app", () => {
+    const { proc, service } = readyWithReleases();
+    const held: (boolean | undefined)[] = [];
+    service.on("action", (_action, _token, flag) => held.push(flag));
+    proc.stdout("key pressed: root menu (9)");
+    proc.stdout("key pressed: AN_RETURN (91)");
+    vi.advanceTimersByTime(BACK_HOLD_MS);
+    expect(held).toEqual([undefined, true]);
+  });
+
   it.each(["key auto-released: AN_RETURN (91)", "key released: something new (ff)"])(
     "ends the hold on '%s'",
     (line) => {
