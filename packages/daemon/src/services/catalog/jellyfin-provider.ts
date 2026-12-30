@@ -9,7 +9,7 @@ import type {
 } from "@qouchpotato/protocol";
 import type { JellyfinConfig, JellyfinRowId } from "../../config/schema.js";
 import type { MediaUrlSigner } from "../../security/media-signer.js";
-import type { ImageProvider, ImageProviderTarget } from "../image-proxy.js";
+import type { DiskImageCache, ImageProvider, ImageProviderTarget } from "../image-proxy.js";
 import { resolveAccount } from "./account-resolver.js";
 import {
   CatalogError,
@@ -36,6 +36,12 @@ const IMAGE_URL_BUCKET_S = 3600;
 const USER_IMAGE_WIDTH = 300;
 const RECOMMENDATION_TTL_MS = 30 * 60_000;
 const MAX_DESCRIBED_IMAGES = 20_000;
+/** Episodes after the one that is being watched or up next, for {@link JellyfinProvider.successors}. */
+export const SUCCESSOR_EPISODES = 2;
+/** Films watched last whose successor is of interest. */
+const SUCCESSOR_WATCHED_MOVIES = 10;
+const MAX_COLLECTIONS = 200;
+const COLLECTIONS_TTL_MS = 6 * 3600_000;
 export const PLAY_PENDING_MESSAGE = "Player integration arrives in next update";
 
 type ImageType = "Primary" | "Backdrop" | "Logo" | "Thumb";
@@ -90,6 +96,8 @@ export interface JellyfinProviderOptions {
   dashboardMode: () => "all" | "active";
   language: () => "de" | "en";
   playHandler?: JellyfinPlayHandler;
+  /** A cache of its own for the images, `null`: they go into the shared one. Asked for every image. */
+  imageCache?: () => DiskImageCache | null;
   now?: () => number;
   log?: { warn(message: string): void };
 }
@@ -152,6 +160,8 @@ export class JellyfinProvider implements CatalogProvider {
   /** Random recommendations are kept for a while, so a refresh does not reshuffle the dashboard. */
   private readonly recommendations = new Map<string, { items: JellyfinItem[]; expiresAt: number }>();
   private readonly now: () => number;
+  /** Account → films of each collection; reading them takes one request per collection. */
+  private readonly collections = new Map<string, { movies: JellyfinItem[][]; expiresAt: number }>();
   /** Part of every image address after a reload: the browser must not answer from its own cache. */
   private imageVersion: string | null = null;
   /** Image ref → title and the accounts that have it, for the cache menu. */
@@ -160,7 +170,9 @@ export class JellyfinProvider implements CatalogProvider {
   constructor(private readonly options: JellyfinProviderOptions) {
     this.now = options.now ?? Date.now;
     options.accounts.on("content_changed", (_accountId, kind) => {
-      if (kind !== "user_data") this.recommendations.clear();
+      if (kind === "user_data") return;
+      this.recommendations.clear();
+      this.collections.clear();
     });
   }
 
@@ -171,10 +183,8 @@ export class JellyfinProvider implements CatalogProvider {
   }
 
   async rows({ section, profileId }: CatalogProviderContext): Promise<DashboardRow[]> {
-    const { accounts, config, language } = this.options;
-    const all = await accounts.credentials();
-    const only = profileId ?? (this.options.dashboardMode() === "active" ? accounts.activeAccountId() : null);
-    const selected = only ? all.filter((c) => c.account.id === only) : all;
+    const { config, language } = this.options;
+    const selected = await this.shownAccounts(profileId);
     if (selected.length === 0) return [];
 
     const failures: unknown[] = [];
@@ -212,6 +222,24 @@ export class JellyfinProvider implements CatalogProvider {
       this.options.log?.warn(`[jellyfin] ${failures.length} request(s) failed: ${errMsg(failures[0])}`);
     }
     return rows.filter((row) => row !== null);
+  }
+
+  /**
+   * What is likely watched next: the episodes following those in "continue watching" and "next up", and the film
+   * after a started or watched one in its collection. An account that cannot be asked is left out.
+   */
+  async successors(): Promise<CatalogItem[]> {
+    const lists = await Promise.all(
+      (await this.shownAccounts()).map(async (owner) => {
+        try {
+          return (await this.successorsOf(owner)).map((item) => this.toItem(item, [owner]));
+        } catch (e) {
+          this.options.log?.warn(`[jellyfin] no successors: ${errMsg(e)}`);
+          return [];
+        }
+      }),
+    );
+    return interleave(lists);
   }
 
   async detail(itemId: string, ctx: { profileId?: string }): Promise<CatalogItemDetail | null> {
@@ -282,8 +310,12 @@ export class JellyfinProvider implements CatalogProvider {
   /** `"jf"` provider of the image proxy: the token is added server side, the cache entry is shared by all accounts. */
   imageProvider(): ImageProvider {
     const { client, accounts, config } = this.options;
+    const ownCache = this.options.imageCache;
     return {
       allowPrivateNetwork: true,
+      get cache() {
+        return ownCache?.() ?? true;
+      },
       allowedHosts: () => {
         try {
           return [new URL(client.baseUrl()).hostname.replace(/^\[|\]$/g, "")];
@@ -316,6 +348,71 @@ export class JellyfinProvider implements CatalogProvider {
   }
 
   // ---- internals -------------------------------------------------------------
+
+  /** The accounts whose content the dashboard shows. */
+  private async shownAccounts(profileId?: string): Promise<JellyfinCredentials[]> {
+    const { accounts } = this.options;
+    const all = await accounts.credentials();
+    const only = profileId ?? (this.options.dashboardMode() === "active" ? accounts.activeAccountId() : null);
+    return only ? all.filter((c) => c.account.id === only) : all;
+  }
+
+  private async successorsOf(owner: JellyfinCredentials): Promise<JellyfinItem[]> {
+    const { client, config } = this.options;
+    const { account, token, deviceId } = owner;
+    const user = account.user_id;
+    const [resume, nextUp, watched] = await Promise.all([
+      client.getResume(user, token, deviceId, config.row_limit),
+      client.getNextUp(user, token, deviceId, config.row_limit),
+      client.getRecentlyPlayedMovies(user, token, deviceId, SUCCESSOR_WATCHED_MOVIES),
+    ]);
+    const started = [...resume, ...nextUp];
+    // One episode per series: what is being watched comes before what is up next.
+    const episodes = new Map<string, string>();
+    for (const item of started) {
+      if (item.Type === "Episode" && item.SeriesId && !episodes.has(item.SeriesId)) {
+        episodes.set(item.SeriesId, item.Id);
+      }
+    }
+    const following: JellyfinItem[] = [];
+    for (const [seriesId, episodeId] of episodes) {
+      try {
+        const limit = SUCCESSOR_EPISODES + 1;
+        const list = await client.getEpisodesFrom(user, token, deviceId, seriesId, episodeId, limit);
+        following.push(...list.filter((e) => e.Id !== episodeId).slice(0, SUCCESSOR_EPISODES));
+      } catch (e) {
+        this.options.log?.warn(`[jellyfin] no following episodes: ${errMsg(e)}`);
+      }
+    }
+    const movies = unique([...started, ...watched].filter((i) => i.Type === "Movie").map((i) => i.Id));
+    if (movies.length === 0) return following;
+    const collections = await this.collectionsOf(owner).catch((e: unknown) => {
+      this.options.log?.warn(`[jellyfin] no collections: ${errMsg(e)}`);
+      return [];
+    });
+    const sequels = new Map<string, JellyfinItem>();
+    for (const id of movies) {
+      for (const films of collections) {
+        const at = films.findIndex((f) => f.Id === id);
+        const next = at < 0 ? undefined : films[at + 1];
+        if (next) sequels.set(next.Id, next);
+      }
+    }
+    return [...following, ...sequels.values()];
+  }
+
+  private async collectionsOf({ account, token, deviceId }: JellyfinCredentials): Promise<JellyfinItem[][]> {
+    const cached = this.collections.get(account.id);
+    if (cached && this.now() < cached.expiresAt) return cached.movies;
+    const { client } = this.options;
+    const sets = await client.getCollections(account.user_id, token, deviceId, MAX_COLLECTIONS);
+    const movies: JellyfinItem[][] = [];
+    for (const set of sets) {
+      movies.push(await client.getCollectionMovies(account.user_id, token, deviceId, set.Id));
+    }
+    this.collections.set(account.id, { movies, expiresAt: this.now() + COLLECTIONS_TTL_MS });
+    return movies;
+  }
 
   private describeImage(ref: string): { title: string; profileIds: string[] } | null {
     const userId = USER_IMAGE_REF.exec(ref)?.[1];

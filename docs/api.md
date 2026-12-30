@@ -158,6 +158,20 @@ Einträge, die nur Konten mit PIN gehören, fehlen in der Liste (`hidden` zählt
 ansprechen, außer `cache.show_protected_in_cache` ist eingeschaltet. Solange irgendein Konto eine PIN hat, gilt das
 auch für Jellyfin-Bilder und -Trailer unbekannter Herkunft. Übersicht und `clear` zählen und löschen alles.
 
+### Jellyfin-Bildcache (Opt-In)
+
+Ohne ihn teilen sich die Jellyfin-Bilder den Bild-Zwischenspeicher (256 MiB) mit allen anderen. Die Einstellungen
+unter `cache`:
+
+- `jellyfin_image_cache_enabled` (Standard `false`): eigener Speicher in `<dataDir>/cache/jellyfin-images`. Die Bilder
+  der Startseite und der Bereiche werden vorab geladen, solange niemand den Rechner benutzt.
+- `jellyfin_image_cache_max_gb` (Standard `2`, 0,5 bis 50): sein Limit.
+- `jellyfin_image_cache_smart_next` (Standard `false`): lädt auch die Bilder der zwei folgenden Episoden und des
+  nächsten Films einer Collection.
+
+Das Vorabladen erscheint als Auftrag `jellyfin-images` unter den Downloads. `POST /api/v1/images/reload` leert auch
+diesen Speicher. Nach dem Abschalten bleiben die Dateien liegen, bis sie im Cache-Menü gelöscht werden.
+
 ## Fotos und Bildschirmschoner
 
 | Methode | Pfad                              | Zweck                                               | Handy | HA  |
@@ -224,7 +238,8 @@ auch für Jellyfin-Bilder und -Trailer unbekannter Herkunft. Übersicht und `cle
 
 ## Downloads
 
-Trailer, Werkzeuge, Apps per winget und das Update von QouchPotato als eine Liste von Aufträgen. Sie liegt nur im
+Trailer, Werkzeuge, Apps per winget, das Update von QouchPotato und das Vorabladen der Jellyfin-Bilder als eine Liste
+von Aufträgen. Sie liegt nur im
 Arbeitsspeicher und ist nicht Teil des Zustands.
 
 | Methode | Pfad                          | Zweck                                                      | Handy | HA  |
@@ -232,13 +247,15 @@ Arbeitsspeicher und ist nicht Teil des Zustands.
 | GET     | `/api/v1/downloads`           | Laufende und wartende Aufträge zuerst, dann die beendeten  |   ✓   |  ✓  |
 | POST    | `/api/v1/downloads/:id/retry` | Fehlgeschlagenen Auftrag mit `retryable: true` wiederholen |   ✓   |  ✓  |
 
-Ein Auftrag hat `id`, `kind` (`trailer_youtube`, `trailer_jellyfin`, `trailer_steam`, `tool`, `winget`, `app_update`),
+Ein Auftrag hat `id`, `kind` (`trailer_youtube`, `trailer_jellyfin`, `trailer_steam`, `tool`, `winget`, `app_update`,
+`jellyfin_images`),
 `title`, `status` (`queued`, `downloading`, `completed`, `failed`, `cancelled`), `progressPct`, `bytesDownloaded`,
 `bytesTotal` (jeweils `null`, wenn unbekannt), `error`, `retryable` und `updatedAt`.
 
 Zum Wiederholen gelten zusätzlich die Rechte der jeweiligen Aktion: Werkzeuge nur mit Master-Token, Apps per winget nur
 vom Launcher am TV (sonst `403 forbidden`). Unbekannte Aufträge ergeben `404 not_found`, nicht wiederholbare
 `409 not_retryable`. Ein gesperrtes Update ist nicht wiederholbar.
+Das Vorabladen der Jellyfin-Bilder darf wiederholen, wer Einstellungen ändern darf.
 
 Änderungen kommen als `EVENT download.progress` mit `{ "jobs": [...] }` (nur die geänderten), höchstens eines pro
 Sekunde. Entfernte Aufträge werden nicht gemeldet, dafür die Liste neu lesen.

@@ -148,8 +148,13 @@ import {
 } from "./security/api-token.js";
 import { generateMediaSigningKey, loadOrCreateMediaSigningKey, MediaUrlSigner } from "./security/media-signer.js";
 import { DEVICES_FILE_NAME, DeviceStore, PairingService, pairingLimitsFromSettings } from "./security/pairing.js";
-import { ImageProxy, type ImageProxyOptions } from "./services/image-proxy.js";
+import { DiskImageCache, ImageProxy, type ImageProxyOptions } from "./services/image-proxy.js";
 import { CacheService } from "./services/cache/cache-service.js";
+import {
+  IMAGE_PREFETCH_IDLE_MS,
+  jellyfinImageCacheBytes,
+  JellyfinImagePrefetcher,
+} from "./services/cache/jellyfin-image-prefetch.js";
 import { AudioArbiter, type MediaKey, usesOutputExclusively } from "./services/audio-arbiter.js";
 import { TvAudioOutput } from "./services/tv-audio-output.js";
 import { MusicService } from "./services/music/music-service.js";
@@ -453,6 +458,8 @@ export interface QouchPotatoDaemon {
   readonly imageProxy: ImageProxy;
   /** Media catalog behind `/api/v1/catalog/*`; media integrations register their providers here. */
   readonly catalog: CatalogService;
+  /** Loads Jellyfin images ahead (opt-in); `null` in memory-only runs. */
+  readonly imagePrefetcher: JellyfinImagePrefetcher | null;
   /** Local Steam library and game detection; idle without a Steam installation. */
   readonly steam: SteamIntegration;
   /** Idle time + inhibitors (single source of truth for auto-update / ambient gating). */
@@ -1028,7 +1035,17 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
 
   const mdns: MdnsAdvertiser = options.mdns ?? (native ? new CiaoMdnsAdvertiser({ log }) : new NoopMdnsAdvertiser());
 
+  // Opt-in cache of the Jellyfin images; used and filled only while the setting is on.
+  const jellyfinImages = memoryOnly
+    ? null
+    : new DiskImageCache(installContext.dirs.cacheJellyfinImages, {
+        category: "jellyfin_images",
+        maxBytes: jellyfinImageCacheBytes(settings.get()),
+      });
+  if (jellyfinImages) imageProxy.clearAlso(jellyfinImages);
+
   const jellyfin = createJellyfinIntegration({
+    imageCache: () => (settings.get().cache.jellyfin_image_cache_enabled ? jellyfinImages : null),
     config: config.jellyfin,
     settings,
     secrets,
@@ -1197,7 +1214,28 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   const launcherWindow = (): WindowPresence =>
     native || options.windows ? appManager.windowPresence("launcher") : "front";
 
+  const imagePrefetcher = jellyfinImages
+    ? new JellyfinImagePrefetcher({
+        cache: jellyfinImages,
+        imageProxy,
+        settings,
+        catalog,
+        successors: () => jellyfin.provider.successors(),
+        idle: () => {
+          const hard = activity.getSnapshot().hard_inhibitors.map((h) => h.kind);
+          if (hard.includes("tv_standby")) return true;
+          const busy = (["gaming", "foreground_media", "active_app_not_launcher"] as const).some((kind) =>
+            hard.includes(kind),
+          );
+          return !busy && activity.isIdleFor(IMAGE_PREFETCH_IDLE_MS);
+        },
+        downloads,
+        log,
+      })
+    : null;
+
   const cacheMenu = new CacheService({
+    jellyfinCache: jellyfinImages,
     imageProxy,
     photoCache: photos.imageCache,
     signer: mediaSigner,
@@ -1469,8 +1507,11 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       // Reports the end of a running playback while the Jellyfin accounts are still there.
       await step("playback", () => jellyfin.player?.dispose());
       await step("trailers", () => trailers?.stop());
+      await step("image-prefetch", () => imagePrefetcher?.stop());
       await step("photos", () => photos.stop());
-      await step("image-index", () => Promise.all([imageProxy.cache?.flush(), photos.imageCache?.flush()]));
+      await step("image-index", () =>
+        Promise.all([imageProxy.cache?.flush(), photos.imageCache?.flush(), jellyfinImages?.flush()]),
+      );
       await step("twitch", () => twitch.stop());
       await step("music", () => {
         arbiter.stop();
@@ -1579,6 +1620,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
         startHotkeys();
         // Background: reading a large cache takes a moment, the first comparison follows 20 s later.
         trailers?.start().catch((e) => log.warn(`[trailers] start failed: ${errMsg(e)}`));
+        imagePrefetcher?.start();
         // Reads the updater's result files and schedules the first release check (~2 min); never fails start.
         await updates.start().catch((e) => log.warn(`[updates] start failed: ${errMsg(e)}`));
         // Warm the capability cache in the background (HELLO_ACK / capabilities answer from it); never fails start.
@@ -1687,6 +1729,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     mediaSigner,
     imageProxy,
     catalog,
+    imagePrefetcher,
     steam,
     activity,
     broker,

@@ -2400,7 +2400,15 @@ export class DaemonApiServer {
       return;
     }
     // Tools: like `POST /api/v1/player/mpv/install`, which only the master token may call.
-    const permission = kind === "tool" ? null : kind === "app_update" ? "updates" : "trailers";
+    // Loading images ahead belongs to the cache menu, which needs the right to change settings.
+    const permission =
+      kind === "tool"
+        ? null
+        : kind === "app_update"
+          ? "updates"
+          : kind === "jellyfin_images"
+            ? "settings.write"
+            : "trailers";
     const role = req.auth?.role ?? "device";
     if (!roleAllows(role, permission)) {
       throw new ApiError(403, "forbidden", `Role "${role}" may not repeat this download`);

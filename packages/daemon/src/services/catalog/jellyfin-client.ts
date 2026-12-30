@@ -332,6 +332,60 @@ export class JellyfinClient {
     return first ?? null;
   }
 
+  /** The episode itself and those that follow it, also into the next season. */
+  async getEpisodesFrom(
+    userId: string,
+    token: string,
+    deviceId: string,
+    seriesId: string,
+    episodeId: string,
+    limit: number,
+  ): Promise<JellyfinItem[]> {
+    const query = { userId, startItemId: episodeId, limit, ...IMAGE_QUERY };
+    return itemsOf(await this.request(`/Shows/${enc(seriesId)}/Episodes`, { deviceId, token, query }));
+  }
+
+  async getRecentlyPlayedMovies(
+    userId: string,
+    token: string,
+    deviceId: string,
+    limit: number,
+  ): Promise<JellyfinItem[]> {
+    return this.queryItems(userId, token, deviceId, {
+      includeItemTypes: "Movie",
+      isPlayed: true,
+      recursive: true,
+      sortBy: "DatePlayed",
+      sortOrder: "Descending",
+      limit,
+    });
+  }
+
+  /** Collections (box sets) the user can see. */
+  async getCollections(userId: string, token: string, deviceId: string, limit: number): Promise<JellyfinItem[]> {
+    return this.queryItems(userId, token, deviceId, {
+      includeItemTypes: "BoxSet",
+      recursive: true,
+      sortBy: "SortName",
+      limit,
+    });
+  }
+
+  /** The films of a collection in the order of their release. */
+  async getCollectionMovies(
+    userId: string,
+    token: string,
+    deviceId: string,
+    collectionId: string,
+  ): Promise<JellyfinItem[]> {
+    return this.queryItems(userId, token, deviceId, {
+      parentId: collectionId,
+      includeItemTypes: "Movie",
+      sortBy: "PremiereDate,ProductionYear,SortName",
+      sortOrder: "Ascending",
+    });
+  }
+
   async getUserViews(userId: string, token: string, deviceId: string): Promise<JellyfinView[]> {
     return itemsOf<JellyfinView>(
       await this.withFallback(

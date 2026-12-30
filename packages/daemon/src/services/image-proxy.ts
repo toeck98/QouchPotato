@@ -334,6 +334,8 @@ export class ImageProxy {
   readonly timeoutMs: number;
   readonly cache: DiskImageCache | null;
   private readonly inflight = new Map<string, Promise<ProxiedImage>>();
+  /** Caches of providers that are emptied together with the shared one. */
+  private readonly reloadable = new Set<DiskImageCache>();
   /** Upstream requests made (incl. redirect hops) – diagnostics and tests. */
   upstreamRequests = 0;
 
@@ -405,9 +407,43 @@ export class ImageProxy {
     return provider && !isLocalProvider(provider) ? (provider.describe?.(ref) ?? null) : null;
   }
 
-  /** Empties the shared disk cache (not the caches providers keep for themselves); returns how many images. */
+  /**
+   * Empties the shared disk cache and those registered with {@link clearAlso} (not the other caches providers keep
+   * for themselves); returns how many images.
+   */
   async clearCache(): Promise<number> {
-    return (await this.cache?.clear()) ?? 0;
+    const caches = [this.cache, ...this.reloadable].filter((c) => c !== null);
+    const removed = await Promise.all(caches.map((cache) => cache.clear()));
+    return removed.reduce((sum, n) => sum + n, 0);
+  }
+
+  /** A provider's own cache that {@link clearCache} empties too. */
+  clearAlso(cache: DiskImageCache): void {
+    this.reloadable.add(cache);
+  }
+
+  /** Where the images of a provider are kept right now, `null`: nowhere. */
+  cacheFor(providerName: string): DiskImageCache | null {
+    const provider = this.providers.get(providerName);
+    return provider && !isLocalProvider(provider) ? this.cacheOf(provider) : null;
+  }
+
+  /**
+   * If the image is in the cache: marks it as wanted, so that it is not evicted soon, and returns its size. `null`:
+   * it would have to be loaded.
+   */
+  async keep(providerName: string, ref: string): Promise<number | null> {
+    const cache = this.cacheFor(providerName);
+    if (!cache) return null;
+    const key = imageKey(providerName, ref);
+    const bytes = await cache.keep(key);
+    if (bytes !== null) await cache.describe(key, { provider: providerName, ref, ...this.describe(providerName, ref) });
+    return bytes;
+  }
+
+  private cacheOf(provider: ImageProvider): DiskImageCache | null {
+    if (provider.cache === false) return null;
+    return typeof provider.cache === "object" ? provider.cache : this.cache;
   }
 
   /** A file of a local provider. It is local already, so it never goes through the disk cache. */
@@ -469,7 +505,7 @@ export class ImageProxy {
   ): Promise<ProxiedImage> {
     if (isLocalProvider(provider)) return this.loadLocal(provider, ref);
     if (provider.accepts?.(ref) === false) throw new ImageProxyError("not_found", "Image not found");
-    const cache = provider.cache === false ? null : typeof provider.cache === "object" ? provider.cache : this.cache;
+    const cache = this.cacheOf(provider);
     const meta = (): ImageMeta => ({ provider: name, ref, ...provider.describe?.(ref) });
     const hit = force ? null : await cache?.get(key, { touch });
     if (hit) {
@@ -695,7 +731,7 @@ export interface CachedImage {
  */
 export class DiskImageCache {
   readonly dir: string;
-  readonly maxBytes: number;
+  private limit: number;
   private readonly fs: CacheFs;
   private readonly platform: NodeJS.Platform | undefined;
   /** Insertion order = LRU order (oldest first). */
@@ -710,7 +746,7 @@ export class DiskImageCache {
     options: { maxBytes?: number; fs?: CacheFs; platform?: NodeJS.Platform; category?: CacheImageCategory } = {},
   ) {
     this.dir = dir;
-    this.maxBytes = options.maxBytes ?? DEFAULT_IMAGE_CACHE_BYTES;
+    this.limit = options.maxBytes ?? DEFAULT_IMAGE_CACHE_BYTES;
     this.fs = options.fs ?? nodeFs;
     this.platform = options.platform;
     this.category = options.category ?? "other_images";
@@ -720,6 +756,33 @@ export class DiskImageCache {
       fs: this.fs,
       ...(options.platform ? { platform: options.platform } : {}),
     });
+  }
+
+  get maxBytes(): number {
+    return this.limit;
+  }
+
+  /** A smaller limit deletes the least recently used images right away. */
+  async setMaxBytes(maxBytes: number): Promise<void> {
+    if (maxBytes === this.limit) return;
+    this.limit = maxBytes;
+    // Not read yet: reading evicts by itself.
+    if (!this.ready) return;
+    await this.ready;
+    await this.evict();
+  }
+
+  /** Makes an image the most recently used one without reading it; returns its size, `null` if it is not there. */
+  async keep(key: string): Promise<number | null> {
+    await this.init();
+    const entry = this.index.get(key);
+    if (!entry) return null;
+    this.index.delete(key);
+    this.index.set(key, entry);
+    const now = new Date();
+    await this.fs.utimes(entry.file, now, now).catch(() => {});
+    entry.mtime = now.getTime();
+    return entry.size;
   }
 
   get totalBytes(): number {

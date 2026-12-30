@@ -13,6 +13,7 @@ export const DOWNLOAD_KINDS = [
   "tool",
   "winget",
   "app_update",
+  "jellyfin_images",
 ] as const;
 export type DownloadKind = (typeof DOWNLOAD_KINDS)[number];
 

@@ -65,7 +65,12 @@ function installCacheDaemon() {
     min_free_gb: 100,
     retention_days: 14,
   };
-  const cache = { show_protected_in_cache: false };
+  const cache = {
+    show_protected_in_cache: false,
+    jellyfin_image_cache_enabled: false,
+    jellyfin_image_cache_max_gb: 2,
+    jellyfin_image_cache_smart_next: false,
+  };
   routes.settings = { ...makeSettings(), trailers, cache } as Settings;
   const base = globalThis.fetch;
   const daemon = {
@@ -211,6 +216,32 @@ describe("Cache menu: settings", () => {
       { cache: { show_protected_in_cache: true } },
     ]);
     expect(screen.getByRole("status", { name: "Aufbewahrung" })).toHaveTextContent("15 Tage");
+  });
+
+  it("offers the Jellyfin image cache as opt-in, with size and smart download", async () => {
+    const daemon = installCacheDaemon();
+    await openCacheTab();
+    const region = (name: string) => screen.queryByRole("region", { name });
+    const optIn = () => screen.getByRole("region", { name: "Jellyfin-Bilder cachen (Opt-In)" });
+    expect(optIn()).toHaveTextContent("ersetzt aber nicht den Jellyfin-Server");
+    expect(within(optIn()).getByRole("button", { name: "Aus" })).toHaveAttribute("aria-pressed", "true");
+    expect(region("Größe für Jellyfin-Bilder")).toBeNull();
+    expect(region("Smarter Vorab-Download")).toBeNull();
+
+    fireEvent.click(within(optIn()).getByRole("button", { name: "An" }));
+    await settle();
+    const size = within(screen.getByRole("region", { name: "Größe für Jellyfin-Bilder" }));
+    expect(size.getByRole("button", { name: "2" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(size.getByRole("button", { name: "5" }));
+    await settle();
+    const next = within(screen.getByRole("region", { name: "Smarter Vorab-Download" }));
+    fireEvent.click(next.getByRole("button", { name: "An" }));
+    await settle();
+    expect(daemon.routes.patches).toEqual([
+      { cache: { jellyfin_image_cache_enabled: true } },
+      { cache: { jellyfin_image_cache_max_gb: 5 } },
+      { cache: { jellyfin_image_cache_smart_next: true } },
+    ]);
   });
 
   it("leaves only the trailer options under „Trailer“", async () => {

@@ -19,10 +19,65 @@ import {
 import type { CacheView } from "./CachePage";
 import { Focusable } from "./Focusable";
 import { backdropLoader } from "./imageLoader";
-import { Choice, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
+import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
 
 /** Categories whose entries may belong to PIN protected accounts. */
 const PROTECTABLE: readonly CacheCategory[] = ["trailers", "jellyfin_images", "other_images"];
+
+const JELLYFIN_CACHE_DEFAULT_GB = 2;
+/** Sizes to choose from; the daemon accepts 0.5 to 50. */
+const JELLYFIN_CACHE_SIZES_GB = [0.5, 1, 2, 5, 10, 20, 50];
+
+/** The opt-in cache of the Jellyfin images. */
+function JellyfinImageCacheRows({ store }: { store: UseSettings }) {
+  const cache = store.settings?.cache;
+  const enabled = cache?.jellyfin_image_cache_enabled === true;
+  const size = cache?.jellyfin_image_cache_max_gb ?? JELLYFIN_CACHE_DEFAULT_GB;
+  const save = (patch: Partial<Settings["cache"]>): void => void store.save({ cache: patch });
+  // A size set elsewhere is shown as well.
+  const sizes = [...new Set([...JELLYFIN_CACHE_SIZES_GB, size])].sort((a, b) => a - b);
+  return (
+    <>
+      <SettingRow
+        title="Jellyfin-Bilder cachen (Opt-In)"
+        description="Poster und Hintergründe werden auf diesem PC gespeichert und im Leerlauf vorab geladen. Das zeigt sie schneller an, ersetzt aber nicht den Jellyfin-Server."
+      >
+        <Choice
+          name="SET_CACHE_JELLYFIN"
+          value={enabled ? "on" : "off"}
+          options={ON_OFF}
+          onChange={(value) => save({ jellyfin_image_cache_enabled: value === "on" })}
+        />
+      </SettingRow>
+      {enabled && (
+        <>
+          <SettingRow
+            title="Größe für Jellyfin-Bilder"
+            description="Höchstens so viele GB, zusätzlich zu den anderen Bildern. Standard: 2 GB."
+          >
+            <Choice
+              name="SET_CACHE_JELLYFIN_SIZE"
+              value={String(size)}
+              options={sizes.map((gb) => ({ id: String(gb), label: gb.toLocaleString("de-DE") }))}
+              onChange={(value) => save({ jellyfin_image_cache_max_gb: Number(value) })}
+            />
+          </SettingRow>
+          <SettingRow
+            title="Smarter Vorab-Download"
+            description="Lädt auch die Bilder der nächsten Folge und des nächsten Films einer Reihe."
+          >
+            <Choice
+              name="SET_CACHE_JELLYFIN_NEXT"
+              value={cache?.jellyfin_image_cache_smart_next === true ? "on" : "off"}
+              options={ON_OFF}
+              onChange={(value) => save({ jellyfin_image_cache_smart_next: value === "on" })}
+            />
+          </SettingRow>
+        </>
+      )}
+    </>
+  );
+}
 
 /** For artwork that does not show up, mostly backdrops of shows. */
 function ImageReload({ client, onDone }: { client: DaemonClient; onDone: () => void }) {
@@ -222,6 +277,7 @@ export function CacheSettings({ client, store, onOpen, covered }: CacheSettingsP
               onChange={(value) => void store.save({ cache: { show_protected_in_cache: value === "show" } })}
             />
           </SettingRow>
+          <JellyfinImageCacheRows store={store} />
         </>
       ) : (
         <SettingsMissing store={store} />

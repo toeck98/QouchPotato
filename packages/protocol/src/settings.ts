@@ -260,11 +260,28 @@ export const pairingSettingsSchema = z
   })
   .strict();
 
+/** Limits of the opt-in cache for Jellyfin images, in GB. */
+export const JELLYFIN_IMAGE_CACHE_MIN_GB = 0.5;
+export const JELLYFIN_IMAGE_CACHE_MAX_GB = 50;
+export const JELLYFIN_IMAGE_CACHE_DEFAULT_GB = 2;
+
 /** The cache menu. */
 export const cacheSettingsSchema = z
   .object({
     /** List entries of PIN protected accounts (titles, previews) as well. */
     show_protected_in_cache: z.boolean().default(false),
+    /**
+     * Opt-in: Jellyfin images get a cache of their own and are loaded ahead while nobody uses the computer. Off:
+     * they share the image cache with everything else.
+     */
+    jellyfin_image_cache_enabled: z.boolean().default(false),
+    jellyfin_image_cache_max_gb: z
+      .number()
+      .min(JELLYFIN_IMAGE_CACHE_MIN_GB)
+      .max(JELLYFIN_IMAGE_CACHE_MAX_GB)
+      .default(JELLYFIN_IMAGE_CACHE_DEFAULT_GB),
+    /** Also load ahead for the following episodes and the next film of a collection. */
+    jellyfin_image_cache_smart_next: z.boolean().default(false),
   })
   .strict();
 
