@@ -60,6 +60,13 @@ Authenticode-Signatur; Windows SmartScreen warnt deshalb beim Start.
    auch am Handy.
 6. **Home Assistant:** siehe [Home Assistant](home-assistant.md).
 
+### Hintergrund des Launchers
+
+Unter „Einstellungen → Anzeige & OLED-Schutz → Hintergrund“ wählst du, was zu sehen ist, solange kein Titel ausgewählt
+ist: dunkel (Standard), ein eigenes Bild oder eine Immich-Diashow. Bild und Fotos erscheinen abgedunkelt. Eigene Bilder
+(JPEG, PNG, WebP, AVIF, höchstens 10 MB) legst du in den Ordner `backgrounds` im Datenverzeichnis; die Einstellung zeigt
+den vollen Pfad an.
+
 ### YouTube und Twitch verlassen
 
 Beide laufen als Edge-Fenster im Kiosk-Modus. `Escape` geht dort an die App selbst und führt nicht zum Launcher.
