@@ -209,15 +209,37 @@ function TrailerSettings({
               onChange={(min_free_gb) => save({ min_free_gb })}
             />
           </SettingRow>
+          <SettingRow
+            title="Startverzögerung"
+            description="So lange bleibt eine Karte ausgewählt, bevor ihr Trailer startet."
+          >
+            <Stepper
+              name="SET_TRAILER_DELAY"
+              label="Startverzögerung"
+              value={(trailers.debounce_ms ?? 3000) / 1000}
+              unit="s"
+              min={0}
+              max={10}
+              onChange={(seconds) => save({ debounce_ms: Math.round(seconds * 1000) })}
+            />
+          </SettingRow>
           <SettingRow title="Ton" description="Im laufenden Trailer schaltest du ihn mit Y oder M um.">
             <Choice
               name="SET_TRAILER_SOUND"
-              value={trailers.start_muted ? "muted" : "sound"}
+              value={!trailers.start_muted ? "sound" : trailers.cinema_sound ? "cinema" : "muted"}
               options={[
                 { id: "muted", label: "Stumm starten" },
+                { id: "cinema", label: "Ton automatisch im Kino-Modus" },
                 { id: "sound", label: "Mit Ton starten" },
               ]}
-              onChange={(value) => save({ start_muted: value === "muted" })}
+              onChange={(value) =>
+                save({
+                  start_muted: value !== "sound",
+                  cinema_sound: value === "cinema",
+                  // Without cinema mode the option would never be heard.
+                  ...(value === "cinema" && !cinema ? { cinema_idle_s: 6 } : {}),
+                })
+              }
             />
           </SettingRow>
           <SettingRow title="Kinomodus" description="Blendet das Menü aus, wenn du eine Weile nichts drückst.">

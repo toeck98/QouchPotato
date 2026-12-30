@@ -21,7 +21,7 @@ async function recordFilm(page: Page): Promise<Buffer> {
 }
 
 test("plays a trailer behind the menu, hides the menu and brings it back", async ({ page, tv, context }) => {
-  await tv.daemon.settings.patch({ trailers: { enabled: true, cinema_idle_s: 1 } });
+  await tv.daemon.settings.patch({ trailers: { enabled: true, cinema_idle_s: 1, debounce_ms: 800 } });
   tv.daemon.state.setTrailers({
     phase: "idle",
     paused_reasons: [],
