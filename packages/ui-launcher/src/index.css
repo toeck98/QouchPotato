@@ -94,6 +94,11 @@ body {
   animation: none;
 }
 
+/* Pictures are not covered by the capped theme colours. */
+.qp-app-logo {
+  filter: brightness(var(--qp-max-luminance));
+}
+
 /* ---- Rows ---- */
 
 .qp-scroll {
