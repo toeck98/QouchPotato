@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.16](https://github.com/toeck98/QouchPotato/compare/v0.2.15...v0.2.16) (2026-12-30)
+
+
+### Features
+
+* browse Immich photos in a TV gallery and show where they were taken ([#139](https://github.com/toeck98/QouchPotato/issues/139)) ([c62a098](https://github.com/toeck98/QouchPotato/commit/c62a0989a726ac81b4ba976a9da76e77e1c1e60d))
+* configurable launcher background while no title is selected ([#140](https://github.com/toeck98/QouchPotato/issues/140)) ([b23aa33](https://github.com/toeck98/QouchPotato/commit/b23aa334504c2d463b8e74edafee5903e090dac8))
+* experimental YouTube user agent setting ([#141](https://github.com/toeck98/QouchPotato/issues/141)) ([5e75b55](https://github.com/toeck98/QouchPotato/commit/5e75b5524c7a69b8e9f55f02546e5ea2b9a1142d))
+* show a native launch screen the moment QouchPotato starts ([#136](https://github.com/toeck98/QouchPotato/issues/136)) ([0c8c7fe](https://github.com/toeck98/QouchPotato/commit/0c8c7fe30decb9de341c06472aacbbf5763bc6be))
+* show the playlists of the linked YouTube Music account ([#138](https://github.com/toeck98/QouchPotato/issues/138)) ([8578c4f](https://github.com/toeck98/QouchPotato/commit/8578c4f78ca67051171bac35685c7ac064d48ae6))
+* show the trailer queue and reload missing artwork from the settings ([#137](https://github.com/toeck98/QouchPotato/issues/137)) ([d4f322d](https://github.com/toeck98/QouchPotato/commit/d4f322d6dfa53379db568e7ce5d4cebdb6befd34))
+* start trailers after 3 seconds and fade their sound in for cinema mode ([#135](https://github.com/toeck98/QouchPotato/issues/135)) ([bee42cd](https://github.com/toeck98/QouchPotato/commit/bee42cde24c972a5d1f7d3dd59ded12901fc105c))
+
+
+### Bug Fixes
+
+* **daemon:** leave YouTube with the keyboard, and do not show the restored song as playing ([#133](https://github.com/toeck98/QouchPotato/issues/133)) ([576dd01](https://github.com/toeck98/QouchPotato/commit/576dd01868389889329eb924f19af4c7af89ea35))
+
 ## [0.2.15](https://github.com/toeck98/QouchPotato/compare/v0.2.14...v0.2.15) (2026-12-30)
 
 
