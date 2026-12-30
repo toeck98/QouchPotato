@@ -101,6 +101,7 @@ import {
   type AudioArbiterHook,
   type ProcessRunner,
 } from "./services/app-manager.js";
+import { YoutubeBridge } from "./services/youtube-bridge.js";
 import {
   BluetoothService,
   SimulatedBluetoothAdapter,
@@ -250,6 +251,8 @@ export interface CreateDaemonOptions {
   hotkeyApi?: Win32HotkeyApi | (() => Win32HotkeyApi) | null;
   /** Extra AppManager options (timeouts, window matchers, …). */
   appOptions?: AppManagerOptions;
+  /** Daemon side of the YouTube extension; injecting one also wires it up in simulate runs (tests). */
+  youtubeBridge?: YoutubeBridge;
   /** Adapter / transport overrides, mainly for tests. */
   windows?: WindowController;
   injector?: InputInjector;
@@ -772,6 +775,12 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   let arbiterRef: AudioArbiter | null = null;
   const onMediaKey = (key: MediaKey): boolean => twitchPlayer.handleKey(key) || (arbiterRef?.handleKey(key) ?? false);
   const focusGuard = new FocusGuard(windows);
+  const youtubeBridge =
+    options.youtubeBridge ??
+    new YoutubeBridge({
+      port: () => api.address?.port ?? config.server.port,
+      onError: (e) => log.warn(`[youtube] extension not available: ${e.message}`),
+    });
   const appManager = new AppManager({
     config,
     state,
@@ -783,6 +792,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       profilesRoot: browserProfilesRootFor(installContext, env),
       ...(native ? {} : { ensureDir: () => {} }),
       youtubeUserAgent: () => resolveYoutubeUserAgent(settings.get().experimental, config.apps.youtube.user_agent),
+      // Simulate runs write no files and have no browser that could load it (tests inject their own bridge).
+      ...(native || options.youtubeBridge ? { youtubeBridge } : {}),
       ...options.appOptions,
       // The kiosk launcher needs the token for its REST/WebSocket calls (the UI then keeps it in localStorage).
       launcherUrl: options.appOptions?.launcherUrl ?? withTokenQuery(config.apps.launcher.url, apiToken),
@@ -1201,6 +1212,11 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       power,
       settings,
       youtubeUserAgent: config.apps.youtube.user_agent,
+      youtubeBridge: {
+        authorize: (token) => youtubeBridge.authorize(token),
+        heartbeat: (seq) => youtubeBridge.heartbeat(seq),
+        exit: () => appManager.exit("youtube"),
+      },
       diagnostics: () => diagnostics(),
       activity,
       staticUi: options.staticUi ?? defaultStaticUi(),
@@ -1345,8 +1361,11 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     token === CEC_YELLOW_KEY &&
     state.getState().active_app === "launcher" &&
     api.wsClientInfos().some((c) => c.protocol === 2 && c.clientKind === "launcher" && c.topics.has("events"));
-  cec.on("action", (action, token) => {
-    if (!launcherHandlesKey(action, token)) onAction(action);
+  cec.on("action", (action, token, held) => {
+    // A held BACK leaves YouTube for good; HOME only puts it into the background.
+    if (held && state.getState().active_app === "youtube") {
+      appManager.exit("youtube").catch((e) => log.error(`[action] closing youtube failed: ${errMsg(e)}`));
+    } else if (!launcherHandlesKey(action, token)) onAction(action);
   });
   // Physical activity: CEC remote keys and native global hotkeys (API / MQTT / UI are recorded at their entry).
   cec.on("action", () => activity.recordActivity("cec"));
@@ -1394,6 +1413,8 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       await step("mdns", () => mdns.stop());
       // Its open connection would keep the server from closing.
       await step("twitch-player", () => twitchPlayer.stop());
+      // Answers its held request, which would keep the server from closing.
+      await step("youtube-bridge", () => youtubeBridge.revoke());
       await step("api", () => api.stop());
       await step("tls", () => tls?.stop());
       await step("pairing", () => pairing.close());

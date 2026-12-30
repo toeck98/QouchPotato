@@ -5,6 +5,7 @@ export * from "./state/index.js";
 export * from "./platform/index.js";
 export * from "./platform/win32-window.js";
 export * from "./services/app-manager.js";
+export * from "./services/youtube-bridge.js";
 export * from "./platform/win32-input.js";
 export * from "./services/cec-simplink.js";
 export * from "./services/vpn-nordvpn.js";

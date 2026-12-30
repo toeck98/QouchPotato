@@ -191,6 +191,8 @@ $daemonDst = Join-Path $AppDir 'packages\daemon'
 New-Item -ItemType Directory -Path $daemonDst -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $Stage 'packages\daemon\package.json') -Destination $daemonDst
 Copy-Dereferenced -Source (Join-Path $Stage 'packages\daemon\dist') -Destination (Join-Path $daemonDst 'dist')
+# Edge extension of the YouTube kiosk.
+Copy-RepoDir 'packages\daemon\assets' $AppDir
 # Daemon-local modules (workspace link to @qouchpotato/protocol, nested version conflicts) as real copies.
 $daemonModules = Join-Path $Stage 'packages\daemon\node_modules'
 if (Test-Path -LiteralPath $daemonModules) {

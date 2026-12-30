@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "QouchPotato YouTube Bridge",
+  "version": "1.0.0",
+  "description": "Back leaves YouTube TV, Home pauses it. Loaded only into the QouchPotato YouTube kiosk.",
+  "host_permissions": ["https://www.youtube.com/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/tv*"],
+      "js": ["page-state.js", "content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
