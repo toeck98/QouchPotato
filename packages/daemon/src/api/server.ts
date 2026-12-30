@@ -1999,11 +1999,11 @@ export class DaemonApiServer {
     });
 
     // Both exist only for the extension; `registerAuth` has checked loopback and token.
-    app.post(YOUTUBE_BRIDGE_ROUTES.heartbeat, { bodyLimit: 256 }, async (req) => {
+    app.post(YOUTUBE_BRIDGE_ROUTES.heartbeat, { ...limited("input"), bodyLimit: 256 }, async (req) => {
       const { seq } = parse(youtubeHeartbeatSchema, req.body);
       return { ok: true, ...(await this.deps.youtubeBridge!.heartbeat(seq)) };
     });
-    app.post(YOUTUBE_BRIDGE_ROUTES.exit, { bodyLimit: 256 }, async () => {
+    app.post(YOUTUBE_BRIDGE_ROUTES.exit, { ...limited("input"), bodyLimit: 256 }, async () => {
       this.deps.activity?.recordActivity("api");
       await this.deps.youtubeBridge!.exit();
       return { ok: true };
