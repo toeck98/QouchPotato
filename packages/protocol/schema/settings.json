@@ -137,13 +137,30 @@
     "cache": {
       "additionalProperties": false,
       "properties": {
+        "jellyfin_image_cache_enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "jellyfin_image_cache_max_gb": {
+          "default": 2,
+          "maximum": 50,
+          "minimum": 0.5,
+          "type": "number"
+        },
+        "jellyfin_image_cache_smart_next": {
+          "default": false,
+          "type": "boolean"
+        },
         "show_protected_in_cache": {
           "default": false,
           "type": "boolean"
         }
       },
       "required": [
-        "show_protected_in_cache"
+        "show_protected_in_cache",
+        "jellyfin_image_cache_enabled",
+        "jellyfin_image_cache_max_gb",
+        "jellyfin_image_cache_smart_next"
       ],
       "type": "object"
     },

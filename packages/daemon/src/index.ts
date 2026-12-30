@@ -35,6 +35,7 @@ export * from "./services/steam-game-watcher.js";
 export * from "./services/image-proxy.js";
 export * from "./services/cache/image-index.js";
 export * from "./services/cache/cache-service.js";
+export * from "./services/cache/jellyfin-image-prefetch.js";
 export * from "./services/mdns-advertiser.js";
 export * from "./services/metadata/igdb.js";
 export * from "./services/metadata/json-client.js";

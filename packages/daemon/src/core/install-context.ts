@@ -134,6 +134,8 @@ export const DATA_SUBDIRS = {
   state: ["state"],
   secrets: ["secrets"],
   cacheImages: ["cache", "images"],
+  /** Only filled with `cache.jellyfin_image_cache_enabled`. */
+  cacheJellyfinImages: ["cache", "jellyfin-images"],
   cacheSteam: ["cache", "steam"],
   cacheImmich: ["cache", "immich"],
   cacheTrailers: ["cache", "trailers"],

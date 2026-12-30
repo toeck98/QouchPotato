@@ -181,8 +181,8 @@ describe("install.json parsing", () => {
 });
 
 describe("getDataDirs / ensureDataDirs", () => {
-  it("lists the 13 standard sub directories (platform-specific separators)", () => {
-    expect(DATA_DIR_KEYS).toHaveLength(13);
+  it("lists the 14 standard sub directories (platform-specific separators)", () => {
+    expect(DATA_DIR_KEYS).toHaveLength(14);
     const win = getDataDirs("C:\\QP", "win32");
     expect(win).toMatchObject({
       root: "C:\\QP",
@@ -199,6 +199,7 @@ describe("getDataDirs / ensureDataDirs", () => {
         "/qp/state",
         "/qp/secrets",
         "/qp/cache/images",
+        "/qp/cache/jellyfin-images",
         "/qp/cache/steam",
         "/qp/cache/immich",
         "/qp/cache/trailers",

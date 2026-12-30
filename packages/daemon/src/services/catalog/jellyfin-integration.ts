@@ -3,7 +3,7 @@ import type { SecretStore } from "../../core/secret-store.js";
 import type { SettingsStore } from "../../core/settings-store.js";
 import type { MediaUrlSigner } from "../../security/media-signer.js";
 import type { StateStore } from "../../state/state-store.js";
-import type { ImageProxy } from "../image-proxy.js";
+import type { DiskImageCache, ImageProxy } from "../image-proxy.js";
 import type { CatalogService } from "./catalog-service.js";
 import {
   JellyfinAccountManager,
@@ -24,6 +24,8 @@ export interface JellyfinIntegrationOptions {
   state: StateStore;
   catalog: CatalogService;
   imageProxy: ImageProxy;
+  /** The opt-in cache of the Jellyfin images, `null` while it is off. Asked for every image. */
+  imageCache?: () => DiskImageCache | null;
   signer: MediaUrlSigner;
   instanceId: string;
   version: string;
@@ -133,6 +135,7 @@ export function createJellyfinIntegration(options: JellyfinIntegrationOptions): 
     dashboardMode: () => settings.get().jellyfin.dashboard_mode,
     language: () => settings.get().ui.language,
     ...(playHandler ? { playHandler } : {}),
+    ...(options.imageCache ? { imageCache: options.imageCache } : {}),
     ...(log ? { log } : {}),
   });
 

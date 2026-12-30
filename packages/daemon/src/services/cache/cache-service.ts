@@ -43,6 +43,11 @@ export interface CacheServiceOptions {
   imageProxy: ImageProxy;
   /** The Immich photos have a disk cache of their own; `null` = none. */
   photoCache: DiskImageCache | null;
+  /**
+   * The opt-in cache of the Jellyfin images. Read even while it is off: what it holds stays on disk until it is
+   * deleted here.
+   */
+  jellyfinCache?: DiskImageCache | null;
   signer: MediaUrlSigner;
   settings: { get(): Settings };
   /** `null`: no trailers here. */
@@ -58,6 +63,12 @@ export interface CacheServiceOptions {
 interface Entry {
   item: CacheItem;
   run(action: CacheAction): Promise<CacheActionResponse["status"]>;
+}
+
+/** An image with every cache that has a copy: switching the Jellyfin cache on or off can leave two. */
+interface StoredImage {
+  image: CachedImage;
+  caches: DiskImageCache[];
 }
 
 const TOOLS = [
@@ -77,6 +88,7 @@ export class CacheService {
 
   async overview(): Promise<CacheCategorySummary[]> {
     const { imageProxy, photoCache, trailers } = this.options;
+    const jellyfin = this.activeJellyfinCache();
     const images = await this.images();
     const summarize = (
       category: CacheCategory,
@@ -93,13 +105,13 @@ export class CacheService {
       ...limits,
     });
     const image = (category: CacheImageCategory): CacheCategorySummary => {
-      const own = category === "immich_photos";
+      const own = category === "immich_photos" ? photoCache : category === "jellyfin_images" ? jellyfin : null;
       return summarize(
         category,
         images
           .filter((i) => i.image.category === category)
           .map(({ image: { bytes, record } }) => ({ bytes, error: record?.error ?? null })),
-        { limit_bytes: (own ? photoCache : imageProxy.cache)?.maxBytes ?? null, shared_limit: !own },
+        { limit_bytes: (own ?? imageProxy.cache)?.maxBytes ?? null, shared_limit: !own },
       );
     };
     const limits = trailers?.limits();
@@ -164,9 +176,9 @@ export class CacheService {
     if (category === "tools") throw new CacheError("unsupported_action", "Tools can only be loaded again");
     if (category === "trailers") return (await this.options.trailers?.clear()) ?? 0;
     let removed = 0;
-    for (const { cache, image } of await this.images()) {
+    for (const { caches, image } of await this.images()) {
       if (image.category !== category) continue;
-      if ((await cache.remove(image.key)) && !image.record?.error) removed += 1;
+      if ((await this.removeImage(caches, image.key)) && !image.record?.error) removed += 1;
     }
     return removed;
   }
@@ -190,18 +202,46 @@ export class CacheService {
     return Promise.resolve((this.options.trailers?.list() ?? []).map((t) => this.trailerEntry(t)));
   }
 
-  private async images(): Promise<{ cache: DiskImageCache; image: CachedImage }[]> {
-    const caches = [this.options.imageProxy.cache, this.options.photoCache].filter((c) => c !== null);
+  /** `null` while the opt-in cache is off (or there is none). */
+  private activeJellyfinCache(): DiskImageCache | null {
+    if (!this.options.settings.get().cache.jellyfin_image_cache_enabled) return null;
+    return this.options.jellyfinCache ?? null;
+  }
+
+  /** One entry per image; the cache in use comes first and names it. */
+  private async images(): Promise<StoredImage[]> {
+    const { imageProxy, photoCache, jellyfinCache } = this.options;
+    const caches = new Set([this.activeJellyfinCache(), imageProxy.cache, jellyfinCache ?? null, photoCache]);
     const lists = await Promise.all(
-      caches.map(async (cache) => (await cache.list()).map((i) => ({ cache, image: i }))),
+      [...caches].filter((c) => c !== null).map(async (cache) => ({ cache, list: await cache.list() })),
     );
-    return lists.flat();
+    const images = new Map<string, StoredImage>();
+    for (const { cache, list } of lists) {
+      for (const image of list) {
+        const known = images.get(image.key);
+        if (!known) {
+          images.set(image.key, { image, caches: [cache] });
+          continue;
+        }
+        known.caches.push(cache);
+        // A file says more than a failed download elsewhere; the sizes of the copies add up.
+        const best = known.image.record?.error && !image.record?.error ? image : known.image;
+        known.image = { ...best, bytes: known.image.bytes + image.bytes };
+      }
+    }
+    return [...images.values()];
+  }
+
+  /** `false`: a copy is in use and stays. */
+  private async removeImage(caches: readonly DiskImageCache[], key: string): Promise<boolean> {
+    const removed = await Promise.all(caches.map((cache) => cache.remove(key)));
+    return removed.every(Boolean);
   }
 
   private async imageEntries(category: CacheImageCategory): Promise<Entry[]> {
     const { imageProxy, signer } = this.options;
     const images = (await this.images()).filter(({ image }) => image.category === category);
-    return images.map(({ cache, image }): Entry => {
+    return images.map(({ caches, image }): Entry => {
       const { key, record, bytes } = image;
       const provider = record?.provider ?? null;
       const ref = record?.ref ?? null;
@@ -232,11 +272,15 @@ export class CacheService {
         },
         run: async (action) => {
           if (action === "delete") {
-            if (!(await cache.remove(key))) throw new CacheError("in_use", "The file is in use");
+            if (!(await this.removeImage(caches, key))) throw new CacheError("in_use", "The file is in use");
             return "deleted";
           }
           if (!provider || !ref) throw new CacheError("not_refreshable", "Where the file came from is not known");
           await imageProxy.refresh(provider, ref);
+          // A copy elsewhere would keep the old picture.
+          const target = imageProxy.cacheFor(provider);
+          const others = caches.filter((c) => c !== target);
+          if (target) await this.removeImage(others, key);
           return "refreshed";
         },
       };
