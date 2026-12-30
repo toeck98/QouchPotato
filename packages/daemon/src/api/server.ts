@@ -97,6 +97,8 @@ import {
   type ImmichStatus,
   type ImmichStatusResponse,
   type PhotoAlbumsResponse,
+  type PhotoGalleryResponse,
+  photoGalleryQuerySchema,
   type PhotoPlaylistResponse,
   photoPlaylistQuerySchema,
   photoSelectionRequestSchema,
@@ -454,7 +456,10 @@ export type ApiMusic = Pick<
 
 export type ApiTwitch = Pick<TwitchService, "status" | "beginLogin" | "cancelLogin" | "disconnect">;
 
-export type ApiPhotos = Pick<PhotoLibrary, "status" | "connect" | "disconnect" | "albums" | "select" | "playlist">;
+export type ApiPhotos = Pick<
+  PhotoLibrary,
+  "status" | "connect" | "disconnect" | "albums" | "select" | "playlist" | "gallery"
+>;
 
 /** What the API needs from the `CapabilityProbe`. */
 export interface ApiCapabilityProbe {
@@ -2403,6 +2408,11 @@ export class DaemonApiServer {
     app.get("/api/v1/photos/playlist", async (req): Promise<PhotoPlaylistResponse> => {
       const query = parse(photoPlaylistQuerySchema, req.query, "query");
       return { ok: true, ...photos().playlist(query) };
+    });
+
+    app.get("/api/v1/photos/gallery", async (req): Promise<PhotoGalleryResponse> => {
+      const query = parse(photoGalleryQuerySchema, req.query, "query");
+      return { ok: true, ...(await photos().gallery(query)) };
     });
   }
 
