@@ -196,7 +196,10 @@ export const trailerSettingsSchema = z
     /** Days a trailer is kept after its title left the dashboard. */
     retention_days: z.number().int().min(1).max(365).default(14),
     start_muted: z.boolean().default(true),
-    debounce_ms: z.number().int().min(0).max(10_000).default(800),
+    /** Switches the sound on for as long as cinema mode lasts; only matters with `start_muted`. */
+    cinema_sound: z.boolean().default(false),
+    /** How long the focus rests on a card before its trailer starts. */
+    debounce_ms: z.number().int().min(0).max(10_000).default(3000),
     /** Seconds without an input until only the trailer is visible; 0 = never. */
     cinema_idle_s: z.number().int().min(0).max(600).default(6),
     /** No trailer downloads while the VPN tunnel is up. */

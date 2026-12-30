@@ -13,6 +13,8 @@ export interface TrailerStatus {
   itemId: string;
   phase: TrailerPlayerPhase;
   hasAudio: boolean;
+  /** The sound actually comes out of the speakers. */
+  audible: boolean;
 }
 
 /** What the pages need to know to show a trailer; `null` = trailers are off. */
@@ -45,11 +47,22 @@ export const TrailerLayer = memo(function TrailerLayer({ itemId, session }: Trai
 
   useEffect(() => {
     if (!videoRef.current) return;
+    let phase: TrailerPlayerPhase = "idle";
+    let audible = false;
+    const report = (): void => {
+      const playing = current.current;
+      latest.current.onStatus(
+        playing ? { itemId: playing.itemId, phase, hasAudio: playing.trailer.has_audio, audible } : null,
+      );
+    };
     const instance = new TrailerPlayer(videoRef.current, {
-      onPhase: (phase) => {
-        const { onStatus: notify } = latest.current;
-        const playing = current.current;
-        notify(playing ? { itemId: playing.itemId, phase, hasAudio: playing.trailer.has_audio } : null);
+      onPhase: (next) => {
+        phase = next;
+        report();
+      },
+      onAudible: (next) => {
+        audible = next;
+        report();
       },
       onVisible: (visible, fadeMs) => setView({ visible, fadeMs }),
       onBroken: () => {

@@ -87,8 +87,53 @@ describe("TrailerPlayer", () => {
     t.player.setSound(false);
     vi.advanceTimersByTime(100);
     expect(t.video.muted).toBe(false);
-    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(600);
     expect([t.video.muted, t.video.volume]).toEqual([true, 0]);
+  });
+
+  it("reports when it can be heard, not when sound is merely wanted", () => {
+    vi.useFakeTimers();
+    const video = document.createElement("video");
+    const onAudible = vi.fn();
+    const player = new TrailerPlayer(video, {
+      onPhase: () => {},
+      onVisible: () => {},
+      onBroken: () => {},
+      onAudible,
+    });
+    player.play("/a.mp4", true);
+    expect(onAudible).not.toHaveBeenCalled();
+    media.showFrame(video);
+    expect(onAudible).toHaveBeenLastCalledWith(true);
+    vi.advanceTimersByTime(1000);
+    player.setSound(false);
+    vi.advanceTimersByTime(500);
+    expect(player.isAudible).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(onAudible).toHaveBeenLastCalledWith(false);
+
+    // Switching back during a fade must not leave the old timer running.
+    player.setSound(true);
+    vi.advanceTimersByTime(200);
+    player.setSound(false);
+    vi.advanceTimersByTime(100);
+    player.setSound(true);
+    vi.advanceTimersByTime(2000);
+    expect([video.muted, video.volume]).toEqual([false, 1]);
+    player.dispose();
+    expect(player.isAudible).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("plays on silently when the browser refuses the sound", () => {
+    const t = setup();
+    t.player.play("/a.mp4", false);
+    media.showFrame(t.video);
+    vi.spyOn(t.video, "paused", "get").mockReturnValue(true);
+    t.player.setSound(true);
+    expect(t.video.muted).toBe(true);
+    expect(t.player.isAudible).toBe(false);
+    expect(t.phases.at(-1)).toBe("playing");
   });
 
   it("frees the decoder after leaving and at the end", () => {
@@ -162,6 +207,8 @@ describe("Launcher App: trailers", () => {
   /** Answers of `POST /api/v1/trailers/preview` by item. */
   let answers: Record<string, unknown>;
   let idleSeconds = 600;
+  let cinemaSound = false;
+  let debounceMs: number | undefined = 20;
   const calls: { path: string; body: any }[] = [];
   const trailer = (key: string, has_audio = true) => ({
     ok: true,
@@ -186,10 +233,17 @@ describe("Launcher App: trailers", () => {
     const items = [makeItem("1", { actions: ["play", "details"] }), makeItem("2")];
     catalog.sections.home = [makeRow("latest", items)];
     idleSeconds = 600;
+    cinemaSound = false;
+    debounceMs = 20;
     const trailers = {
       enabled: true,
       start_muted: true,
-      debounce_ms: 20,
+      get cinema_sound() {
+        return cinemaSound;
+      },
+      get debounce_ms() {
+        return debounceMs;
+      },
       get cinema_idle_s() {
         return idleSeconds;
       },
@@ -247,6 +301,17 @@ describe("Launcher App: trailers", () => {
     await waitFor(() => expect(video()).toHaveStyle({ opacity: "0" }));
     await waitFor(() => expect(reports().at(-1)).toEqual({ phase: "idle", item_id: null, muted: true }));
     await waitFor(() => expect(video().hasAttribute("src")).toBe(false));
+  });
+
+  it("waits 3 seconds on a card unless the settings say otherwise", async () => {
+    debounceMs = undefined;
+    await renderLive();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await focusFirstCard();
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(calls).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(calls[0]?.path).toBe("preview");
   });
 
   it("starts a trailer that becomes ready while the card is still focused", async () => {
@@ -374,6 +439,46 @@ describe("Launcher App: trailers", () => {
       await waitFor(() => expect(reports().at(-1)).toMatchObject({ phase: "playing", item_id: "jellyfin:1" }));
       key("ArrowRight", 39);
       await waitFor(() => expect(reports().at(-1)).toMatchObject({ phase: "idle" }));
+    });
+
+    it("fades the sound in for cinema mode and out again, if chosen", async () => {
+      cinemaSound = true;
+      await renderLive();
+      await playFirst();
+      expect(video().muted).toBe(true);
+      await waitFor(() => expect(inCinema()).toBe(true), { timeout: 2500 });
+      await waitFor(() => expect(video().muted).toBe(false));
+      expect(video().volume).toBeLessThan(1);
+      await waitFor(() => expect(video().volume).toBe(1), { timeout: 2000 });
+      await waitFor(() => expect(reports().at(-1)).toEqual({ phase: "cinema", item_id: "jellyfin:1", muted: false }));
+
+      key("ArrowRight", 39);
+      expect(inCinema()).toBe(false);
+      expect(video().muted).toBe(false);
+      await waitFor(() => expect(video().muted).toBe(true), { timeout: 2000 });
+      expect(video().volume).toBe(0);
+      await waitFor(() => expect(reports().at(-1)).toEqual({ phase: "playing", item_id: "jellyfin:1", muted: true }));
+    });
+
+    it("stays silent in cinema mode after the sound was switched off by hand", async () => {
+      cinemaSound = true;
+      await renderLive();
+      await playFirst();
+      key("m");
+      await waitFor(() => expect(video().muted).toBe(false));
+      key("m");
+      await waitFor(() => expect(inCinema()).toBe(true), { timeout: 2500 });
+      await waitFor(() => expect(video().muted).toBe(true), { timeout: 2000 });
+    });
+
+    it("fades a trailer with sound out before an app starts", async () => {
+      cinemaSound = true;
+      await renderLive();
+      await enter();
+      await waitFor(() => expect(video().muted).toBe(false));
+      FakeWebSocket.last.serverSend({ type: "UI_COMMAND", payload: { command: "PREVIEW_RELEASE", request_id: "r-2" } });
+      expect(video().hasAttribute("src")).toBe(true);
+      await waitFor(() => expect(video().hasAttribute("src")).toBe(false));
     });
 
     it("shows the menu again when the trailer is over", async () => {

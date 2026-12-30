@@ -62,6 +62,17 @@ function withoutUnusedTrailerDefaults(data: Record<string, unknown>): Record<str
   return { ...data, trailers: Object.fromEntries(kept) };
 }
 
+/**
+ * The delay before a trailer could not be set in the launcher until `cinema_sound` came: a file without that field
+ * holds the old default, so today's applies.
+ */
+function withoutOldTrailerDelay(data: Record<string, unknown>): Record<string, unknown> {
+  const trailers = data["trailers"];
+  if (typeof trailers !== "object" || trailers === null || "cinema_sound" in trailers) return data;
+  const { debounce_ms, ...rest } = trailers as Record<string, unknown>;
+  return debounce_ms === 800 ? { ...data, trailers: rest } : data;
+}
+
 /** The timing of the slideshow used to belong to `immich`. Values that differ from the old defaults are kept. */
 function withAmbientSection(data: Record<string, unknown>): Record<string, unknown> {
   const { immich } = data;
@@ -279,10 +290,8 @@ export class SettingsStore {
       warnings.push(`${this.file}: ${(e as Error).message}; using defaults`);
       return warnings;
     }
-    const data = deepMerge(this.defaults, withAmbientSection(withoutUnusedTrailerDefaults(migrated.data))) as Record<
-      string,
-      unknown
-    >;
+    const upgraded = withoutOldTrailerDelay(withoutUnusedTrailerDefaults(migrated.data));
+    const data = deepMerge(this.defaults, withAmbientSection(upgraded)) as Record<string, unknown>;
     const parsed = settingsSchema.safeParse(data);
     let next: Settings;
     if (parsed.success) {

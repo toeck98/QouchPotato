@@ -45,7 +45,8 @@ export function useTrailerSession(options: {
   const covered = options.covered || ambient.active;
   const trailers = settings?.trailers;
   const startMuted = trailers?.start_muted ?? true;
-  const debounceMs = trailers?.debounce_ms ?? 800;
+  const cinemaSound = trailers?.cinema_sound ?? false;
+  const debounceMs = trailers?.debounce_ms ?? 3000;
   const visible = usePageVisible();
   const inFront = visible && state?.active_app === "launcher";
   // Older daemons do not report the feature and have no route for it.
@@ -56,24 +57,25 @@ export function useTrailerSession(options: {
   useEffect(() => {
     if (left) setWanted(null);
   }, [left]);
-  const sound = wanted ?? !startMuted;
-
   const [status, setStatus] = useState<TrailerStatus | null>(null);
-  const session = useMemo<TrailerSession | null>(
-    () => (available && inFront && !covered ? { client, debounceMs, sound, onStatus: setStatus } : null),
-    [available, inFront, covered, client, debounceMs, sound],
-  );
-
+  const shown = available && inFront && !covered;
   const cinema = useCinema({
     client,
-    playing: session !== null && status?.phase === "playing" && !busy,
+    playing: shown && status?.phase === "playing" && !busy,
     idleMs: (trailers?.cinema_idle_s ?? 6) * 1000,
     ambient,
   });
+  // Whatever the user chose by hand wins over both settings.
+  const sound = wanted ?? (!startMuted || (cinemaSound && cinema.active));
+
+  const session = useMemo<TrailerSession | null>(
+    () => (shown ? { client, debounceMs, sound, onStatus: setStatus } : null),
+    [shown, client, debounceMs, sound],
+  );
 
   const phase = cinema.active ? "cinema" : (status?.phase ?? "idle");
   const itemId = phase === "idle" ? null : (status?.itemId ?? null);
-  const muted = !(sound && status?.hasAudio === true);
+  const muted = status?.audible !== true;
   const reported = useRef("");
   useEffect(() => {
     const report: PreviewReport = { phase, item_id: itemId, muted: phase === "idle" || muted };

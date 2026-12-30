@@ -61,7 +61,7 @@ describe("SettingsPage", () => {
     await settle();
     expect(routes.patches).toEqual(
       [
-        { start_muted: false },
+        { start_muted: false, cinema_sound: false },
         { cinema_idle_s: 7 },
         { max_cache_gb: 40 },
         { pause_on_vpn: false },
@@ -70,6 +70,21 @@ describe("SettingsPage", () => {
       ].map((patch) => ({ trailers: patch })),
     );
     expect(screen.queryByRole("region", { name: "Ton" })).toBeNull();
+  });
+
+  it("sets the trailer delay in seconds and the sound for cinema mode", async () => {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    const trailers = { enabled: true, start_muted: true, cinema_idle_s: 0, debounce_ms: 3000, max_cache_gb: 50 };
+    routes.settings = { ...routes.settings, trailers } as typeof routes.settings;
+    await renderPage("trailers");
+    expect(screen.getByRole("status", { name: "Startverzögerung" })).toHaveTextContent("3 s");
+    await press("Startverzögerung erhöhen");
+    await press("Ton automatisch im Kino-Modus");
+    expect(routes.patches).toEqual([
+      { trailers: { debounce_ms: 4000 } },
+      // Cinema mode was off: without it the sound would never come.
+      { trailers: { start_muted: true, cinema_sound: true, cinema_idle_s: 6 } },
+    ]);
   });
 
   it("embeds the updates and capabilities under „System & Funktionen“", async () => {
