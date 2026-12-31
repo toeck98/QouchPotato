@@ -253,6 +253,8 @@ export interface PlayerStatus {
 export interface PlayerListener {
   onStatus?(status: PlayerStatus, cause: "pause" | "resume" | "seek"): void;
   onEnded?(info: PlayerEndInfo): void;
+  /** A key of {@link PlayRequest.keys} was pressed. */
+  onKey?(action: string): void;
 }
 
 export interface PlayRequest {
@@ -271,6 +273,13 @@ export interface PlayRequest {
   /** Subtitle files next to the stream; added once mpv has loaded it (same headers as the stream). */
   externalSubtitles?: readonly { url: string; title: string | null; lang: string | null; select?: boolean }[];
   listener?: PlayerListener;
+  /**
+   * The caller reports the telemetry and takes the transport commands itself (with {@link PlayerHost.sendTransport}
+   * and this request): the host stays out of the media bridge and does not seek.
+   */
+  ownerControls?: boolean;
+  /** mpv key names → words for `listener.onKey`; they replace the host's own binding of that key. */
+  keys?: Readonly<Record<string, string>>;
 }
 
 export type { PlayerTrack, TrackSelection };
@@ -351,6 +360,7 @@ const OBSERVED = [
 ] as const;
 const SOCKET_FILE = /^mpv-[0-9a-f]+\.sock$/;
 const MAX_RECONNECTS = 3;
+const KEY_MESSAGE = "qp-key";
 const MENU_MESSAGE = "qp-tracks";
 const MENU_SECTION = "qp-tracks";
 const MENU_TIMEOUT_MS = 20_000;
@@ -459,6 +469,13 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     return found.file;
   }
 
+  /** Stops the playback only if it is still the one `request` started; a later one stays. */
+  stopPlayback(request: PlayRequest): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.session?.request === request) await this.end(this.session, "preempted");
+    });
+  }
+
   /** Starts a new playback (a running one ends as `replaced`). Rejects if mpv cannot be started or loaded. */
   play(request: PlayRequest): Promise<void> {
     return this.enqueue(async () => {
@@ -527,7 +544,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
 
   async poll(): Promise<MediaTelemetrySnapshot | null> {
     const s = this.current();
-    if (!s) return null;
+    if (!s || s.request.ownerControls) return null;
     const { request } = s;
     return {
       state: s.paused ? "paused" : "playing",
@@ -543,9 +560,10 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     };
   }
 
-  async sendTransport(command: MediaTransportCommand): Promise<boolean> {
+  /** `owned`: only for the playback that request started (see {@link PlayRequest.ownerControls}). */
+  async sendTransport(command: MediaTransportCommand, owned?: PlayRequest): Promise<boolean> {
     const s = this.current();
-    if (!s?.client) return false;
+    if (!s?.client || (owned ? s.request !== owned : s.request.ownerControls)) return false;
     switch (command) {
       case "play":
       case "pause":
@@ -596,7 +614,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
 
   async seek(positionSec: number): Promise<boolean> {
     const s = this.current();
-    if (!s?.client) return false;
+    if (!s?.client || s.request.ownerControls) return false;
     await s.client.command(["seek", Math.max(0, positionSec), "absolute"]);
     return true;
   }
@@ -780,6 +798,12 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         this.options.log?.warn(`[player] could not bind ${key}: ${errMsg(e)}`);
       });
     }
+    // Last, so that they win over the bindings above.
+    for (const [key, action] of Object.entries(request.keys ?? {})) {
+      await client.command(["keybind", key, `script-message ${KEY_MESSAGE} ${action}`]).catch((e: unknown) => {
+        this.options.log?.warn(`[player] could not bind ${key}: ${errMsg(e)}`);
+      });
+    }
     const { audio: aid, subtitle: sid } = request.tracks ?? {};
     for (const [property, id] of [
       [TRACK_PROPERTY.audio, aid],
@@ -816,7 +840,9 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
 
   /** Nobody would guess that OK does something while a film runs. */
   private async hintTracks(session: Session): Promise<void> {
-    if (!session.loaded || session.hinted || session.ending || !hasTrackChoice(session.tracks)) return;
+    // OK may belong to the caller (`keys`), then there is no menu to point at.
+    if (session.request.keys?.["ENTER"] || !session.loaded || session.hinted || session.ending) return;
+    if (!hasTrackChoice(session.tracks)) return;
     session.hinted = true;
     await session.client?.command(["show-text", "OK: Ton & Untertitel", 4000]).catch(() => undefined);
   }
@@ -898,7 +924,10 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         });
         break;
       case "client-message":
-        if (event.args?.[0] === MENU_MESSAGE) void this.onMenuMessage(session, event.args[1]);
+        if (event.args?.[0] === KEY_MESSAGE) {
+          const action = event.args[1];
+          if (typeof action === "string") this.guard(() => session.request.listener?.onKey?.(action));
+        } else if (event.args?.[0] === MENU_MESSAGE) void this.onMenuMessage(session, event.args[1]);
         else if (event.args?.[0] === SEEK_MESSAGE && !session.menu.isOpen) void session.preview?.handle(event.args[1]);
         break;
       case "playback-restart":

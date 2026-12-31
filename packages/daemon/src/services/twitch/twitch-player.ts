@@ -1,16 +1,23 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import type { CatalogPlayResult } from "@qouchpotato/protocol";
+import type { CatalogPlayResult, TwitchPlayerMode } from "@qouchpotato/protocol";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { SettingsStore } from "../../core/settings-store.js";
-import type { AppLaunchResult, AppManager } from "../app-manager.js";
+import type { AppLaunchResult, AppManager, ForegroundClaim } from "../app-manager.js";
 import type { MediaKey } from "../audio-arbiter.js";
 import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "../media-bridge.js";
+import type { PlayerEndInfo, PlayerHost, PlayRequest } from "../player-host.js";
 import { TwitchError, type TwitchStream } from "./twitch-client.js";
 import type { TwitchService } from "./twitch-service.js";
+import type { TwitchStreamResolver } from "./twitch-stream-resolver.js";
 
 /**
- * Plays live streams with the official embed of Twitch, in a kiosk window of its own (`/twitch.html` of the launcher).
+ * Plays live streams, in one of two ways (`twitch.player`):
+ *
+ * - `embed` (default): the official embed of Twitch in a kiosk window of its own (`/twitch.html` of the launcher).
+ * - `mpv`: the built-in player with the stream address from yt-dlp. No chat, but everything works without a mouse.
+ *
+ * A change of the mode counts from the next playback on; what plays is controlled the way it was started.
  *
  * The page gets no API token. A random key, valid as long as the daemon runs, lets it receive what to show and report
  * what it does – nothing else. It is passed in the fragment, which browsers send to nobody.
@@ -39,7 +46,10 @@ export type TwitchPageMessage =
 
 export interface TwitchPlayerOptions {
   twitch: Pick<TwitchService, "followed" | "find">;
-  apps: Pick<AppManager, "launch" | "getActiveApp" | "onLeaveApp" | "on">;
+  apps: Pick<AppManager, "launch" | "getActiveApp" | "onLeaveApp" | "on" | "claimForeground">;
+  /** Both needed for the mode `mpv`. */
+  player?: TwitchPlayerHost;
+  resolver?: TwitchStreamResolver;
   settings: Pick<SettingsStore, "get" | "patch">;
   /** Port of the daemon on this computer. */
   port: () => number;
@@ -47,6 +57,38 @@ export interface TwitchPlayerOptions {
   onChanged?: () => void;
   now?: () => number;
   log?: { warn(message: string): void };
+}
+
+/** Keys of mpv's window, mapped like those of the embed page. */
+const MPV_KEYS: Readonly<Record<string, string>> = {
+  UP: "next",
+  PGUP: "next",
+  NEXT: "next",
+  DOWN: "previous",
+  PGDWN: "previous",
+  PREV: "previous",
+  ENTER: "toggle",
+  SPACE: "toggle",
+  // Nothing to seek in a live stream.
+  LEFT: "none",
+  RIGHT: "none",
+};
+
+/** What the built-in player needs of {@link PlayerHost}. */
+export type TwitchPlayerHost = Pick<
+  PlayerHost,
+  "assertAvailable" | "play" | "stopPlayback" | "sendTransport" | "status" | "pid"
+>;
+
+interface MpvPlayback {
+  claim: ForegroundClaim;
+  /** `null`: the stream ended while the next channel is still being looked up. */
+  request: PlayRequest | null;
+}
+
+interface Pending {
+  stream: TwitchStream;
+  abort: AbortController;
 }
 
 type Send = (message: TwitchPageMessage) => void;
@@ -64,6 +106,14 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
   private pausedAt = 0;
   private refreshTimer: NodeJS.Timeout | null = null;
   private offlineTimer: NodeJS.Timeout | null = null;
+  /** The playback in the built-in player; `null`: none, or the embed. */
+  private mpv: MpvPlayback | null = null;
+  /** The channel whose address is being looked up. */
+  private pending: Pending | null = null;
+  /** Starts in the built-in player happen one after the other. */
+  private starting: Promise<unknown> = Promise.resolve();
+  /** The screen is being taken for mpv right now. */
+  private claiming = false;
 
   constructor(private readonly options: TwitchPlayerOptions) {
     this.now = options.now ?? Date.now;
@@ -71,6 +121,7 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
       // The window is closed once the next app is on the screen; until then nobody should hear it.
       this.send({ type: "pause" });
       this.setState(null);
+      return this.endMpv();
     });
     options.apps.on("exited", ({ app }) => {
       if (app === "twitch") this.setState(null);
@@ -86,6 +137,10 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
     return this.options.settings.get().twitch.chat;
   }
 
+  get playerMode(): TwitchPlayerMode {
+    return this.options.settings.get().twitch.player;
+  }
+
   private get onScreen(): boolean {
     return this.options.apps.getActiveApp() === "twitch";
   }
@@ -94,17 +149,32 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
   async play(login: string): Promise<CatalogPlayResult> {
     const stream = await this.options.twitch.find(login);
     if (!stream) throw new TwitchError("channel_offline");
-    await this.show(stream);
+    const mode = this.playerMode;
+    const { started } = await this.show(stream, mode);
+    if (mode === "mpv") return { ok: true, started, app_id: "twitch", player: "mpv" };
     return { ok: true, started: true, app_id: "twitch", player: "twitch_embed" };
   }
 
   /** Opens Twitch without a choice: the channel of the last time, else the followed one with the most viewers. */
   async open(): Promise<AppLaunchResult> {
-    if (this.onScreen) return this.options.apps.launch("twitch", undefined, { url: this.url });
+    if (this.onScreen) {
+      if (!this.mpv) return this.options.apps.launch("twitch", undefined, { url: this.url });
+      const pid = this.options.player?.pid;
+      this.mpv.claim.focus(pid);
+      return { app: "twitch", started: false, focused: true, pid };
+    }
     const last = this.channel && (await this.options.twitch.find(this.channel.login));
     const stream = last ?? (await this.options.twitch.followed())[0];
     if (!stream) throw new TwitchError("nothing_live");
     return this.show(stream);
+  }
+
+  async setPlayerMode(mode: TwitchPlayerMode): Promise<void> {
+    if (mode === this.playerMode) return;
+    await this.options.settings.patch({ twitch: { player: mode } });
+    // What plays belongs to the other player: end it, the new one takes over with the next playback.
+    this.abortPending();
+    if (this.onScreen) await this.options.apps.launch("launcher");
   }
 
   async setChat(chat: boolean): Promise<void> {
@@ -121,9 +191,12 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
     return true;
   }
 
-  stop(): void {
+  /** For the shutdown: ends what plays, without touching the screen. */
+  stop(): Promise<void> {
+    const ended = this.endMpv();
     this.setState(null);
     for (const close of [...this.pages.values()]) close();
+    return ended;
   }
 
   // ---- media ---------------------------------------------------------------------
@@ -156,14 +229,21 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
         this.leave();
         break;
       default:
-        this.send({ type: command === "play_pause" ? (this.state === "paused" ? "play" : "pause") : command });
+        if (this.mpv) {
+          const { request } = this.mpv;
+          if (request) await this.options.player?.sendTransport(command, request);
+        } else {
+          this.send({ type: command === "play_pause" ? (this.state === "paused" ? "play" : "pause") : command });
+        }
     }
     return true;
   }
 
   // ---- channel -------------------------------------------------------------------
 
-  private async show(stream: TwitchStream): Promise<AppLaunchResult> {
+  private async show(stream: TwitchStream, mode = this.playerMode): Promise<AppLaunchResult> {
+    if (mode === "mpv") return this.playMpv(stream);
+    this.abortPending();
     this.setState(null);
     this.channel = stream;
     this.sendChannel();
@@ -174,9 +254,17 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
   private zap(step: 1 | -1): void {
     const change = async (): Promise<void> => {
       const live = await this.options.twitch.followed();
-      const index = live.findIndex((s) => s.login === this.channel?.login);
+      // Counted from the channel that was asked for last, even if it is not on the screen yet.
+      const current = this.pending?.stream.login ?? this.channel?.login;
+      const index = live.findIndex((s) => s.login === current);
       const next = index < 0 ? live[0] : live[(index + step + live.length) % live.length];
-      if (!next || next.login === this.channel?.login || !this.onScreen) return;
+      if (!next || next.login === current || !this.onScreen) return;
+      if (this.mpv) {
+        // Back to what still plays: nothing to load.
+        if (next.login === this.channel?.login && this.mpv.request) this.abortPending();
+        else await this.playMpv(next);
+        return;
+      }
       this.setState(null);
       this.channel = next;
       this.sendChannel();
@@ -217,6 +305,154 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
     this.options.onChanged?.();
   }
 
+  // ---- built-in player -------------------------------------------------------------
+
+  /**
+   * The address is looked up first: until it is there the screen stays as it is, after a change of the channel the
+   * previous one keeps playing. `started: false`: given up for another channel, or the viewer went elsewhere.
+   */
+  private async playMpv(stream: TwitchStream): Promise<AppLaunchResult> {
+    const { apps, player, resolver } = this.options;
+    if (!player || !resolver) throw new TwitchError("stream_unavailable");
+    // Before anything moves: throws with a message if there is no mpv.
+    player.assertAvailable();
+    // The window of the embed must not go on playing behind mpv.
+    if (this.onScreen && !this.mpv?.claim.active) await apps.launch("launcher");
+    this.abortPending();
+    const pending: Pending = { stream, abort: new AbortController() };
+    this.pending = pending;
+    const { signal } = pending.abort;
+    // Whoever leaves what is on the screen now does not want the stream to show up any more.
+    // Not the stream that was asked for before taking the screen just now.
+    const unwatch = apps.onLeaveApp(apps.getActiveApp(), () => {
+      if (!this.claiming) pending.abort.abort();
+    });
+    let url: string;
+    try {
+      url = await resolver.resolve(stream.login, signal).finally(unwatch);
+    } catch (e) {
+      const superseded = this.pending !== pending;
+      if (!superseded) {
+        this.pending = null;
+        // The previous stream ended in the meantime: there is nothing left to watch.
+        if (this.mpv && !this.mpv.request) await this.releaseMpv();
+      }
+      if (superseded || signal.aborted) return this.notStarted();
+      throw e;
+    }
+    const started = this.starting.then(() => this.startMpv(player, pending, url));
+    this.starting = started.catch(() => undefined);
+    return started;
+  }
+
+  private async startMpv(player: TwitchPlayerHost, pending: Pending, url: string): Promise<AppLaunchResult> {
+    const { stream, abort } = pending;
+    if (abort.signal.aborted) {
+      if (this.pending === pending) this.pending = null;
+      return this.notStarted();
+    }
+    let playback = this.mpv;
+    if (!playback?.claim.active) {
+      this.claiming = true;
+      const claim = await this.options.apps.claimForeground("twitch", { onLeave: () => this.endMpv() }).finally(() => {
+        this.claiming = false;
+      });
+      if (!claim.active || abort.signal.aborted) {
+        await claim.release();
+        return this.notStarted();
+      }
+      playback = { claim, request: null };
+      this.mpv = playback;
+    }
+    if (this.pending === pending) this.pending = null;
+
+    const request = this.mpvRequest(stream, url);
+    playback.request = request;
+    this.setState(null);
+    this.channel = stream;
+    try {
+      await player.play(request);
+    } catch (e) {
+      if (this.mpv === playback) await this.releaseMpv();
+      throw e;
+    }
+    // Left while mpv was starting.
+    if (this.mpv !== playback) {
+      await player.stopPlayback(request);
+      return this.notStarted();
+    }
+    playback.claim.focus(player.pid);
+    const status = player.status();
+    if (status) this.setState(status.paused ? "paused" : "playing");
+    return { app: "twitch", started: true, focused: true, pid: player.pid };
+  }
+
+  private mpvRequest(stream: TwitchStream, url: string): PlayRequest {
+    const request: PlayRequest = {
+      url,
+      title: stream.title ?? stream.name,
+      artistOrSeries: stream.name,
+      itemId: `tw:${stream.login}`,
+      ownerControls: true,
+      keys: MPV_KEYS,
+      listener: {
+        onStatus: ({ paused }) => {
+          if (this.mpv?.request === request) this.setState(paused ? "paused" : "playing");
+        },
+        onKey: (action) => {
+          if (this.mpv?.request !== request) return;
+          if (action === "next") this.zap(1);
+          else if (action === "previous") this.zap(-1);
+          else if (action === "toggle") {
+            this.sendTransport("play_pause").catch((e: unknown) =>
+              this.options.log?.warn(`[twitch] pausing failed: ${errMsg(e)}`),
+            );
+          }
+        },
+        onEnded: (info) => this.mpvEnded(request, info),
+      },
+    };
+    return request;
+  }
+
+  /** Back or stop in mpv, the end of the stream, a long pause, or mpv failed. */
+  private mpvEnded(request: PlayRequest, { reason }: PlayerEndInfo): void {
+    // Replaced by the next channel, or ended by us.
+    if (this.mpv?.request !== request) return;
+    this.mpv.request = null;
+    this.setState(null);
+    // The stream ending by itself does not cancel a change of the channel.
+    if (this.pending && (reason === "eof" || reason === "error")) return;
+    this.releaseMpv().catch((e: unknown) =>
+      this.options.log?.warn(`[twitch] returning to the launcher failed: ${errMsg(e)}`),
+    );
+  }
+
+  /** Ends the playback and gives the screen back to the launcher. */
+  private async releaseMpv(): Promise<void> {
+    const claim = this.mpv?.claim;
+    await this.endMpv();
+    await claim?.release();
+  }
+
+  private async endMpv(): Promise<void> {
+    this.abortPending();
+    const playback = this.mpv;
+    if (!playback) return;
+    this.mpv = null;
+    this.setState(null);
+    if (playback.request) await this.options.player?.stopPlayback(playback.request);
+  }
+
+  private abortPending(): void {
+    this.pending?.abort.abort();
+    this.pending = null;
+  }
+
+  private notStarted(): AppLaunchResult {
+    return { app: "twitch", started: false, focused: false, pid: undefined };
+  }
+
   // ---- page ----------------------------------------------------------------------
 
   private send(message: TwitchPageMessage): void {
@@ -230,7 +466,8 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
   }
 
   private report(report: PlayerReport): void {
-    if (!this.onScreen) return;
+    // A page that is still closing says nothing about the built-in player.
+    if (!this.onScreen || this.mpv) return;
     switch (report.event) {
       case "back":
         this.leave();

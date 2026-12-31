@@ -165,6 +165,7 @@ import { PearBackend } from "./services/music/pear-backend.js";
 import { SimulatedMusicBackend } from "./services/music/simulated-music.js";
 import { TwitchProvider } from "./services/catalog/twitch-provider.js";
 import { TwitchPlayer } from "./services/twitch/twitch-player.js";
+import { createYtDlpStreamResolver, simulatedTwitchStreamResolver } from "./services/twitch/twitch-stream-resolver.js";
 import { TwitchService } from "./services/twitch/twitch-service.js";
 import { BackgroundLibrary } from "./services/backgrounds.js";
 import { PhotoLibrary } from "./services/photos/photo-library.js";
@@ -968,9 +969,29 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     ...(hasRedaction(log) ? { onKey: (key: string) => log.addRedactedValues([key]) } : {}),
     log,
   });
+  // The yt-dlp of the trailer downloads (`<dataDir>/tools`), or one on the PATH.
+  const jobHost = path.join(installContext.installDir, "bin", "qp-winhelper.exe");
+  const twitchResolver = simulate
+    ? simulatedTwitchStreamResolver
+    : createYtDlpStreamResolver({
+        tools: new ProcessToolRunner({
+          toolsDir: installContext.dirs.tools,
+          jobHost: native && existsSync(jobHost) ? jobHost : null,
+          env,
+        }),
+        dir: installContext.dirs.cacheYtDlp,
+        install: () => {
+          if (!trailers?.tools.reloadable()) return false;
+          trailers.tools.reload("yt-dlp");
+          return true;
+        },
+        log,
+      });
   const twitchPlayer = new TwitchPlayer({
     twitch,
     apps: appManager,
+    player,
+    resolver: twitchResolver,
     settings,
     port: () => api.address?.port ?? config.server.port,
     onChanged: () => void media.pollNow(),
@@ -1049,7 +1070,6 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   if (jellyfinImages) imageProxy.clearAlso(jellyfinImages);
 
   // ffmpeg for the seek preview: what the trailer downloads installed, or one on the PATH.
-  const jobHost = path.join(installContext.installDir, "bin", "qp-winhelper.exe");
   const playerTools =
     options.playerTools ??
     (native
