@@ -46,6 +46,13 @@ Authenticode-Signatur; Windows SmartScreen warnt deshalb beim Start.
 **Unbeaufsichtigt:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, dazu `/CURRENTUSER` oder `/ALLUSERS` und auf Wunsch
 `/DATADIR=<Pfad>`.
 
+**Automatische Anmeldung (nur „Für alle Benutzer“):** Der Installer bietet an, dass sich Windows nach dem Einschalten
+selbst anmeldet. Der Haken ist standardmäßig aus. Er prüft Benutzername und Kennwort (nicht die PIN) und speichert das
+Kennwort als LSA-Secret, das Administratoren dieses PCs auslesen können. Wer den PC einschalten kann, nutzt das Konto
+ohne Kennwort. Updates und unbeaufsichtigte Läufe ändern nichts an der Anmeldung. Abschalten lässt sie sich mit
+[Sysinternals Autologon](https://learn.microsoft.com/sysinternals/downloads/autologon) („Disable“); auch die
+Deinstallation von QouchPotato lässt sie bestehen.
+
 ### Danach
 
 1. **Launcher:** öffnet sich nach der Anmeldung am TV. Sonst `http://127.0.0.1:8080/` öffnen.
@@ -113,6 +120,8 @@ Nach dem Installer die Schritte auslassen, die er schon erledigt hat:
 ```powershell
 .\deploy\windows\setup-appliance.ps1 -SkipTaskScheduler -SkipFirewall -WhatIf
 ```
+
+Wurde die automatische Anmeldung schon im Installer eingerichtet, zusätzlich `-SkipAutoLogon` angeben.
 
 Alle Schalter: [`deploy/windows/README.md`](../../deploy/windows/README.md).
 
@@ -184,6 +193,11 @@ works on your PC under "System → Funktionen".
 - **VPN via WireGuard:** install WireGuard for Windows and, as an administrator, put the profiles into the `vpn` folder of the
   data directory, e.g. `nordlynx-germany.conf`.
 - **Unattended:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` plus `/CURRENTUSER` or `/ALLUSERS`, optionally `/DATADIR=<path>`.
+- **Automatic sign-in ("All users" only):** the installer can make Windows sign in by itself; the box is off by default.
+  It checks user name and password (not the PIN) and stores the password as an LSA secret, which administrators of the PC
+  can read. Anyone who can switch the PC on can use that account. Updates and unattended runs leave the sign-in alone.
+  Turn it off with [Sysinternals Autologon](https://learn.microsoft.com/sysinternals/downloads/autologon) ("Disable");
+  uninstalling QouchPotato keeps it.
 - **Apps** such as Jellyfin Media Player, Steam, ES-DE and Pear Desktop are not included. The getting-started guide can
   install Steam, Hyperion and Pear Desktop with `winget`; confirm the Windows prompt (UAC) with mouse or keyboard. mpv
   is not part of the package either; if none is installed, QouchPotato downloads it for the built-in Jellyfin player.

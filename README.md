@@ -111,7 +111,8 @@ Aufbau, Pakete, Datenflüsse und Sicherheitsgrenzen: [`docs/architecture.md`](do
 
 1. `QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden und starten.
    Node.js ist enthalten.
-2. „Nur für mich“ (ohne Adminrechte) oder „Für alle Benutzer“ (mit Dienst für VPN und Firewall-Regel) wählen.
+2. „Nur für mich“ (ohne Adminrechte) oder „Für alle Benutzer“ (mit Dienst für VPN und Firewall-Regel) wählen. Bei
+   „Für alle Benutzer“ lässt sich auf Wunsch auch die automatische Windows-Anmeldung einrichten.
 3. Am TV öffnet sich der Launcher. Dort „Handy koppeln“ wählen und die Einrichtung in den Einstellungen fortsetzen.
 
 Unterschiede der Installationsarten, portables ZIP, Appliance-Skript, Einstellungen am Fernseher und Deinstallation:
