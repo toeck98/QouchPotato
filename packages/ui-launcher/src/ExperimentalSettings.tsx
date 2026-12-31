@@ -125,11 +125,11 @@ export function ExperimentalSettings({
         className="flex flex-col gap-[0.9rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10"
       >
         <div>
-          <h3 className="text-[1.5rem] font-bold">HTML-Player-Overlay (WebView2, Weg 2)</h3>
+          <h3 className="text-[1.5rem] font-bold">HTML-Player-Overlay (Vorschau)</h3>
           <p className="text-[1.15rem] leading-snug text-slate-400">
-            Zeigt die YouTube-TV-×-Jellyfin-Oberfläche mit echtem Glas-Blur, CSS-Schriften und 60-fps-Cover-Flow über
-            mpv an. Kann unter Windows 11 HDR10/Direct-Present oder Fokus beeinflussen. Ist die Option aus, läuft das
-            native mpv-ASS-HUD (Weg 1).
+            Merkt vor, dass die Bedienoberfläche des Players als Webseite über dem Film liegen soll. Eingeblendet wird
+            sie noch nicht: Am Fernseher bleibt es vorerst bei der eingebauten Oberfläche. Ansehen lässt sie sich im
+            Browser unter der Adresse unten.
           </p>
         </div>
         <div className="flex flex-wrap gap-[0.8rem]">
@@ -137,7 +137,7 @@ export function ExperimentalSettings({
             name="SET_PLAYER_HTML_OVERLAY"
             value={experimental.player_html_overlay ? "on" : "off"}
             options={[
-              { id: "off", label: "Aus (mpv-ASS-HUD)" },
+              { id: "off", label: "Aus (eingebaut)" },
               { id: "on", label: "Ein (HTML-Overlay)" },
             ]}
             onChange={(value) => save({ player_html_overlay: value === "on" })}

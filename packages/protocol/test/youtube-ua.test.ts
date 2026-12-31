@@ -12,7 +12,11 @@ const parse = (experimental: object) => settingsSchema.safeParse({ experimental 
 
 describe("experimental YouTube user agent", () => {
   it("defaults to the configured user agent, also for settings written before the section existed", () => {
-    const expected = { youtube_user_agent_preset: "default", youtube_user_agent_custom: "" };
+    const expected = {
+      youtube_user_agent_preset: "default",
+      youtube_user_agent_custom: "",
+      player_html_overlay: false,
+    };
     expect(defaultSettings().experimental).toEqual(expected);
     expect(settingsSchema.parse({ ui: {} }).experimental).toEqual(expected);
   });

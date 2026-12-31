@@ -1,14 +1,160 @@
+import { createHash } from "node:crypto";
+
 /**
  * Experimental transparent HTML/CSS/JS player overlay (Option B / Weg 2).
- * Served at `GET /api/v1/player/overlay` and enabled via `experimental.player_html_overlay`.
+ * Served at `GET /api/v1/player/overlay`, without a token like the other UIs: the page itself holds no data, its
+ * requests carry the token of the launcher (localStorage or `?token=`). Nothing opens it on the TV yet;
+ * `experimental.player_html_overlay` is stored for the WebView2 host to come.
  *
  * Uses a transparent root background so a WebView2 host (`WS_EX_LAYERED | WS_EX_NOACTIVATE`) can float it
  * directly on top of mpv while keeping mpv's HDR10 / Dolby Vision tone-mapping and audio bitstreaming intact.
  * Can also be opened standalone in any browser for quick visual inspection.
  */
 
+export const HTML_OVERLAY_ROUTE = "/api/v1/player/overlay";
+
+const SCRIPT = `
+    (function () {
+      const $ = (id) => document.getElementById(id);
+      const fmt = (s) => {
+        s = Math.max(0, Math.floor(s || 0));
+        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+        const p = (n) => String(n).padStart(2, '0');
+        return h > 0 ? h + ':' + p(m) + ':' + p(r) : p(m) + ':' + p(r);
+      };
+      const clock = (ms) => {
+        const d = new Date(ms);
+        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      };
+      // Same as resolveApiToken in ui-core: ?token= wins, is stored and leaves the address bar.
+      const readToken = () => {
+        const key = 'qouchpotato.apiToken';
+        try {
+          const url = new URL(location.href);
+          if (url.searchParams.has('token')) {
+            const token = (url.searchParams.get('token') || '').trim();
+            url.searchParams.delete('token');
+            history.replaceState(null, '', url.pathname + url.search + url.hash);
+            try { if (token) localStorage.setItem(key, token); else localStorage.removeItem(key); } catch {}
+            return token;
+          }
+          return localStorage.getItem(key) || '';
+        } catch { return ''; }
+      };
+      const token = readToken();
+      const auth = token ? { Authorization: 'Bearer ' + token } : {};
+      const post = (action) => fetch('/api/v1/player/overlay/action', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify(action)
+      }).catch(() => {});
+      let lastState = null, openPanel = null, drawnPanel = '';
+      const panelItems = (s) => {
+        if (openPanel === 'settings') {
+          const speeds = [0.75, 1, 1.25, 1.5, 2], aspects = ['original', 'zoom', 'stretch'];
+          const after = (list, value) => list[(list.indexOf(value) + 1) % list.length];
+          return [
+            { title: 'Geschwindigkeit', badge: s.speed + 'x', action: { type: 'set_speed', speed: after(speeds, s.speed) } },
+            { title: 'Seitenverhältnis', badge: { original: 'Original', zoom: 'Zoom', stretch: 'Strecken' }[s.aspect],
+              action: { type: 'set_aspect', aspect: after(aspects, s.aspect) } },
+            { title: 'Akzentfarbe', badge: s.accent === 'youtube' ? 'YouTube' : 'Jellyfin',
+              action: { type: 'set_accent', accent: s.accent === 'youtube' ? 'jellyfin' : 'youtube' } },
+            { title: 'Stats for Nerds', badge: s.statsVisible ? 'Ein' : 'Aus', action: { type: 'toggle_stats' } }
+          ];
+        }
+        const kind = openPanel === 'audio' ? 'audio' : 'sub';
+        const tracks = (s.tracks || []).filter((t) => t.kind === kind);
+        const items = tracks.map((t) => ({
+          title: t.title || t.lang || 'Spur ' + t.id,
+          badge: t.selected ? 'Aktiv' : (t.codec || '').toUpperCase(),
+          action: { type: 'select_track', kind, id: t.id }
+        }));
+        if (kind === 'sub') items.unshift({
+          title: 'Aus', badge: tracks.some((t) => t.selected) ? '' : 'Aktiv', action: { type: 'select_track', kind, id: 'no' }
+        });
+        return items;
+      };
+      const renderPanel = () => {
+        $('sidePanel').classList.toggle('is-open', !!openPanel);
+        if (!openPanel || !lastState) return;
+        const items = panelItems(lastState);
+        // Only on a change: replacing a button between press and release would swallow the click.
+        const drawn = JSON.stringify([openPanel, items]);
+        if (drawn === drawnPanel) return;
+        drawnPanel = drawn;
+        $('panelTitle').textContent = openPanel === 'audio' ? 'Audio-Spur' : openPanel === 'subtitles' ? 'Untertitel (CC)' : 'Einstellungen';
+        // Titles come from media files: text only, never markup.
+        $('panelList').replaceChildren(...items.map((item) => {
+          const btn = document.createElement('button');
+          btn.className = 'panel-item';
+          const title = document.createElement('span');
+          title.textContent = item.title;
+          const badge = document.createElement('span');
+          badge.className = 'panel-badge';
+          badge.textContent = item.badge || '';
+          btn.append(title, badge);
+          btn.onclick = () => post(item.action);
+          return btn;
+        }));
+      };
+      const apply = (s) => {
+        const active = !!s && s.active === true;
+        $('hud').classList.toggle('is-hidden', !active);
+        if (!active) {
+          lastState = null;
+          openPanel = null;
+          renderPanel();
+          $('contextPill').classList.remove('is-visible');
+          return;
+        }
+        lastState = s;
+        document.documentElement.style.setProperty('--accent', s.accent === 'youtube' ? '#FF0033' : '#00A4DC');
+        $('titleMain').textContent = s.seriesTitle || s.title || 'Wiedergabe';
+        $('titleSub').textContent = s.seriesTitle ? (s.title || '') : '';
+        const badge = $('epBadge');
+        badge.textContent = s.episodeBadge || '';
+        badge.style.display = s.episodeBadge ? 'inline-block' : 'none';
+        $('iconPause').style.display = s.paused ? 'none' : '';
+        $('iconPlay').style.display = s.paused ? '' : 'none';
+        const dur = Math.max(0, s.durationSec || 0), pos = Math.max(0, s.positionSec || 0);
+        const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
+        const bufPct = dur > 0 ? Math.min(100, Math.max(pct, ((s.bufferSec || pos) / dur) * 100)) : 0;
+        $('progressBar').style.width = pct + '%';
+        $('bufferBar').style.width = bufPct + '%';
+        $('thumb').style.left = pct + '%';
+        $('timeCur').textContent = fmt(pos);
+        $('timeEnd').textContent = dur > 0 ? '-' + fmt(dur - pos) + ' / ' + fmt(dur) : '';
+        const now = Date.now();
+        $('liveClock').textContent = clock(now);
+        $('finishClock').textContent = dur > 0 ? 'Endet um ' + clock(now + ((dur - pos) / Math.max(0.25, s.speed || 1)) * 1000) : '';
+        const inIntro = !!s.intro && pos >= s.intro.startSec && pos < s.intro.endSec;
+        $('contextPill').classList.toggle('is-visible', inIntro);
+        renderPanel();
+      };
+      $('contextPill').onclick = () => post({ type: 'skip_intro' });
+      document.querySelectorAll('[data-action]').forEach((b) => {
+        b.onclick = () => {
+          const a = b.dataset.action;
+          if (a === 'play_pause') post({ type: 'play_pause' });
+          else if (a === 'seek_back') post({ type: 'seek_relative', deltaSec: -10 });
+          else if (a === 'seek_forward') post({ type: 'seek_relative', deltaSec: 30 });
+        };
+      });
+      document.querySelectorAll('[data-panel]').forEach((b) => {
+        b.onclick = () => { openPanel = openPanel === b.dataset.panel ? null : b.dataset.panel; renderPanel(); };
+      });
+      // The next request only after the last one: a slow daemon must not pile them up.
+      const poll = () => fetch('/api/v1/player/overlay/state', { headers: auth })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(apply)
+        .catch(() => apply(null))
+        .then(() => setTimeout(poll, 500));
+      poll();
+    })();
+  `;
+
+/** Only this very script runs, so markup that slips into the page cannot bring one of its own. */
 export const HTML_OVERLAY_CSP =
-  "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'";
+  "default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; " +
+  `frame-ancestors 'none'; script-src 'sha256-${createHash("sha256").update(SCRIPT).digest("base64")}'`;
 
 export const HTML_OVERLAY_PAGE = `<!DOCTYPE html>
 <html lang="de">
@@ -125,7 +271,7 @@ export const HTML_OVERLAY_PAGE = `<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <div id="hud" class="hud">
+  <div id="hud" class="hud is-hidden">
     <header class="hud-top">
       <div>
         <div class="title-row">
@@ -154,7 +300,8 @@ export const HTML_OVERLAY_PAGE = `<!DOCTYPE html>
       <div class="controls-row">
         <div class="controls-group">
           <button class="tv-btn is-primary" data-action="play_pause" title="Play/Pause">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            <svg id="iconPlay" style="display:none;" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>
+            <svg id="iconPause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
           </button>
           <button class="tv-btn" data-action="seek_back">-10s</button>
           <button class="tv-btn" data-action="seek_forward">+30s</button>
@@ -169,87 +316,12 @@ export const HTML_OVERLAY_PAGE = `<!DOCTYPE html>
       </div>
     </footer>
   </div>
-  <button id="contextPill" class="context-pill"></button>
+  <button id="contextPill" class="context-pill">Intro überspringen</button>
   <aside id="sidePanel" class="side-panel">
     <h2 id="panelTitle" class="panel-title">Einstellungen</h2>
     <div id="panelList" style="display:flex;flex-direction:column;gap:8px;"></div>
   </aside>
-  <script>
-    (function () {
-      const fmt = (s) => {
-        s = Math.max(0, Math.floor(s || 0));
-        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-        const p = (n) => String(n).padStart(2, '0');
-        return h > 0 ? h + ':' + p(m) + ':' + p(r) : p(m) + ':' + p(r);
-      };
-      const clock = (ms) => {
-        const d = new Date(ms);
-        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-      };
-      const post = (action) => fetch('/api/v1/player/overlay/action', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action)
-      }).catch(() => {});
-      let lastState = null, openPanel = null;
-      const renderPanel = () => {
-        const el = document.getElementById('sidePanel');
-        el.classList.toggle('is-open', !!openPanel);
-        if (!openPanel || !lastState) return;
-        document.getElementById('panelTitle').textContent = openPanel === 'audio' ? 'Audio-Spur' : openPanel === 'subtitles' ? 'Untertitel (CC)' : 'Einstellungen';
-        const list = document.getElementById('panelList');
-        list.innerHTML = '';
-        const tracks = (lastState.tracks || []).filter((t) => t.kind === (openPanel === 'audio' ? 'audio' : 'sub'));
-        tracks.forEach((t) => {
-          const btn = document.createElement('button');
-          btn.className = 'panel-item';
-          btn.innerHTML = '<span>' + (t.title || t.lang || 'Spur ' + t.id) + '</span><span class="panel-badge">' + (t.selected ? 'Aktiv' : (t.codec || '').toUpperCase()) + '</span>';
-          btn.onclick = () => post({ type: 'select_track', kind: t.kind, id: t.id });
-          list.appendChild(btn);
-        });
-      };
-      const apply = (s) => {
-        lastState = s;
-        const hud = document.getElementById('hud');
-        hud.classList.toggle('is-hidden', !s || !s.active);
-        if (!s || !s.active) return;
-        document.documentElement.style.setProperty('--accent', s.accent === 'youtube' ? '#FF0033' : '#00A4DC');
-        document.getElementById('titleMain').textContent = s.seriesTitle || s.title || 'Wiedergabe';
-        document.getElementById('titleSub').textContent = s.seriesTitle ? (s.title || '') : '';
-        const badge = document.getElementById('epBadge');
-        badge.textContent = s.episodeBadge || '';
-        badge.style.display = s.episodeBadge ? 'inline-block' : 'none';
-        const dur = Math.max(0, s.durationSec || 0), pos = Math.max(0, s.positionSec || 0);
-        const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
-        const bufPct = dur > 0 ? Math.min(100, Math.max(pct, ((s.bufferSec || pos) / dur) * 100)) : 0;
-        document.getElementById('progressBar').style.width = pct + '%';
-        document.getElementById('bufferBar').style.width = bufPct + '%';
-        document.getElementById('thumb').style.left = pct + '%';
-        document.getElementById('timeCur').textContent = fmt(pos);
-        document.getElementById('timeEnd').textContent = dur > 0 ? '-' + fmt(dur - pos) + ' / ' + fmt(dur) : '';
-        const now = Date.now();
-        document.getElementById('liveClock').textContent = clock(now);
-        document.getElementById('finishClock').textContent = dur > 0 ? 'Endet um ' + clock(now + ((dur - pos) / Math.max(0.25, s.speed || 1)) * 1000) : '';
-        const pill = document.getElementById('contextPill');
-        const inIntro = s.intro && pos >= s.intro.startSec && pos < s.intro.endSec;
-        pill.classList.toggle('is-visible', !!inIntro);
-        if (inIntro) { pill.textContent = 'Intro überspringen'; pill.onclick = () => post({ type: 'skip_intro' }); }
-        if (openPanel) renderPanel();
-      };
-      document.querySelectorAll('[data-action]').forEach((b) => {
-        b.onclick = () => {
-          const a = b.dataset.action;
-          if (a === 'play_pause') post({ type: 'play_pause' });
-          else if (a === 'seek_back') post({ type: 'seek_relative', deltaSec: -10 });
-          else if (a === 'seek_forward') post({ type: 'seek_relative', deltaSec: 30 });
-        };
-      });
-      document.querySelectorAll('[data-panel]').forEach((b) => {
-        b.onclick = () => { openPanel = openPanel === b.dataset.panel ? null : b.dataset.panel; renderPanel(); };
-      });
-      const poll = () => fetch('/api/v1/player/overlay/state').then((r) => r.json()).then(apply).catch(() => {});
-      poll();
-      setInterval(poll, 500);
-    })();
-  </script>
+  <script>${SCRIPT}</script>
 </body>
 </html>
 `;

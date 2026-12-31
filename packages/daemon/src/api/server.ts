@@ -162,8 +162,14 @@ import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../s
 import { type AppInstaller, AppInstallError } from "../services/app-installer.js";
 import { DownloadError, DownloadRegistry } from "../services/downloads.js";
 import type { MpvProvider } from "../services/mpv-provider.js";
-import { HTML_OVERLAY_CSP, HTML_OVERLAY_PAGE } from "../services/player/html-overlay.js";
-import type { HudAction } from "../services/player/player-hud.js";
+import { HTML_OVERLAY_CSP, HTML_OVERLAY_PAGE, HTML_OVERLAY_ROUTE } from "../services/player/html-overlay.js";
+import {
+  HUD_ASPECT_OPTIONS,
+  HUD_QUALITY_OPTIONS,
+  HUD_SPEED_OPTIONS,
+  HUD_SUBTITLE_OFFSET_MAX_MS,
+  type HudAction,
+} from "../services/player/player-hud.js";
 import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { parseYoutubeVideo } from "../services/metadata/trailer-candidates.js";
@@ -757,6 +763,43 @@ const playerTrackBodySchema = z
   })
   .strict()
   .refine((b) => b.kind !== "video" || b.id !== "no", "The video track cannot be switched off");
+
+/** Longest position or jump the overlay may ask for (a week). */
+const OVERLAY_MAX_SEEK_S = 7 * 24 * 3600;
+const overlayPlainAction = <T extends string>(type: T) => z.object({ type: z.literal(type) }).strict();
+
+/** `POST /api/v1/player/overlay/action`: every {@link HudAction} but `none`, with the values the HUD itself offers. */
+export const playerOverlayActionBodySchema: z.ZodType<HudAction> = z.discriminatedUnion("type", [
+  overlayPlainAction("quit"),
+  overlayPlainAction("play_pause"),
+  overlayPlainAction("skip_intro"),
+  overlayPlainAction("next_episode"),
+  overlayPlainAction("prev_episode"),
+  overlayPlainAction("toggle_stats"),
+  overlayPlainAction("cancel_next_countdown"),
+  z.object({ type: z.literal("open_preview"), direction: z.enum(["back", "forward"]) }).strict(),
+  z.object({ type: z.literal("seek_absolute"), positionSec: z.number().min(0).max(OVERLAY_MAX_SEEK_S) }).strict(),
+  z
+    .object({ type: z.literal("seek_relative"), deltaSec: z.number().min(-OVERLAY_MAX_SEEK_S).max(OVERLAY_MAX_SEEK_S) })
+    .strict(),
+  z
+    .object({
+      type: z.literal("select_track"),
+      kind: z.enum(["audio", "sub"]),
+      id: z.union([z.number().int().min(1).max(10_000), z.literal("no")]),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("set_subtitle_delay"),
+      delayMs: z.number().int().min(-HUD_SUBTITLE_OFFSET_MAX_MS).max(HUD_SUBTITLE_OFFSET_MAX_MS),
+    })
+    .strict(),
+  z.object({ type: z.literal("set_quality"), qualityId: z.enum(HUD_QUALITY_OPTIONS.map((q) => q.id)) }).strict(),
+  z.object({ type: z.literal("set_speed"), speed: z.literal(HUD_SPEED_OPTIONS) }).strict(),
+  z.object({ type: z.literal("set_aspect"), aspect: z.enum(HUD_ASPECT_OPTIONS.map((a) => a.id)) }).strict(),
+  z.object({ type: z.literal("set_accent"), accent: z.enum(["jellyfin", "youtube"]) }).strict(),
+]);
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -1750,8 +1793,16 @@ export class DaemonApiServer {
     this.app.addHook("onSend", async (req, reply, payload) => {
       const type = reply.getHeader("content-type");
       if (typeof type === "string" && type.toLowerCase().startsWith("text/html")) {
-        const twitch = requestPath(req.url) === TWITCH_PLAYER_PAGE;
-        reply.header("Content-Security-Policy", twitch ? TWITCH_CONTENT_SECURITY_POLICY : UI_CONTENT_SECURITY_POLICY);
+        const page = requestPath(req.url);
+        const twitch = page === TWITCH_PLAYER_PAGE;
+        reply.header(
+          "Content-Security-Policy",
+          twitch
+            ? TWITCH_CONTENT_SECURITY_POLICY
+            : page === HTML_OVERLAY_ROUTE
+              ? HTML_OVERLAY_CSP
+              : UI_CONTENT_SECURITY_POLICY,
+        );
         // Twitch checks where it is embedded.
         if (twitch) reply.header("Referrer-Policy", "strict-origin");
       }
@@ -1802,8 +1853,9 @@ export class DaemonApiServer {
   /**
    * Token auth + role policy for `/api/v1/*` (auth off only with `allow_insecure_no_auth`, which makes every
    * caller master-equivalent). `/health`, the static UIs, `POST /api/v1/pairing/complete` (the code is the
-   * credential) and the signed `/img/v1/*` routes are public. Authenticated requests carry `req.auth`; a role
-   * without the route's permission gets 403 `forbidden` (unlisted routes are master-only).
+   * credential), the page of the player overlay (no data in it) and the signed `/img/v1/*` routes are public.
+   * Authenticated requests carry `req.auth`; a role without the route's permission gets 403 `forbidden` (unlisted
+   * routes are master-only).
    */
   private registerAuth(): void {
     this.app.decorateRequest("auth", null);
@@ -1811,6 +1863,8 @@ export class DaemonApiServer {
       const routeUrl = req.routeOptions.url;
       if (!this.isProtectedApiRequest(routeUrl, req.url)) return;
       if (req.method === "POST" && routeUrl === PAIRING_COMPLETE_PATH) return;
+      // A static page like the UIs: a browser cannot send a token when it opens one. Its state and actions need it.
+      if ((req.method === "GET" || req.method === "HEAD") && routeUrl === HTML_OVERLAY_ROUTE) return;
       // Handled by the route's own rate-limited onRequest hook (before any body is read).
       if (req.method === "POST" && Object.values<string>(YOUTUBE_BRIDGE_ROUTES).includes(routeUrl ?? "")) return;
       const auth = this.authenticate(extractRequestToken(req.headers));
@@ -1981,11 +2035,7 @@ export class DaemonApiServer {
       return { ok: true };
     });
 
-    app.get("/api/v1/player/overlay", async (_req, reply) => {
-      reply.header("Content-Security-Policy", HTML_OVERLAY_CSP);
-      reply.type("text/html; charset=utf-8");
-      return HTML_OVERLAY_PAGE;
-    });
+    app.get(HTML_OVERLAY_ROUTE, async (_req, reply) => reply.type("text/html; charset=utf-8").send(HTML_OVERLAY_PAGE));
 
     app.get("/api/v1/player/overlay/state", async () => ({
       ok: true,
@@ -1993,13 +2043,9 @@ export class DaemonApiServer {
     }));
 
     app.post("/api/v1/player/overlay/action", limited("input"), async (req) => {
-      const body = req.body as HudAction | undefined;
-      if (!body || typeof body !== "object" || typeof body.type !== "string") {
-        throw new ApiError(400, "invalid_request", "Missing overlay action type");
-      }
-      if (!this.deps.player?.dispatchOverlayAction) throw new ApiError(409, "not_active", "Nothing is playing");
-      const ok = await this.deps.player.dispatchOverlayAction(body);
-      if (!ok) throw new ApiError(409, "not_active", "Nothing is playing");
+      const action = parse(playerOverlayActionBodySchema, req.body);
+      if (!(await this.deps.player?.dispatchOverlayAction?.(action)))
+        throw new ApiError(409, "not_active", "Nothing is playing");
       return { ok: true };
     });
 

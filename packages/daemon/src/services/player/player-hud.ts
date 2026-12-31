@@ -329,6 +329,11 @@ export function currentChapterOf(chapters: readonly HudChapter[], positionSec: n
   return null;
 }
 
+/** Usual name of a channel count: 6 channels are "5.1", not "6.0". */
+function channelLabel(channels: number): string {
+  return channels >= 6 ? `${channels - 1}.1` : `${channels}.0`;
+}
+
 /** Calculates a proportional 5-card trickplay fan clamped inside the viewport. */
 export function trickplayFanLayout(
   screen: HudScreen,
@@ -344,7 +349,10 @@ export function trickplayFanLayout(
   const fraction = durationSec > 0 ? Math.min(1, Math.max(0, targetSec / durationSec)) : 0.5;
   const minCenter = safeX + Math.round(totalSpan / 2);
   const maxCenter = screen.width - safeX - Math.round(totalSpan / 2);
-  const centerX = Math.round(Math.min(maxCenter, Math.max(minCenter, screen.width * fraction)));
+  // Above the marker of the time line, which has margins of its own (`previewLayout`).
+  const barMargin = screen.width * 0.06;
+  const markerX = barMargin + (screen.width - 2 * barMargin) * fraction;
+  const centerX = Math.round(Math.min(maxCenter, Math.max(minCenter, markerX)));
   const centerY = barY - Math.round(baseW / aspect) - Math.round(screen.height * 0.065);
   const step = Math.max(1, intervalSec);
 
@@ -422,7 +430,8 @@ export class PlayerHud {
           id: `audio:${t.id}`,
           title: t.title ?? t.lang ?? `Spur ${t.id}`,
           subtitle: t.lang ?? "",
-          badge: [t.codec?.toUpperCase(), t.channels ? `${t.channels}.0` : null].filter(Boolean).join(" ") || "Audio",
+          badge:
+            [t.codec?.toUpperCase(), t.channels ? channelLabel(t.channels) : null].filter(Boolean).join(" ") || "Audio",
           selected: t.selected,
         }));
     }
@@ -576,6 +585,8 @@ export class PlayerHud {
         this.focusZone = "timeline";
         return { type: "none" };
       }
+      // The cards may have changed since (chapters and segments are loaded later).
+      this.carouselIndex = Math.min(this.carouselIndex, total - 1);
       if (key === "right") {
         this.carouselIndex = Math.min(total - 1, this.carouselIndex + 1);
         return { type: "none" };
@@ -730,6 +741,8 @@ export class PlayerHud {
     const safeY = Math.round(H * 0.038);
     const accent = ACCENT_ASS[snap.accent];
     const borderPx = Math.max(1, Math.round(H / 720));
+    /** Pixels of a 1080p screen, so that shadows and ticks look the same in 4K. */
+    const dp = (n: number): number => Math.max(1, Math.round((n * H) / 1080));
 
     const label = (
       align: number,
@@ -741,7 +754,7 @@ export class PlayerHud {
       bold = false,
       shadow = false,
     ): string =>
-      `{\\an${align}\\fn${FONT_SANS}\\pos(${Math.round(x)},${Math.round(y)})\\fs${Math.round(size)}\\b${bold ? 1 : 0}\\bord0\\shad${shadow ? 2 : 0}\\4c&H000000&\\4a&H60&\\1c${color}}${assText(text)}`;
+      `{\\an${align}\\fn${FONT_SANS}\\pos(${Math.round(x)},${Math.round(y)})\\fs${Math.round(size)}\\b${bold ? 1 : 0}\\bord0\\shad${shadow ? dp(2) : 0}\\4c&H000000&\\4a&H60&\\1c${color}}${assText(text)}`;
 
     // Context pill (visible even while HUD is hidden, e.g. Intro Skip).
     const pill = this.contextPill(snap);
@@ -749,9 +762,10 @@ export class PlayerHud {
       const ph = Math.round(H * 0.052);
       const pw = Math.round(W * 0.175);
       const px = W - safeX - pw;
-      const py = Math.round(H * (this.visible ? 0.72 : 0.86));
+      // Above the cards of an open carousel, which reach below the pill.
+      const py = Math.round(H * (!this.visible ? 0.86 : this.carouselOpen ? 0.6 : 0.72));
       const focused = this.visible && this.focusZone === "context";
-      events.push(drawRounded(px + 2, py + 4, pw, ph, ph / 2, "&H000000&", "&H80&"));
+      events.push(drawRounded(px + dp(2), py + dp(4), pw, ph, ph / 2, "&H000000&", "&H80&"));
       events.push(
         drawRounded(
           px,
@@ -778,7 +792,7 @@ export class PlayerHud {
       const fh = Math.round(H * 0.09);
       const fx = Math.round((W - fw) / 2);
       const fy = Math.round((H - fh) / 2);
-      events.push(drawRounded(fx, fy + 6, fw, fh, fh * 0.32, "&H000000&", "&H70&"));
+      events.push(drawRounded(fx, fy + dp(6), fw, fh, fh * 0.32, "&H000000&", "&H70&"));
       events.push(drawRounded(fx, fy, fw, fh, fh * 0.32, "&H0E0C0C&", "&H38&", borderPx, BORDER_SUBTLE, "&HC8&"));
       events.push(label(5, W / 2, H / 2, H * 0.028, TEXT_PRIMARY, this.feedbackText, true));
     }
@@ -788,19 +802,20 @@ export class PlayerHud {
     // Smooth 24-band ease-out gradient scrims (top & bottom).
     const topH = Math.round(H * 0.22);
     const botH = Math.round(H * (this.carouselOpen ? 0.42 : 0.3));
-    const topBandH = topH / SCRIM_BANDS;
-    const botBandH = botH / SCRIM_BANDS;
+    // Whole pixels and shared edges: translucent bands that overlap would show as dark lines.
+    const band = (y: number, h: number, alpha: string): string =>
+      `{\\an7\\pos(0,${y})\\bord0\\shad0\\1c&H000000&\\1a${alpha}\\p1}m 0 0 l ${W} 0 ${W} ${h} 0 ${h}{\\p0}`;
     for (let i = 0; i < SCRIM_BANDS; i += 1) {
       const t = i / SCRIM_BANDS;
       const opacity = (1 - t) ** 1.85;
       const topAlpha = `&H${hex2(255 * (1 - opacity * 0.84))}&`;
       const botAlpha = `&H${hex2(255 * (1 - opacity * 0.9))}&`;
-      events.push(
-        `{\\an7\\pos(0,${Math.round(i * topBandH)})\\bord0\\shad0\\1c&H000000&\\1a${topAlpha}\\p1}m 0 0 l ${W} 0 ${W} ${Math.ceil(topBandH) + 1} 0 ${Math.ceil(topBandH) + 1}{\\p0}`,
-      );
-      events.push(
-        `{\\an7\\pos(0,${Math.round(H - (i + 1) * botBandH)})\\bord0\\shad0\\1c&H000000&\\1a${botAlpha}\\p1}m 0 0 l ${W} 0 ${W} ${Math.ceil(botBandH) + 1} 0 ${Math.ceil(botBandH) + 1}{\\p0}`,
-      );
+      const topFrom = Math.round((i * topH) / SCRIM_BANDS);
+      const topTo = Math.round(((i + 1) * topH) / SCRIM_BANDS);
+      const botFrom = Math.round((i * botH) / SCRIM_BANDS);
+      const botTo = Math.round(((i + 1) * botH) / SCRIM_BANDS);
+      if (topTo > topFrom) events.push(band(topFrom, topTo - topFrom, topAlpha));
+      if (botTo > botFrom) events.push(band(H - botTo, botTo - botFrom, botAlpha));
     }
 
     // Top bar: title + episode badge pill + subtitle | live clock & finish time.
@@ -849,7 +864,9 @@ export class PlayerHud {
     if (progW > 0) events.push(drawRounded(safeX, barY, Math.max(barH, progW), barH, barH / 2, accent, "&H00&"));
     for (const ch of snap.chapters) {
       if (ch.isNext || ch.startSec <= 0) continue;
-      events.push(drawRounded(safeX + Math.round(barW * frac(ch.startSec)), barY, 2, barH, 0, "&H000000&", "&H20&"));
+      events.push(
+        drawRounded(safeX + Math.round(barW * frac(ch.startSec)), barY, dp(2), barH, 0, "&H000000&", "&H20&"),
+      );
     }
     if (barFocused) {
       const thumbD = Math.round(barH * 2.3);
@@ -912,7 +929,7 @@ export class PlayerHud {
       const by = Math.round(y - (bh - h) / 2);
       const fg = focused ? FOCUS_TEXT : TEXT_PRIMARY;
       if (focused) {
-        events.push(drawRounded(bx, by + 5, bw, bh, bh / 2, "&H000000&", "&H78&"));
+        events.push(drawRounded(bx, by + dp(5), bw, bh, bh / 2, "&H000000&", "&H78&"));
       }
       events.push(
         drawRounded(
@@ -1021,7 +1038,7 @@ export class PlayerHud {
         const x = safeX + offset * (cw + cGap);
         if (x + cw > W - safeX) return;
         const focused = this.focusZone === "carousel" && this.carouselIndex === idx;
-        if (focused) events.push(drawRounded(x, cy + 6, cw, chH, cardR, "&H000000&", "&H70&"));
+        if (focused) events.push(drawRounded(x, cy + dp(6), cw, chH, cardR, "&H000000&", "&H70&"));
         events.push(
           drawRounded(
             x,
@@ -1032,7 +1049,7 @@ export class PlayerHud {
             focused ? FOCUS_BG : CARD_BG,
             focused ? "&H04&" : "&H26&",
             focused ? borderPx * 1.8 : borderPx,
-            focused ? BORDER_SUBTLE : BORDER_SUBTLE,
+            BORDER_SUBTLE,
             focused ? "&H10&" : "&HD6&",
           ),
         );
@@ -1113,11 +1130,15 @@ export class PlayerHud {
       const innerX = px + Math.round(pw * 0.055);
       const innerW = Math.round(pw * 0.89);
       let y = safeY + Math.round(H * 0.106);
+      // Films with many subtitles have more entries than fit: the focused one stays in view.
+      const fitting = Math.max(1, Math.floor((H - safeY - y + itemGap) / (itemH + itemGap)));
+      const focusedIdx = Math.min(this.panelIndex, items.length - 1);
+      const firstIdx = Math.max(0, focusedIdx - fitting + 1);
 
-      items.forEach((item, idx) => {
-        if (y + itemH > H - safeY) return;
-        const focused = this.focusZone === "panel" && this.panelIndex === idx;
-        if (focused) events.push(drawRounded(innerX, y + 4, innerW, itemH, itemR, "&H000000&", "&H76&"));
+      items.slice(firstIdx, firstIdx + fitting).forEach((item, row) => {
+        const idx = firstIdx + row;
+        const focused = this.focusZone === "panel" && focusedIdx === idx;
+        if (focused) events.push(drawRounded(innerX, y + dp(4), innerW, itemH, itemR, "&H000000&", "&H76&"));
         events.push(
           drawRounded(
             innerX,

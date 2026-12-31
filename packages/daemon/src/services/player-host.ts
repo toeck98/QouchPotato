@@ -681,15 +681,19 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
   /** Snapshot for the experimental HTML/WebView2 player overlay (Weg 2). */
   getOverlayState(): ({ active: true } & HudSnapshot) | { active: false } {
     const s = this.current();
-    if (!s) return { active: false };
+    if (!s || s.request.ownerControls) return { active: false };
     return { active: true, ...this.hudSnapshot(s) };
   }
 
   /** Executes a control action sent by the experimental HTML/WebView2 player overlay (Weg 2). */
   async dispatchOverlayAction(action: HudAction): Promise<boolean> {
     const s = this.current();
-    if (!s?.client) return false;
-    await this.applyHudAction(s, action);
+    // Like `sendTransport`: a playback with controls of its own is not ours to steer.
+    if (!s?.client || s.request.ownerControls) return false;
+    // Unlike the HUD, a caller may name a track that does not exist.
+    if (action.type === "select_track") await this.selectTrack({ kind: action.kind, id: action.id });
+    else await this.applyHudAction(s, action);
+    await this.renderHud(s);
     return true;
   }
 
@@ -1063,6 +1067,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         await client.command(["script-binding", "stats/display-stats-toggle"]).catch(() => undefined);
         break;
       case "cancel_next_countdown":
+        if (session.hud) session.hud.nextCancelled = true;
         this.showHudFeedback(session, "Autoplay abgebrochen");
         break;
     }

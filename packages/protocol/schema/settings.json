@@ -167,6 +167,10 @@
     "experimental": {
       "additionalProperties": false,
       "properties": {
+        "player_html_overlay": {
+          "default": false,
+          "type": "boolean"
+        },
         "youtube_user_agent_custom": {
           "default": "",
           "maxLength": 300,
@@ -190,7 +194,8 @@
       },
       "required": [
         "youtube_user_agent_preset",
-        "youtube_user_agent_custom"
+        "youtube_user_agent_custom",
+        "player_html_overlay"
       ],
       "type": "object"
     },

@@ -167,6 +167,78 @@ describe("seek preview state machine", () => {
   });
 });
 
+describe("seek preview fan", () => {
+  /** A tile of a decoded sheet: 320 × 180 out of 3200 × 1800. */
+  const tile = async (position: number) => ({
+    file: "/sheet",
+    width: 320,
+    height: 180,
+    offset: Math.floor(position / 10) * 1280,
+    stride: 12_800,
+  });
+  const onScreen = (sent: Command[]): Map<unknown, unknown[]> => {
+    const shown = new Map<unknown, unknown[]>();
+    for (const c of sent as unknown[][]) {
+      if (c[0] === "overlay-add") shown.set(c[1], c);
+      else if (c[0] === "overlay-remove") shown.delete(c[1]);
+    }
+    return shown;
+  };
+
+  it("passes the display size after the stride, the target on top", async () => {
+    const t = setup({ frame: tile });
+    await t.preview.handle("forward");
+    await waitFor(() => t.has("overlay-remove", 0));
+    const shown = onScreen(t.sent);
+    expect([...shown.keys()].sort()).toEqual([10, 11, 12, 13, 14]);
+    const center = shown.get(14)!;
+    // overlay-add <id> <x> <y> <file> <offset> <fmt> <w> <h> <stride> <dw> <dh>
+    expect(center).toHaveLength(12);
+    expect(center.slice(4)).toEqual(["/sheet", 11 * 1280, "bgra", 320, 180, 12_800, 462, 260]);
+  });
+
+  it("removes the cards that do not exist at the start and the end of the film", async () => {
+    const t = setup({ frame: tile });
+    await t.preview.handle("back");
+    await waitFor(() => onScreen(t.sent).size === 5);
+    await t.preview.handle("back-long");
+    await t.preview.handle("back-long");
+    expect(t.preview.targetSec).toBe(0);
+    await waitFor(() => onScreen(t.sent).size === 3);
+    expect([...onScreen(t.sent).keys()].sort()).toEqual([11, 13, 14]);
+    await t.preview.handle("cancel");
+    expect(onScreen(t.sent).size).toBe(0);
+
+    t.status.positionSec = 3595;
+    await t.preview.handle("forward");
+    expect(t.preview.targetSec).toBe(3595);
+    await waitFor(() => onScreen(t.sent).size === 3);
+    expect([...onScreen(t.sent).keys()].sort()).toEqual([10, 12, 14]);
+  });
+
+  it("shows the others if a neighbour cannot be loaded", async () => {
+    const t = setup({ frame: (p) => (p > 125 ? Promise.reject(new Error("no sheet")) : tile(p)) });
+    await t.preview.handle("forward");
+    await waitFor(() => t.has("overlay-remove", 11));
+    expect([...onScreen(t.sent).keys()].sort()).toEqual([10, 12, 13, 14]);
+  });
+
+  it("falls back to one centred picture if mpv cannot scale", async () => {
+    const t = setup({ frame: tile });
+    const send = t.sent.push.bind(t.sent);
+    t.sent.push = (command) => {
+      if (Array.isArray(command) && command[0] === "overlay-add" && command.length > 10) throw new Error("refused");
+      return send(command);
+    };
+    await t.preview.handle("forward");
+    await waitFor(() => t.named("overlay-add").length === 1);
+    expect([...onScreen(t.sent).keys()]).toEqual([0]);
+    const { picture } = previewLayout({ width: 3840, height: 2160 }, { aspect: 16 / 9, pictureWidth: 320 }, 110 / 3600);
+    const [, , x, y] = onScreen(t.sent).get(0) as number[];
+    expect([x, y]).toEqual([picture.x + (picture.width - 320) / 2, picture.y + picture.height - 180]);
+  });
+});
+
 describe("seek preview drawing", () => {
   const source = { aspect: 16 / 9, pictureWidth: 320 };
 
