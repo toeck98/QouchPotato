@@ -120,6 +120,33 @@ export function ExperimentalSettings({
           Auf Standard zurücksetzen
         </Focusable>
       </SettingRow>
+      <section
+        aria-label="HTML-Player-Overlay"
+        className="flex flex-col gap-[0.9rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10"
+      >
+        <div>
+          <h3 className="text-[1.5rem] font-bold">HTML-Player-Overlay (WebView2, Weg 2)</h3>
+          <p className="text-[1.15rem] leading-snug text-slate-400">
+            Zeigt die YouTube-TV-×-Jellyfin-Oberfläche mit echtem Glas-Blur, CSS-Schriften und 60-fps-Cover-Flow über
+            mpv an. Kann unter Windows 11 HDR10/Direct-Present oder Fokus beeinflussen. Ist die Option aus, läuft das
+            native mpv-ASS-HUD (Weg 1).
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-[0.8rem]">
+          <Choice
+            name="SET_PLAYER_HTML_OVERLAY"
+            value={experimental.player_html_overlay ? "on" : "off"}
+            options={[
+              { id: "off", label: "Aus (mpv-ASS-HUD)" },
+              { id: "on", label: "Ein (HTML-Overlay)" },
+            ]}
+            onChange={(value) => save({ player_html_overlay: value === "on" })}
+          />
+        </div>
+        <output aria-label="Overlay-Vorschau-URL" className="break-all font-mono text-[1.05rem] text-slate-400">
+          /api/v1/player/overlay
+        </output>
+      </section>
     </>
   );
 }

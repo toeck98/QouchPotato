@@ -678,6 +678,21 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     return true;
   }
 
+  /** Snapshot for the experimental HTML/WebView2 player overlay (Weg 2). */
+  getOverlayState(): ({ active: true } & HudSnapshot) | { active: false } {
+    const s = this.current();
+    if (!s) return { active: false };
+    return { active: true, ...this.hudSnapshot(s) };
+  }
+
+  /** Executes a control action sent by the experimental HTML/WebView2 player overlay (Weg 2). */
+  async dispatchOverlayAction(action: HudAction): Promise<boolean> {
+    const s = this.current();
+    if (!s?.client) return false;
+    await this.applyHudAction(s, action);
+    return true;
+  }
+
   /** Updates live metadata (segments, chapters) displayed by the 10-foot HUD. */
   updateHudMetadata(
     request: PlayRequest,

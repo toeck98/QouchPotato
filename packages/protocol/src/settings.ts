@@ -294,6 +294,8 @@ export const experimentalSettingsSchema = z
     youtube_user_agent_preset: z.enum(YOUTUBE_UA_PRESET_IDS).default("default"),
     /** Used with the preset `custom`. */
     youtube_user_agent_custom: youtubeUserAgentCustomSchema.default(""),
+    /** Render the player HUD as a transparent HTML/WebView2 overlay on top of mpv (experimental). */
+    player_html_overlay: z.boolean().default(false),
   })
   .strict();
 

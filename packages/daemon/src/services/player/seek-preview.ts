@@ -1,3 +1,5 @@
+import { trickplayFanLayout } from "./player-hud.js";
+
 /**
  * Seek preview in mpv: left / right move a target time while the film goes on, OK jumps there, back gives up. The
  * picture of the target is an `overlay-add` bitmap, the time line an `osd-overlay`. The keys are bound in input
@@ -36,6 +38,8 @@ export const SEEK_STEP_S = 10;
 export const SEEK_LONG_STEP_S = 60;
 export const SEEK_TIMEOUT_MS = 15_000;
 const OVERLAY_ID = 0;
+/** Extra overlay ids for the 5-card trickplay fan (lower ids sit behind higher ones). */
+const FAN_OVERLAY_IDS = [10, 11, 12, 13, 14] as const;
 const OSD_ID = 1;
 const MAX_FRAME_FAILURES = 3;
 /** Jumping to the very end would end the film. */
@@ -213,6 +217,7 @@ export class SeekPreview {
       [
         command(["disable-section", SEEK_OPEN_SECTION]),
         command(["overlay-remove", OVERLAY_ID]),
+        ...FAN_OVERLAY_IDS.map((id) => command(["overlay-remove", id])),
         command({ name: "osd-overlay", id: OSD_ID, format: "none", data: "" }),
         command(["show-text", "", 1]),
       ].map((sent) => sent.catch((e: unknown) => this.warn(e))),
@@ -303,8 +308,50 @@ export class SeekPreview {
     try {
       const frame = await source.frame(targetSec, { width: picture.width, height: picture.height });
       if (generation !== this.generation || !frame) return;
-      const key = `${frame.file}@${picture.x},${picture.y}`;
+      const key = `${frame.file}@${frame.offset ?? 0}:${picture.x},${picture.y}`;
       if (key === this.shown) return;
+
+      // BGRA spritesheet available: render a 5-card fan using mpv's overlay-add scaling (dw/dh).
+      if (frame.offset !== undefined && frame.stride !== undefined) {
+        const { durationSec } = this.options.status();
+        const slots = trickplayFanLayout(this.screen, source.aspect, targetSec, durationSec, SEEK_STEP_S);
+        const fanFrames = await Promise.all(
+          slots.map(async (slot) => ({
+            slot,
+            frame: await source.frame(slot.positionSec, { width: slot.width, height: slot.height }),
+          })),
+        );
+        if (generation !== this.generation) return;
+        const ok = await Promise.all(
+          fanFrames.map(({ slot, frame: f }, idx) => {
+            const oid = FAN_OVERLAY_IDS[idx];
+            if (!f || oid === undefined) return Promise.resolve(false);
+            return command([
+              "overlay-add",
+              oid,
+              slot.x,
+              slot.y,
+              f.file,
+              f.offset ?? 0,
+              "bgra",
+              f.width,
+              f.height,
+              f.stride ?? f.width * 4,
+              slot.width,
+              slot.height,
+            ])
+              .then(() => true)
+              .catch(() => false);
+          }),
+        );
+        if (ok.some(Boolean)) {
+          await command(["overlay-remove", OVERLAY_ID]).catch(() => undefined);
+          if (generation === this.generation) this.shown = key;
+          this.failures = 0;
+          return;
+        }
+      }
+
       const { file, width, height } = frame;
       const offset = frame.offset ?? 0;
       const stride = frame.stride ?? width * 4;

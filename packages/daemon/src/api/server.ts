@@ -162,6 +162,8 @@ import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../s
 import { type AppInstaller, AppInstallError } from "../services/app-installer.js";
 import { DownloadError, DownloadRegistry } from "../services/downloads.js";
 import type { MpvProvider } from "../services/mpv-provider.js";
+import { HTML_OVERLAY_CSP, HTML_OVERLAY_PAGE } from "../services/player/html-overlay.js";
+import type { HudAction } from "../services/player/player-hud.js";
 import { PlayerError, type PlayerHost } from "../services/player-host.js";
 import { BluetoothError } from "../services/bluetooth.js";
 import { parseYoutubeVideo } from "../services/metadata/trailer-candidates.js";
@@ -201,8 +203,9 @@ export interface ApiAppManager {
   launch(app: AppId, params?: AppLaunchParams): Promise<AppLaunchResult>;
 }
 
-/** Built-in player (`PlayerHost`): `/api/v1/player/tracks`. */
-export type ApiPlayer = Pick<PlayerHost, "getTracks" | "selectTrack">;
+/** Built-in player (`PlayerHost`): `/api/v1/player/tracks` and experimental HTML overlay. */
+export type ApiPlayer = Pick<PlayerHost, "getTracks" | "selectTrack"> &
+  Partial<Pick<PlayerHost, "getOverlayState" | "dispatchOverlayAction">>;
 
 /**
  * Key/text sink. `InputRouter` (`routeKey`, so HOME/colour keys become actions) or any `InputInjector`
@@ -1975,6 +1978,28 @@ export class DaemonApiServer {
       const selection = parse(playerTrackBodySchema, req.body);
       if (!this.deps.player) throw new ApiError(409, "not_active", "Nothing is playing");
       await this.deps.player.selectTrack(selection);
+      return { ok: true };
+    });
+
+    app.get("/api/v1/player/overlay", async (_req, reply) => {
+      reply.header("Content-Security-Policy", HTML_OVERLAY_CSP);
+      reply.type("text/html; charset=utf-8");
+      return HTML_OVERLAY_PAGE;
+    });
+
+    app.get("/api/v1/player/overlay/state", async () => ({
+      ok: true,
+      ...(this.deps.player?.getOverlayState?.() ?? { active: false }),
+    }));
+
+    app.post("/api/v1/player/overlay/action", limited("input"), async (req) => {
+      const body = req.body as HudAction | undefined;
+      if (!body || typeof body !== "object" || typeof body.type !== "string") {
+        throw new ApiError(400, "invalid_request", "Missing overlay action type");
+      }
+      if (!this.deps.player?.dispatchOverlayAction) throw new ApiError(409, "not_active", "Nothing is playing");
+      const ok = await this.deps.player.dispatchOverlayAction(body);
+      if (!ok) throw new ApiError(409, "not_active", "Nothing is playing");
       return { ok: true };
     });
 

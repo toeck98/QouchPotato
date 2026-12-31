@@ -4,12 +4,14 @@ import type { PlayerTrack } from "@qouchpotato/protocol";
  * 10-foot YouTube TV × Jellyfin HUD rendered inside mpv via ASS (`osd-overlay`).
  * Pure state machine and renderer: zero mpv/IPC dependency so every interaction is unit-testable.
  *
- * Design notes (Option C):
- * - Uses ASS gradient strips instead of bitmap scrims so text stays crisp.
- * - Uses OLED-safe luminance (`#D8D8D8` primary text instead of stark `#FFFFFF`).
- * - Scales proportionally to `osd-dimensions` so 1080p and 4K look identical.
+ * Visual craft (Option C Polish):
+ * - True rounded rectangles, circles, and pill buttons via ASS cubic Bézier paths (`b`).
+ * - Smooth 24-band ease-out gradient scrims (eliminates horizontal banding).
+ * - Crisp vector icons instead of Unicode text glyphs (play, pause, prev/next, CC, audio, chapters, settings, skip).
+ * - Subtle borders, drop shadows, active accent dots, badge pills, and rounded timeline thumb.
+ * - Uses OLED-safe luminance (`#D8D8D8` primary text) and proportional scaling to `osd-dimensions`.
  * - Left/Right while HUD is hidden opens SeekPreview (decision 1).
- * - Back is hierarchical: panel -> carousel -> hide HUD -> quit player.
+ * - Back is hierarchical: panel -> carousel -> cancel next countdown / hide HUD -> quit player.
  */
 
 export type HudAccent = "jellyfin" | "youtube";
@@ -143,14 +145,166 @@ const ACCENT_ASS: Readonly<Record<HudAccent, string>> = {
 };
 
 const TEXT_PRIMARY = "&HD8D8D8&"; // OLED-safe white
-const TEXT_SECONDARY = "&H9E9E9E&";
-const FOCUS_BG = "&HE0E0E0&";
-const FOCUS_TEXT = "&H101010&";
-const PILL_BG = "&H262626&";
+const TEXT_SECONDARY = "&HA4A4A4&";
+const FOCUS_BG = "&HE4E4E4&";
+const FOCUS_TEXT = "&H0F0F0F&";
+const GLASS_BG = "&H181414&";
+const PANEL_BG = "&H12100E&";
+const CARD_BG = "&H201C1A&";
+const BORDER_SUBTLE = "&HFFFFFF&";
+const FONT_SANS = "Segoe UI";
+const BEZIER_K = 0.5522847;
+const SCRIM_BANDS = 24;
 
 /** Escape ASS override tags and `$` expansion. */
 const assText = (value: string): string =>
   value.replaceAll("\\", "/").replaceAll("{", "(").replaceAll("}", ")").replaceAll("$", "").replace(/\s+/g, " ").trim();
+
+const r1 = (n: number): number => Math.round(n * 10) / 10;
+const hex2 = (n: number): string =>
+  Math.max(0, Math.min(255, Math.round(n)))
+    .toString(16)
+    .toUpperCase()
+    .padStart(2, "0");
+
+/** ASS drawing path for a rounded rectangle at origin (0,0) with size w×h and corner radius r. */
+export function roundedRectPath(w: number, h: number, radius: number): string {
+  const rr = Math.max(0, Math.min(radius, w / 2, h / 2));
+  if (rr <= 0.5) return `m 0 0 l ${r1(w)} 0 ${r1(w)} ${r1(h)} 0 ${r1(h)}`;
+  const k = rr * BEZIER_K;
+  return [
+    `m ${r1(rr)} 0`,
+    `l ${r1(w - rr)} 0`,
+    `b ${r1(w - rr + k)} 0 ${r1(w)} ${r1(rr - k)} ${r1(w)} ${r1(rr)}`,
+    `l ${r1(w)} ${r1(h - rr)}`,
+    `b ${r1(w)} ${r1(h - rr + k)} ${r1(w - rr + k)} ${r1(h)} ${r1(w - rr)} ${r1(h)}`,
+    `l ${r1(rr)} ${r1(h)}`,
+    `b ${r1(rr - k)} ${r1(h)} 0 ${r1(h - rr + k)} 0 ${r1(h - rr)}`,
+    `l 0 ${r1(rr)}`,
+    `b 0 ${r1(rr - k)} ${r1(rr - k)} 0 ${r1(rr)} 0`,
+  ].join(" ");
+}
+
+function drawRounded(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  fillColor: string,
+  fillAlpha: string,
+  borderWidth = 0,
+  borderColor = BORDER_SUBTLE,
+  borderAlpha = "&HD8&",
+): string {
+  const bord = borderWidth > 0 ? `\\bord${r1(borderWidth)}\\3c${borderColor}\\3a${borderAlpha}` : "\\bord0";
+  return `{\\an7\\pos(${Math.round(x)},${Math.round(y)})${bord}\\shad0\\1c${fillColor}\\1a${fillAlpha}\\p1}${roundedRectPath(w, h, radius)}{\\p0}`;
+}
+
+function drawCircle(cx: number, cy: number, diameter: number, fillColor: string, fillAlpha: string): string {
+  return drawRounded(cx - diameter / 2, cy - diameter / 2, diameter, diameter, diameter / 2, fillColor, fillAlpha);
+}
+
+/** Crisp ASS vector icon centered at (cx, cy) with nominal bounding size `s`. */
+function drawIcon(
+  kind:
+    | "play"
+    | "pause"
+    | "prev"
+    | "next"
+    | "rewind"
+    | "forward"
+    | "subtitles"
+    | "audio"
+    | "chapters"
+    | "settings"
+    | "skip",
+  cx: number,
+  cy: number,
+  s: number,
+  color: string,
+): string {
+  const px = (nx: number): number => r1(nx * s);
+  const py = (ny: number): number => r1(ny * s);
+  const wrap = (path: string): string =>
+    `{\\an7\\pos(${Math.round(cx - s / 2)},${Math.round(cy - s / 2)})\\bord0\\shad0\\1c${color}\\1a&H00&\\p1}${path}{\\p0}`;
+  const box = (x: number, y: number, w: number, h: number): string =>
+    `m ${px(x)} ${py(y)} l ${px(x + w)} ${py(y)} ${px(x + w)} ${py(y + h)} ${px(x)} ${py(y + h)}`;
+
+  switch (kind) {
+    case "play":
+      return wrap(`m ${px(0.24)} ${py(0.14)} l ${px(0.86)} ${py(0.5)} ${px(0.24)} ${py(0.86)}`);
+    case "pause":
+      return wrap(`${box(0.2, 0.16, 0.22, 0.68)} ${box(0.58, 0.16, 0.22, 0.68)}`);
+    case "prev":
+      return wrap(
+        `${box(0.18, 0.18, 0.12, 0.64)} m ${px(0.82)} ${py(0.18)} l ${px(0.36)} ${py(0.5)} ${px(0.82)} ${py(0.82)}`,
+      );
+    case "next":
+    case "skip":
+      return wrap(
+        `m ${px(0.18)} ${py(0.18)} l ${px(0.64)} ${py(0.5)} ${px(0.18)} ${py(0.82)} ${box(0.7, 0.18, 0.12, 0.64)}`,
+      );
+    case "rewind":
+      return wrap(
+        `m ${px(0.48)} ${py(0.22)} l ${px(0.12)} ${py(0.5)} ${px(0.48)} ${py(0.78)} m ${px(0.88)} ${py(0.22)} l ${px(0.52)} ${py(0.5)} ${px(0.88)} ${py(0.78)}`,
+      );
+    case "forward":
+      return wrap(
+        `m ${px(0.12)} ${py(0.22)} l ${px(0.48)} ${py(0.5)} ${px(0.12)} ${py(0.78)} m ${px(0.52)} ${py(0.22)} l ${px(0.88)} ${py(0.5)} ${px(0.52)} ${py(0.78)}`,
+      );
+    case "subtitles":
+      return [
+        drawRounded(
+          cx - s * 0.46,
+          cy - s * 0.34,
+          s * 0.92,
+          s * 0.68,
+          s * 0.12,
+          color,
+          "&HFF&",
+          Math.max(1.5, s * 0.08),
+          color,
+          "&H00&",
+        ),
+        wrap(
+          `${box(0.2, 0.42, 0.24, 0.09)} ${box(0.52, 0.42, 0.28, 0.09)} ${box(0.2, 0.6, 0.36, 0.09)} ${box(0.64, 0.6, 0.16, 0.09)}`,
+        ),
+      ].join("\n");
+    case "audio":
+      return wrap(
+        `m ${px(0.14)} ${py(0.36)} l ${px(0.34)} ${py(0.36)} ${px(0.56)} ${py(0.18)} ${px(0.56)} ${py(0.82)} ${px(0.34)} ${py(0.64)} ${px(0.14)} ${py(0.64)} ${box(0.68, 0.34, 0.08, 0.32)} ${box(0.82, 0.24, 0.08, 0.52)}`,
+      );
+    case "chapters":
+      return wrap(
+        `${box(0.14, 0.14, 0.31, 0.31)} ${box(0.55, 0.14, 0.31, 0.31)} ${box(0.14, 0.55, 0.31, 0.31)} ${box(0.55, 0.55, 0.31, 0.31)}`,
+      );
+    case "settings": {
+      const teeth: string[] = [];
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI) / 4;
+        const tx = 0.5 + Math.cos(a) * 0.33 - 0.08;
+        const ty = 0.5 + Math.sin(a) * 0.33 - 0.08;
+        teeth.push(box(tx, ty, 0.16, 0.16));
+      }
+      return [
+        wrap(teeth.join(" ")),
+        drawRounded(
+          cx - s * 0.3,
+          cy - s * 0.3,
+          s * 0.6,
+          s * 0.6,
+          s * 0.3,
+          color,
+          "&HFF&",
+          Math.max(2, s * 0.11),
+          color,
+          "&H00&",
+        ),
+      ].join("\n");
+    }
+  }
+}
 
 export function formatHudTime(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
@@ -184,14 +338,14 @@ export function trickplayFanLayout(
   intervalSec: number,
 ): FanSlot[] {
   const safeX = Math.round(screen.width * 0.045);
-  const barY = Math.round(screen.height * 0.875);
-  const baseW = Math.round(screen.width * 0.125);
-  const totalSpan = Math.round(baseW * 3.1);
+  const barY = Math.round(screen.height * 0.855);
+  const baseW = Math.round(screen.width * 0.12);
+  const totalSpan = Math.round(baseW * 3.15);
   const fraction = durationSec > 0 ? Math.min(1, Math.max(0, targetSec / durationSec)) : 0.5;
   const minCenter = safeX + Math.round(totalSpan / 2);
   const maxCenter = screen.width - safeX - Math.round(totalSpan / 2);
   const centerX = Math.round(Math.min(maxCenter, Math.max(minCenter, screen.width * fraction)));
-  const centerY = barY - Math.round(baseW / aspect) - Math.round(screen.height * 0.055);
+  const centerY = barY - Math.round(baseW / aspect) - Math.round(screen.height * 0.065);
   const step = Math.max(1, intervalSec);
 
   const specs: readonly { offset: -2 | -1 | 0 | 1 | 2; scale: number; dxFactor: number; brightness: number }[] = [
@@ -568,15 +722,15 @@ export class PlayerHud {
     return { type: "none" };
   }
 
-  /** Renders the full HUD as ASS events scaled to `screen`. */
+  /** Renders the full polished 10-foot HUD as ASS events scaled to `screen`. */
   render(screen: HudScreen, snap: HudSnapshot): string {
     const events: string[] = [];
     const { width: W, height: H } = screen;
-    const safeX = Math.round(W * 0.045);
+    const safeX = Math.round(W * 0.042);
     const safeY = Math.round(H * 0.038);
     const accent = ACCENT_ASS[snap.accent];
-    const rect = (x: number, y: number, w: number, h: number, color: string, alpha: string): string =>
-      `{\\an7\\pos(${Math.round(x)},${Math.round(y)})\\bord0\\shad0\\1c${color}\\1a${alpha}\\p1}m 0 0 l ${Math.round(w)} 0 ${Math.round(w)} ${Math.round(h)} 0 ${Math.round(h)}{\\p0}`;
+    const borderPx = Math.max(1, Math.round(H / 720));
+
     const label = (
       align: number,
       x: number,
@@ -585,90 +739,126 @@ export class PlayerHud {
       color: string,
       text: string,
       bold = false,
+      shadow = false,
     ): string =>
-      `{\\an${align}\\pos(${Math.round(x)},${Math.round(y)})\\fs${Math.round(size)}\\b${bold ? 1 : 0}\\bord0\\shad0\\1c${color}}${assText(text)}`;
+      `{\\an${align}\\fn${FONT_SANS}\\pos(${Math.round(x)},${Math.round(y)})\\fs${Math.round(size)}\\b${bold ? 1 : 0}\\bord0\\shad${shadow ? 2 : 0}\\4c&H000000&\\4a&H60&\\1c${color}}${assText(text)}`;
 
-    // Context pill can appear even while HUD is hidden (e.g. Intro skip).
+    // Context pill (visible even while HUD is hidden, e.g. Intro Skip).
     const pill = this.contextPill(snap);
     if (pill) {
-      const pw = Math.round(W * 0.16);
-      const ph = Math.round(H * 0.048);
+      const ph = Math.round(H * 0.052);
+      const pw = Math.round(W * 0.175);
       const px = W - safeX - pw;
       const py = Math.round(H * (this.visible ? 0.72 : 0.86));
       const focused = this.visible && this.focusZone === "context";
-      events.push(rect(px, py, pw, ph, focused ? FOCUS_BG : PILL_BG, focused ? "&H10&" : "&H30&"));
-      events.push(label(5, px + pw / 2, py + ph / 2, H * 0.02, focused ? FOCUS_TEXT : TEXT_PRIMARY, pill.label, true));
+      events.push(drawRounded(px + 2, py + 4, pw, ph, ph / 2, "&H000000&", "&H80&"));
+      events.push(
+        drawRounded(
+          px,
+          py,
+          pw,
+          ph,
+          ph / 2,
+          focused ? FOCUS_BG : GLASS_BG,
+          focused ? "&H08&" : "&H26&",
+          focused ? 0 : borderPx * 1.4,
+          BORDER_SUBTLE,
+          "&HB0&",
+        ),
+      );
+      const fg = focused ? FOCUS_TEXT : TEXT_PRIMARY;
+      const iconS = Math.round(ph * 0.36);
+      events.push(label(4, px + Math.round(ph * 0.44), py + ph / 2, H * 0.02, fg, pill.label, true));
+      events.push(drawIcon("skip", px + pw - Math.round(ph * 0.48), py + ph / 2, iconS, fg));
     }
 
-    // Center feedback toast.
+    // Center feedback toast (rounded pill card with subtle border).
     if (this.feedbackText) {
-      const fw = Math.round(W * 0.18);
-      const fh = Math.round(H * 0.08);
+      const fw = Math.round(W * 0.19);
+      const fh = Math.round(H * 0.09);
       const fx = Math.round((W - fw) / 2);
       const fy = Math.round((H - fh) / 2);
-      events.push(rect(fx, fy, fw, fh, "&H000000&", "&H55&"));
-      events.push(label(5, W / 2, H / 2, H * 0.026, TEXT_PRIMARY, this.feedbackText, true));
+      events.push(drawRounded(fx, fy + 6, fw, fh, fh * 0.32, "&H000000&", "&H70&"));
+      events.push(drawRounded(fx, fy, fw, fh, fh * 0.32, "&H0E0C0C&", "&H38&", borderPx, BORDER_SUBTLE, "&HC8&"));
+      events.push(label(5, W / 2, H / 2, H * 0.028, TEXT_PRIMARY, this.feedbackText, true));
     }
 
     if (!this.visible) return events.join("\n");
 
-    // Top & bottom gradient scrims (stepped ASS bands).
-    const topH = Math.round(H * 0.18);
-    const botH = Math.round(H * (this.carouselOpen ? 0.38 : 0.25));
-    const bands = 6;
-    for (let i = 0; i < bands; i += 1) {
-      const alpha = Math.round(0x38 + (i / bands) * 0xa8)
-        .toString(16)
-        .toUpperCase()
-        .padStart(2, "0");
-      const bh = Math.ceil(topH / bands);
-      events.push(rect(0, i * bh, W, bh + 1, "&H000000&", `&H${alpha}&`));
-      const by = H - botH + (bands - 1 - i) * Math.ceil(botH / bands);
-      events.push(rect(0, by, W, Math.ceil(botH / bands) + 1, "&H000000&", `&H${alpha}&`));
+    // Smooth 24-band ease-out gradient scrims (top & bottom).
+    const topH = Math.round(H * 0.22);
+    const botH = Math.round(H * (this.carouselOpen ? 0.42 : 0.3));
+    const topBandH = topH / SCRIM_BANDS;
+    const botBandH = botH / SCRIM_BANDS;
+    for (let i = 0; i < SCRIM_BANDS; i += 1) {
+      const t = i / SCRIM_BANDS;
+      const opacity = (1 - t) ** 1.85;
+      const topAlpha = `&H${hex2(255 * (1 - opacity * 0.84))}&`;
+      const botAlpha = `&H${hex2(255 * (1 - opacity * 0.9))}&`;
+      events.push(
+        `{\\an7\\pos(0,${Math.round(i * topBandH)})\\bord0\\shad0\\1c&H000000&\\1a${topAlpha}\\p1}m 0 0 l ${W} 0 ${W} ${Math.ceil(topBandH) + 1} 0 ${Math.ceil(topBandH) + 1}{\\p0}`,
+      );
+      events.push(
+        `{\\an7\\pos(0,${Math.round(H - (i + 1) * botBandH)})\\bord0\\shad0\\1c&H000000&\\1a${botAlpha}\\p1}m 0 0 l ${W} 0 ${W} ${Math.ceil(botBandH) + 1} 0 ${Math.ceil(botBandH) + 1}{\\p0}`,
+      );
     }
 
-    // Top bar: title, episode badge, series subtitle, live clock & finish time.
+    // Top bar: title + episode badge pill + subtitle | live clock & finish time.
     const titleSize = Math.round(H * 0.036);
-    const subSize = Math.round(H * 0.021);
+    const subSize = Math.round(H * 0.02);
     const heading = snap.seriesTitle ?? snap.title;
     const badge = snap.episodeBadge ? `  [${snap.episodeBadge}]` : "";
-    events.push(label(7, safeX, safeY, titleSize, TEXT_PRIMARY, `${heading}${badge}`, true));
+    events.push(label(7, safeX, safeY, titleSize, TEXT_PRIMARY, `${heading}${badge}`, true, true));
     if (snap.seriesTitle) {
-      events.push(label(7, safeX, safeY + Math.round(titleSize * 1.2), subSize, TEXT_SECONDARY, snap.title));
+      events.push(
+        label(7, safeX, safeY + Math.round(titleSize * 1.18), subSize, TEXT_SECONDARY, snap.title, false, true),
+      );
     }
 
     const nowClock = formatClock(snap.nowMs);
     const remainRealSec =
       snap.durationSec > 0 ? Math.max(0, (snap.durationSec - snap.positionSec) / Math.max(0.25, snap.speed)) : 0;
     const finishText = snap.durationSec > 0 ? `Endet um ${formatClock(snap.nowMs + remainRealSec * 1000)}` : "";
-    events.push(label(9, W - safeX, safeY, Math.round(H * 0.03), TEXT_PRIMARY, nowClock, true));
+    events.push(label(9, W - safeX, safeY, Math.round(H * 0.03), TEXT_PRIMARY, nowClock, true, true));
     if (finishText) {
       events.push(
-        label(9, W - safeX, safeY + Math.round(H * 0.036), Math.round(H * 0.018), TEXT_SECONDARY, finishText),
+        label(
+          9,
+          W - safeX,
+          safeY + Math.round(H * 0.036),
+          Math.round(H * 0.018),
+          TEXT_SECONDARY,
+          finishText,
+          false,
+          true,
+        ),
       );
     }
 
-    // Timeline bar.
-    const barY = Math.round(H * 0.865);
+    // Rounded timeline bar with chapter ticks and circular thumb.
+    const barY = Math.round(H * 0.855);
     const barW = W - 2 * safeX;
-    const barH = Math.max(4, Math.round(H * (this.focusZone === "timeline" ? 0.009 : 0.005)));
+    const barFocused = this.focusZone === "timeline";
+    const barH = Math.max(4, Math.round(H * (barFocused ? 0.0085 : 0.0048)));
     const frac = (s: number): number => (snap.durationSec > 0 ? Math.min(1, Math.max(0, s / snap.durationSec)) : 0);
-    events.push(rect(safeX, barY, barW, barH, "&HFFFFFF&", "&HB8&"));
+
+    events.push(drawRounded(safeX, barY, barW, barH, barH / 2, "&HFFFFFF&", "&HB8&"));
     const bufW = Math.round(barW * frac(snap.bufferSec));
-    if (bufW > 0) events.push(rect(safeX, barY, bufW, barH, "&HFFFFFF&", "&H90&"));
+    if (bufW > barH) events.push(drawRounded(safeX, barY, bufW, barH, barH / 2, "&HFFFFFF&", "&H94&"));
     const progW = Math.round(barW * frac(snap.positionSec));
-    if (progW > 0) events.push(rect(safeX, barY, progW, barH, accent, "&H00&"));
+    if (progW > 0) events.push(drawRounded(safeX, barY, Math.max(barH, progW), barH, barH / 2, accent, "&H00&"));
     for (const ch of snap.chapters) {
       if (ch.isNext || ch.startSec <= 0) continue;
-      events.push(rect(safeX + Math.round(barW * frac(ch.startSec)), barY, 2, barH, "&H000000&", "&H30&"));
+      events.push(drawRounded(safeX + Math.round(barW * frac(ch.startSec)), barY, 2, barH, 0, "&H000000&", "&H20&"));
     }
-    if (this.focusZone === "timeline") {
-      const thumb = Math.round(barH * 2.2);
-      events.push(rect(safeX + progW - thumb / 2, barY + barH / 2 - thumb / 2, thumb, thumb, TEXT_PRIMARY, "&H00&"));
+    if (barFocused) {
+      const thumbD = Math.round(barH * 2.3);
+      events.push(drawCircle(safeX + progW, barY + barH / 2, thumbD + borderPx * 4, "&HFFFFFF&", "&H20&"));
+      events.push(drawCircle(safeX + progW, barY + barH / 2, thumbD, accent, "&H00&"));
     }
 
     // Time labels under timeline.
-    const timeY = barY + barH + Math.round(H * 0.014);
+    const timeY = barY + barH + Math.round(H * 0.015);
     const timeSize = Math.round(H * 0.019);
     const chapter = currentChapterOf(snap.chapters, snap.positionSec);
     events.push(
@@ -679,62 +869,129 @@ export class PlayerHud {
         timeSize,
         TEXT_PRIMARY,
         `${formatHudTime(snap.positionSec)}${chapter ? `  •  ${chapter.title}` : ""}`,
+        false,
+        true,
       ),
     );
-    const rightTime =
-      snap.durationSec > 0
-        ? `-${formatHudTime(snap.durationSec - snap.positionSec)} / ${formatHudTime(snap.durationSec)}`
-        : "";
-    if (rightTime) events.push(label(9, W - safeX, timeY, timeSize, TEXT_SECONDARY, rightTime));
+    if (snap.durationSec > 0) {
+      events.push(
+        label(
+          9,
+          W - safeX,
+          timeY,
+          timeSize,
+          TEXT_SECONDARY,
+          `-${formatHudTime(snap.durationSec - snap.positionSec)} / ${formatHudTime(snap.durationSec)}`,
+          false,
+          true,
+        ),
+      );
+    }
 
-    // Control buttons row.
-    const btnY = Math.round(H * 0.915);
-    const btnH = Math.round(H * 0.045);
+    // Control bar: true pill buttons and circular primary Play/Pause button with crisp vector icons.
+    const btnH = Math.round(H * 0.048);
+    const btnY = Math.round(H * 0.908);
     const gap = Math.round(W * 0.008);
-    const leftCount = 5;
-    let cursorX = safeX;
-    for (let i = 0; i < leftCount; i += 1) {
-      const ctrl = HUD_CONTROLS[i]!;
-      const btnW = Math.round(W * (i === 0 ? 0.09 : 0.068));
-      const focused = this.focusZone === "controls" && this.controlIndex === i;
-      const text = i === 0 ? (snap.paused ? "▶ Play" : "❚❚ Pause") : ctrl.label;
-      events.push(rect(cursorX, btnY, btnW, btnH, focused ? FOCUS_BG : PILL_BG, focused ? "&H08&" : "&H55&"));
+    const iconSize = Math.round(btnH * 0.42);
+    const labelSize = Math.round(H * 0.0175);
+
+    const drawBtn = (
+      x: number,
+      w: number,
+      h: number,
+      y: number,
+      focused: boolean,
+      icon: Parameters<typeof drawIcon>[0],
+      text: string | null,
+      primary = false,
+    ): void => {
+      const scale = focused ? 1.07 : 1;
+      const bw = Math.round(w * scale);
+      const bh = Math.round(h * scale);
+      const bx = Math.round(x - (bw - w) / 2);
+      const by = Math.round(y - (bh - h) / 2);
+      const fg = focused ? FOCUS_TEXT : TEXT_PRIMARY;
+      if (focused) {
+        events.push(drawRounded(bx, by + 5, bw, bh, bh / 2, "&H000000&", "&H78&"));
+      }
       events.push(
-        label(
-          5,
-          cursorX + btnW / 2,
-          btnY + btnH / 2,
-          Math.round(H * 0.018),
-          focused ? FOCUS_TEXT : TEXT_PRIMARY,
-          text,
-          focused,
+        drawRounded(
+          bx,
+          by,
+          bw,
+          bh,
+          bh / 2,
+          focused ? FOCUS_BG : GLASS_BG,
+          focused ? "&H04&" : primary ? "&H46&" : "&H56&",
+          focused ? 0 : borderPx,
+          BORDER_SUBTLE,
+          "&HCE&",
         ),
       );
-      cursorX += btnW + gap;
-    }
+      if (text) {
+        const iconX = bx + Math.round(bh * 0.48);
+        events.push(drawIcon(icon, iconX, by + bh / 2, Math.round(iconSize * 0.92), fg));
+        events.push(label(4, bx + Math.round(bh * 0.78), by + bh / 2, labelSize, fg, text, true));
+      } else {
+        events.push(drawIcon(icon, bx + bw / 2, by + bh / 2, primary ? Math.round(bh * 0.42) : iconSize, fg));
+      }
+    };
 
-    let rightX = W - safeX;
-    for (let i = HUD_CONTROLS.length - 1; i >= leftCount; i -= 1) {
-      const ctrl = HUD_CONTROLS[i]!;
-      const btnW = Math.round(W * (i === 8 ? 0.088 : 0.078));
-      rightX -= btnW;
-      const focused = this.focusZone === "controls" && this.controlIndex === i;
-      events.push(rect(rightX, btnY, btnW, btnH, focused ? FOCUS_BG : PILL_BG, focused ? "&H08&" : "&H55&"));
-      events.push(
-        label(
-          5,
-          rightX + btnW / 2,
-          btnY + btnH / 2,
-          Math.round(H * 0.018),
-          focused ? FOCUS_TEXT : TEXT_PRIMARY,
-          ctrl.label,
-          focused,
-        ),
+    const primaryD = Math.round(H * 0.056);
+    const primaryY = btnY - Math.round((primaryD - btnH) / 2);
+    const leftDefs: readonly {
+      idx: number;
+      w: number;
+      h: number;
+      y: number;
+      icon: Parameters<typeof drawIcon>[0];
+      text: string | null;
+      primary?: boolean;
+    }[] = [
+      {
+        idx: 0,
+        w: primaryD,
+        h: primaryD,
+        y: primaryY,
+        icon: snap.paused ? "play" : "pause",
+        text: null,
+        primary: true,
+      },
+      { idx: 1, w: btnH, h: btnH, y: btnY, icon: "prev", text: null },
+      { idx: 2, w: Math.round(W * 0.068), h: btnH, y: btnY, icon: "rewind", text: "-10s" },
+      { idx: 3, w: Math.round(W * 0.068), h: btnH, y: btnY, icon: "forward", text: "+30s" },
+      { idx: 4, w: btnH, h: btnH, y: btnY, icon: "next", text: null },
+    ];
+    let lx = safeX;
+    for (const b of leftDefs) {
+      drawBtn(
+        lx,
+        b.w,
+        b.h,
+        b.y,
+        this.focusZone === "controls" && this.controlIndex === b.idx,
+        b.icon,
+        b.text,
+        b.primary,
       );
-      rightX -= gap;
+      lx += b.w + gap;
     }
 
-    // Chapter carousel (optional).
+    const rightDefs: readonly { idx: number; w: number; icon: Parameters<typeof drawIcon>[0]; text: string | null }[] =
+      [
+        { idx: 8, w: btnH, icon: "settings", text: null },
+        { idx: 7, w: Math.round(W * 0.076), icon: "chapters", text: "Kapitel" },
+        { idx: 6, w: Math.round(W * 0.07), icon: "audio", text: "Audio" },
+        { idx: 5, w: Math.round(W * 0.088), icon: "subtitles", text: "Untertitel" },
+      ];
+    let rx = W - safeX;
+    for (const b of rightDefs) {
+      rx -= b.w;
+      drawBtn(rx, b.w, btnH, btnY, this.focusZone === "controls" && this.controlIndex === b.idx, b.icon, b.text);
+      rx -= gap;
+    }
+
+    // Chapter carousel with rounded 16:9 cards.
     if (this.carouselOpen) {
       const cards: HudChapter[] = [
         ...snap.chapters,
@@ -743,16 +1000,17 @@ export class PlayerHud {
           : []),
       ];
       const cw = Math.round(W * 0.145);
-      const chH = Math.round(H * 0.095);
-      const cGap = Math.round(W * 0.01);
-      const cy = barY - chH - Math.round(H * 0.045);
+      const chH = Math.round(H * 0.105);
+      const cGap = Math.round(W * 0.011);
+      const cardR = Math.round(H * 0.014);
+      const cy = barY - chH - Math.round(H * 0.048);
       const startIdx = Math.max(0, Math.min(this.carouselIndex - 2, Math.max(0, cards.length - 5)));
       events.push(
         label(
           7,
           safeX,
-          cy - Math.round(H * 0.028),
-          Math.round(H * 0.018),
+          cy - Math.round(H * 0.03),
+          Math.round(H * 0.016),
           TEXT_SECONDARY,
           "KAPITEL & ALS NÄCHSTES",
           true,
@@ -763,102 +1021,177 @@ export class PlayerHud {
         const x = safeX + offset * (cw + cGap);
         if (x + cw > W - safeX) return;
         const focused = this.focusZone === "carousel" && this.carouselIndex === idx;
-        events.push(rect(x, cy, cw, chH, focused ? FOCUS_BG : PILL_BG, focused ? "&H10&" : "&H40&"));
+        if (focused) events.push(drawRounded(x, cy + 6, cw, chH, cardR, "&H000000&", "&H70&"));
+        events.push(
+          drawRounded(
+            x,
+            cy,
+            cw,
+            chH,
+            cardR,
+            focused ? FOCUS_BG : CARD_BG,
+            focused ? "&H04&" : "&H26&",
+            focused ? borderPx * 1.8 : borderPx,
+            focused ? BORDER_SUBTLE : BORDER_SUBTLE,
+            focused ? "&H10&" : "&HD6&",
+          ),
+        );
+        const tagText = card.isNext ? "ALS NÄCHSTES" : formatHudTime(card.startSec);
         events.push(
           label(
             7,
-            x + Math.round(cw * 0.06),
+            x + Math.round(cw * 0.07),
             cy + Math.round(chH * 0.18),
-            Math.round(H * 0.016),
+            Math.round(H * 0.015),
             focused ? FOCUS_TEXT : accent,
-            card.isNext ? "ALS NÄCHSTES" : formatHudTime(card.startSec),
+            tagText,
             true,
           ),
         );
         events.push(
           label(
             7,
-            x + Math.round(cw * 0.06),
-            cy + Math.round(chH * 0.52),
+            x + Math.round(cw * 0.07),
+            cy + Math.round(chH * 0.5),
             Math.round(H * 0.018),
             focused ? FOCUS_TEXT : TEXT_PRIMARY,
             card.title.slice(0, 22),
-            focused,
+            true,
           ),
         );
       });
     }
 
-    // Right side-panel drawer.
+    // Right side-panel drawer with rounded cards, accent dots, and badge pills.
     if (this.panelOpen) {
-      const pw = Math.round(W * 0.28);
+      const pw = Math.round(W * 0.27);
       const px = W - pw;
       const titles: Record<HudPanelKind, string> = {
         audio: "Audio-Spur",
         subtitles: "Untertitel (CC)",
         settings: "Einstellungen",
       };
-      events.push(rect(px, 0, pw, H, "&H101012&", "&H18&"));
+      events.push(drawRounded(px, 0, pw, H, 0, PANEL_BG, "&H16&"));
+      events.push(drawRounded(px, 0, borderPx, H, 0, BORDER_SUBTLE, "&HC8&"));
       events.push(
-        label(7, px + Math.round(pw * 0.07), safeY, Math.round(H * 0.03), TEXT_PRIMARY, titles[this.panelOpen], true),
+        label(
+          7,
+          px + Math.round(pw * 0.075),
+          safeY + Math.round(H * 0.008),
+          Math.round(H * 0.03),
+          TEXT_PRIMARY,
+          titles[this.panelOpen],
+          true,
+        ),
       );
       events.push(
         label(
           7,
-          px + Math.round(pw * 0.07),
-          safeY + Math.round(H * 0.04),
-          Math.round(H * 0.016),
+          px + Math.round(pw * 0.075),
+          safeY + Math.round(H * 0.05),
+          Math.round(H * 0.015),
           TEXT_SECONDARY,
           "▲▼ wählen · OK bestätigen · Zurück schließen",
         ),
       );
+      events.push(
+        drawRounded(
+          px + Math.round(pw * 0.06),
+          safeY + Math.round(H * 0.082),
+          Math.round(pw * 0.88),
+          borderPx,
+          0,
+          BORDER_SUBTLE,
+          "&HD8&",
+        ),
+      );
 
       const items = this.panelItems(snap);
-      const itemH = Math.round(H * 0.072);
+      const itemH = Math.round(H * 0.076);
+      const itemR = Math.round(H * 0.016);
       const itemGap = Math.round(H * 0.012);
-      let y = safeY + Math.round(H * 0.095);
+      const innerX = px + Math.round(pw * 0.055);
+      const innerW = Math.round(pw * 0.89);
+      let y = safeY + Math.round(H * 0.106);
+
       items.forEach((item, idx) => {
         if (y + itemH > H - safeY) return;
         const focused = this.focusZone === "panel" && this.panelIndex === idx;
+        if (focused) events.push(drawRounded(innerX, y + 4, innerW, itemH, itemR, "&H000000&", "&H76&"));
         events.push(
-          rect(
-            px + Math.round(pw * 0.05),
+          drawRounded(
+            innerX,
             y,
-            Math.round(pw * 0.9),
+            innerW,
             itemH,
-            focused ? FOCUS_BG : item.selected ? "&H363638&" : PILL_BG,
-            focused ? "&H08&" : "&H30&",
+            itemR,
+            focused ? FOCUS_BG : item.selected ? "&H322E2C&" : CARD_BG,
+            focused ? "&H04&" : "&H34&",
+            focused ? 0 : borderPx,
+            BORDER_SUBTLE,
+            "&HE0&",
           ),
         );
+        const titleX = innerX + Math.round(innerW * 0.05);
         events.push(
           label(
             7,
-            px + Math.round(pw * 0.08),
-            y + Math.round(itemH * 0.16),
-            Math.round(H * 0.019),
+            titleX,
+            y + Math.round(itemH * 0.18),
+            Math.round(H * 0.0185),
             focused ? FOCUS_TEXT : TEXT_PRIMARY,
-            item.title.slice(0, 26),
+            item.title.slice(0, 24),
             true,
           ),
         );
+        if (item.selected) {
+          events.push(
+            drawCircle(
+              innerX + Math.round(innerW * 0.024),
+              y + Math.round(itemH * 0.34),
+              Math.round(H * 0.0085),
+              focused ? FOCUS_TEXT : accent,
+              "&H00&",
+            ),
+          );
+        }
         if (item.subtitle) {
           events.push(
             label(
               7,
-              px + Math.round(pw * 0.08),
+              titleX,
               y + Math.round(itemH * 0.56),
-              Math.round(H * 0.015),
-              focused ? "&H333333&" : TEXT_SECONDARY,
-              item.subtitle.slice(0, 32),
+              Math.round(H * 0.0145),
+              focused ? "&H3A3A3A&" : TEXT_SECONDARY,
+              item.subtitle.slice(0, 30),
             ),
           );
         }
+        // Badge pill on the right.
+        const badgeH = Math.round(itemH * 0.38);
+        const badgeW = Math.min(
+          Math.round(innerW * 0.38),
+          Math.max(Math.round(innerW * 0.18), Math.round(item.badge.length * H * 0.0095)),
+        );
+        const badgeX = innerX + innerW - Math.round(innerW * 0.04) - badgeW;
+        const badgeY = y + Math.round((itemH - badgeH) / 2);
+        events.push(
+          drawRounded(
+            badgeX,
+            badgeY,
+            badgeW,
+            badgeH,
+            badgeH / 2,
+            focused ? "&H000000&" : BORDER_SUBTLE,
+            focused ? "&HD4&" : "&HD8&",
+          ),
+        );
         events.push(
           label(
-            9,
-            px + Math.round(pw * 0.92),
-            y + Math.round(itemH * 0.18),
-            Math.round(H * 0.016),
+            5,
+            badgeX + badgeW / 2,
+            badgeY + badgeH / 2,
+            Math.round(H * 0.014),
             focused ? FOCUS_TEXT : accent,
             item.badge,
             true,
