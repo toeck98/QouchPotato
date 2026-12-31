@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.1](https://github.com/toeck98/QouchPotato/compare/v0.3.0...v0.3.1) (2026-12-31)
+
+
+### Features
+
+* **player:** implement mpv 10-foot HUD, BGRA trickplay cache, intro/outro skip, and HLS transcoding ([#155](https://github.com/toeck98/QouchPotato/issues/155)) ([7b0cbbc](https://github.com/toeck98/QouchPotato/commit/7b0cbbce012abcacedf7f80413da769051b291e4))
+* **twitch:** add optional mouse-free mpv player mode ([#157](https://github.com/toeck98/QouchPotato/issues/157)) ([5b0ee6b](https://github.com/toeck98/QouchPotato/commit/5b0ee6bbc101e21f22cd3fc7748d1c703a788377))
+* **youtube:** add kiosk.css to youtube-bridge extension ([#158](https://github.com/toeck98/QouchPotato/issues/158)) ([da9dfc0](https://github.com/toeck98/QouchPotato/commit/da9dfc0b144db86166965cfafe288a748017c8ec))
+
+
+### Documentation
+
+* refresh screenshots for v0.3.0 ([#156](https://github.com/toeck98/QouchPotato/issues/156)) ([f9e4245](https://github.com/toeck98/QouchPotato/commit/f9e4245d1f535e4cd9fd1264b47455d629c1ad73))
+
 ## [0.3.0](https://github.com/toeck98/QouchPotato/compare/v0.2.17...v0.3.0) (2026-12-30)
 
 
