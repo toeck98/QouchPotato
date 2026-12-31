@@ -30,7 +30,7 @@ describe("YoutubeBridge", () => {
     const bridge = make();
     const target = path.join(dir, "youtube-bridge");
     expect(bridge.prepare(target)).toBe(target);
-    for (const file of ["manifest.json", "page-state.js", "content.js", "background.js"]) {
+    for (const file of ["manifest.json", "page-state.js", "content.js", "background.js", "kiosk.css"]) {
       expect(existsSync(path.join(target, file)), file).toBe(true);
     }
     const first = configOf(target);

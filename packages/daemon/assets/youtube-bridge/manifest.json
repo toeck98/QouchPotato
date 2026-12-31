@@ -9,6 +9,7 @@
     {
       "matches": ["https://www.youtube.com/tv*"],
       "js": ["page-state.js", "content.js"],
+      "css": ["kiosk.css"],
       "run_at": "document_start"
     }
   ]
