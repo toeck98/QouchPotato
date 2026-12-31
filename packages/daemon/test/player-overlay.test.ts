@@ -41,12 +41,16 @@ describe("player overlay API", () => {
   it("allows exactly the script of the page", async () => {
     const { api } = setup();
     const page = await api.app.inject({ method: "GET", url: PAGE });
-    const scripts = [...page.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
-    expect(scripts).toHaveLength(1);
+    const start = page.body.toLowerCase().indexOf("<script>");
+    const end = page.body.toLowerCase().indexOf("</script>", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(page.body.toLowerCase().indexOf("<script>", start + 1)).toBe(-1);
+    const script = page.body.slice(start + "<script>".length, end);
     const csp = String(page.headers["content-security-policy"]);
-    expect(csp).toContain(`script-src 'sha256-${createHash("sha256").update(scripts[0]!).digest("base64")}'`);
+    expect(csp).toContain(`script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`);
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(() => new Function(scripts[0]!)).not.toThrow();
+    expect(() => new Function(script)).not.toThrow();
     expect(HTML_OVERLAY_PAGE).not.toContain("innerHTML");
   });
 
