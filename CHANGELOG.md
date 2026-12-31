@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/toeck98/QouchPotato/compare/v0.3.1...v0.3.2) (2026-12-31)
+
+
+### Features
+
+* **installer:** offer optional Windows AutoLogon via LSA secret ([#160](https://github.com/toeck98/QouchPotato/issues/160)) ([4725792](https://github.com/toeck98/QouchPotato/commit/4725792a2324ffe80220c1fc9ed8ac098feb8cc2))
+* **player:** polish mpv ASS HUD (Weg 1), 5-card trickplay fan & experimental HTML overlay (Weg 2) ([#161](https://github.com/toeck98/QouchPotato/issues/161)) ([34b2d6b](https://github.com/toeck98/QouchPotato/commit/34b2d6b2f2c6030fc961c5105659a942a4a5fa0a))
+
 ## [0.3.1](https://github.com/toeck98/QouchPotato/compare/v0.3.0...v0.3.1) (2026-12-31)
 
 
