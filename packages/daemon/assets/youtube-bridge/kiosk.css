@@ -1,0 +1,34 @@
+/* biome-ignore-all lint/complexity/noImportantStyles: these rules have to win over the styles of the page */
+/*
+ * Kiosk look of youtube.com/tv. Generic rules only: no YouTube class names, which change without notice.
+ *
+ * No font smoothing hint: `-webkit-font-smoothing` only works on macOS, the appliance runs Windows.
+ */
+
+/* Hides the bars only; `overflow` stays as it is, so the page can still scroll its rows. */
+* {
+  scrollbar-width: none !important;
+}
+
+::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* Black canvas until YouTube has painted. Not on `body`: a box background there could cover layers behind it. */
+html {
+  background-color: #000 !important;
+}
+
+/* The remote control is the only input. */
+html,
+html * {
+  cursor: none !important;
+}
+
+/*
+ * Removes the browser's own focus ring. No specificity and no `!important`: a focus frame that YouTube draws
+ * with `outline` still wins.
+ */
+:where(:focus, :focus-visible) {
+  outline: none;
+}

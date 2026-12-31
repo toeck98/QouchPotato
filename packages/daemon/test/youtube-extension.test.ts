@@ -17,6 +17,14 @@ describe("youtube-bridge: manifest", () => {
       expect(manifest).not.toHaveProperty(key);
     }
   });
+
+  it("styles the kiosk before the page paints", () => {
+    const manifest = JSON.parse(readFileSync(path.join(YOUTUBE_BRIDGE_ASSETS, "manifest.json"), "utf8"));
+    expect(manifest.content_scripts[0]).toMatchObject({ css: ["kiosk.css"], run_at: "document_start" });
+    const css = readFileSync(path.join(YOUTUBE_BRIDGE_ASSETS, "kiosk.css"), "utf8");
+    // Hiding the scrollbars must not stop youtube.com/tv from scrolling.
+    expect(css).not.toMatch(/overflow(-[xy])?\s*:/);
+  });
 });
 
 describe("youtube-bridge: which screen is shown", () => {

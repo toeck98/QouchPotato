@@ -116,6 +116,7 @@ function Get-QpRequiredAppFiles {
     'packages\daemon\assets\youtube-bridge\page-state.js',
     'packages\daemon\assets\youtube-bridge\content.js',
     'packages\daemon\assets\youtube-bridge\background.js',
+    'packages\daemon\assets\youtube-bridge\kiosk.css',
     'packages\daemon\node_modules\@qouchpotato\protocol\package.json',
     'packages\daemon\node_modules\@qouchpotato\protocol\dist\index.js',
     'packages\daemon\node_modules\@qouchpotato\protocol\schema\daemon-state.json',
