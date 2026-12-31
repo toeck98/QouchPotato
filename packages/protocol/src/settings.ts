@@ -3,7 +3,7 @@ import { CATALOG_SECTIONS } from "./constants.js";
 import { MUSIC_MAX_FAVORITES, musicEntrySchema } from "./music.js";
 import { PHOTO_MAX_ALBUMS, PHOTO_ORDERS } from "./photos.js";
 import { setupSettingsSchema } from "./setup.js";
-import { twitchClientIdSchema, twitchLoginSchema } from "./twitch.js";
+import { TWITCH_PLAYER_MODES, twitchClientIdSchema, twitchLoginSchema } from "./twitch.js";
 import type { DeepPartial } from "./type-utils.js";
 import { YOUTUBE_UA_PRESET_IDS, youtubeUserAgentCustomSchema } from "./youtube-ua.js";
 
@@ -199,6 +199,8 @@ export const twitchSettingsSchema = z
     user_name: z.string().max(100).default(""),
     /** The chat beside the stream. */
     chat: z.boolean().default(true),
+    /** Official embed, or the built-in mpv player with yt-dlp. */
+    player: z.enum(TWITCH_PLAYER_MODES).default("embed"),
   })
   .strict();
 

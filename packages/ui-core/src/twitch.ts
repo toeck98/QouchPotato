@@ -1,4 +1,4 @@
-import type { TwitchStatus, TwitchStatusResponse } from "@qouchpotato/protocol";
+import type { TwitchPlayerMode, TwitchStatus, TwitchStatusResponse } from "@qouchpotato/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DaemonClient } from "./client.js";
 import { daemonErrorMessage } from "./http.js";
@@ -22,6 +22,8 @@ export interface UseTwitch {
   disconnect: () => void;
   /** Shows or hides the chat beside the stream. */
   setChat: (enabled: boolean) => void;
+  /** Who plays: the official embed or the built-in mpv player. */
+  setPlayer: (mode: TwitchPlayerMode) => void;
 }
 
 export function useTwitch(client: DaemonClient): UseTwitch {
@@ -75,5 +77,11 @@ export function useTwitch(client: DaemonClient): UseTwitch {
     [client, run],
   );
 
-  return { status, busy, error: refused ?? status?.error?.message ?? null, login, cancel, disconnect, setChat };
+  const setPlayer = useCallback(
+    (mode: TwitchPlayerMode) => run(client.http.post("/api/v1/twitch/player", { mode })),
+    [client, run],
+  );
+
+  const error = refused ?? status?.error?.message ?? null;
+  return { status, busy, error, login, cancel, disconnect, setChat, setPlayer };
 }

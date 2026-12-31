@@ -110,6 +110,7 @@ import {
   musicVolumeRequestSchema,
   twitchChatRequestSchema,
   twitchLoginRequestSchema,
+  twitchPlayerRequestSchema,
   type TwitchStatus,
   type TwitchStatusResponse,
   type ImmichStatus,
@@ -478,8 +479,8 @@ export interface DaemonApiDeps {
   music?: ApiMusic;
   /** `/api/v1/twitch/auth*` (absent: 503 `twitch_unavailable`). */
   twitch?: ApiTwitch;
-  /** Page that plays Twitch and `/api/v1/twitch/chat`. */
-  twitchPlayer?: Pick<TwitchPlayer, "registerRoutes" | "setChat">;
+  /** Plays Twitch; `/api/v1/twitch/chat` and `/api/v1/twitch/player`. */
+  twitchPlayer?: Pick<TwitchPlayer, "registerRoutes" | "setChat" | "setPlayerMode" | "playerMode">;
   /** `/api/v1/cache*` (absent: 503 `cache_unavailable`). */
   cache?: ApiCache;
   /** `capabilities.integrations` (absent: not reported). */
@@ -2606,7 +2607,10 @@ export class DaemonApiServer {
       if (!this.deps.twitch) throw new ApiError(503, "twitch_unavailable", "Twitch is not available");
       return this.deps.twitch;
     };
-    const answer = (status: TwitchStatus): TwitchStatusResponse => ({ ok: true, twitch: status });
+    const answer = (status: TwitchStatus): TwitchStatusResponse => {
+      const player = this.deps.twitchPlayer?.playerMode;
+      return { ok: true, twitch: player ? { ...status, player } : status };
+    };
 
     app.get("/api/v1/twitch/auth", async () => answer(twitch().status()));
     app.delete("/api/v1/twitch/auth", limited("settings"), async () => answer(await twitch().disconnect()));
@@ -2618,6 +2622,12 @@ export class DaemonApiServer {
       const { enabled } = parse(twitchChatRequestSchema, req.body);
       const status = twitch();
       await this.deps.twitchPlayer?.setChat(enabled);
+      return answer(status.status());
+    });
+    app.post("/api/v1/twitch/player", async (req) => {
+      const { mode } = parse(twitchPlayerRequestSchema, req.body);
+      const status = twitch();
+      await this.deps.twitchPlayer?.setPlayerMode(mode);
       return answer(status.status());
     });
     this.deps.twitchPlayer?.registerRoutes(this.app);
