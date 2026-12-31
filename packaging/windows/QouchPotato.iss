@@ -8,6 +8,10 @@
 ;   * user mode (default, /CURRENTUSER): {autopf} = %LOCALAPPDATA%\Programs, data in %LOCALAPPDATA%\QouchPotato,
 ;       no admin rights, no service, no firewall change; per-user task \QouchPotato\Daemon (best effort)
 ;
+; Automatic Windows sign-in (AutoLogon): offered on two wizard pages of an interactive system-mode setup only, off
+; by default and never remembered. A silent run (self-update) neither shows the pages nor touches Winlogon. The
+; password is checked with LogonUser and handed to scripts\qp-autologon.ps1, which stores it as an LSA secret.
+;
 ; Build with packaging\windows\build-installer.ps1 (sets the QP_* environment variables below).
 ;
 ; Command line (in addition to the standard Inno Setup switches):
@@ -105,6 +109,32 @@ english.DataKept=Your QouchPotato data was kept in "%1". Run the uninstaller wit
 german.DataKept=Ihre QouchPotato-Daten wurden in "%1" beibehalten. Mit /PURGEDATA löscht die Deinstallation sie ebenfalls.
 english.SystemInstallExists=QouchPotato is installed for all users on this computer. An unattended per-user installation was refused; run the installer with /ALLUSERS to update it.
 german.SystemInstallExists=QouchPotato ist auf diesem Computer für alle Benutzer installiert. Eine unbeaufsichtigte Installation nur für den aktuellen Benutzer wurde abgelehnt; zum Aktualisieren den Installer mit /ALLUSERS ausführen.
+english.AutoLogonTitle=Automatic sign-in
+german.AutoLogonTitle=Automatische Anmeldung
+english.AutoLogonDescription=Should Windows sign in by itself after the computer starts?
+german.AutoLogonDescription=Soll sich Windows nach dem Einschalten selbst anmelden?
+english.AutoLogonInfo=For a computer connected to a TV. Anyone who can switch it on can then use this account without a password. The password is stored as an LSA secret, which administrators of this computer can read.
+german.AutoLogonInfo=Für einen PC am Fernseher. Wer ihn einschalten kann, nutzt dieses Konto dann ohne Kennwort. Das Kennwort wird als LSA-Secret gespeichert, das Administratoren dieses PCs auslesen können.
+english.AutoLogonOption=Set up automatic sign-in
+german.AutoLogonOption=Automatische Anmeldung einrichten
+english.AutoLogonExisting=Automatic sign-in is already on for "%1". Leave the box unchecked to keep it as it is.
+german.AutoLogonExisting=Die automatische Anmeldung ist bereits für "%1" aktiv. Ohne Haken bleibt sie unverändert.
+english.AutoLogonAccountTitle=Account for the automatic sign-in
+german.AutoLogonAccountTitle=Konto für die automatische Anmeldung
+english.AutoLogonAccountDescription=Which account should Windows sign in with?
+german.AutoLogonAccountDescription=Mit welchem Konto soll sich Windows anmelden?
+english.AutoLogonAccountHint=Local account: the user name. Domain: DOMAIN\name. Microsoft account: the email address. Enter the account password, not the PIN.
+german.AutoLogonAccountHint=Lokales Konto: der Benutzername. Domäne: DOMÄNE\Name. Microsoft-Konto: die E-Mail-Adresse. Bitte das Kennwort des Kontos eingeben, nicht die PIN.
+english.AutoLogonUser=User name:
+german.AutoLogonUser=Benutzername:
+english.AutoLogonPassword=Password:
+german.AutoLogonPassword=Kennwort:
+english.AutoLogonMissing=Enter a user name and a password. An account without a password cannot be used here.
+german.AutoLogonMissing=Bitte Benutzername und Kennwort eingeben. Ein Konto ohne Kennwort kann hier nicht verwendet werden.
+english.AutoLogonRejected=Windows did not accept this user name and password:%n%n%1 (error %2)
+german.AutoLogonRejected=Windows hat Benutzername und Kennwort nicht angenommen:%n%n%1 (Fehler %2)
+english.AutoLogonWarning=The automatic sign-in could not be set up (exit code %1).%n%nQouchPotato is installed. You can set up the sign-in later, for example with Sysinternals Autologon.
+german.AutoLogonWarning=Die automatische Anmeldung konnte nicht eingerichtet werden (Exit-Code %1).%n%nQouchPotato ist installiert. Die Anmeldung lässt sich später einrichten, z. B. mit Sysinternals Autologon.
 
 [Tasks]
 ; Setup remembers the choice for upgrades (incl. silent self-updates); installs from before get the defaults.
@@ -127,6 +157,7 @@ Source: "{#SourceDir}\node_modules\*"; DestDir: "{app}\node_modules"; Flags: ign
 Source: "{#SourceDir}\config\*"; DestDir: "{app}\config"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\deploy\*"; DestDir: "{app}\deploy"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#SourceDir}\scripts\qp-tasks.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "{#SourceDir}\scripts\qp-autologon.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -162,6 +193,9 @@ const
   SidInteractive = '*S-1-5-4';
   ErrorServiceDoesNotExist = 1060;
   ErrorServiceAlreadyRunning = 1056;
+  WinlogonKey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon';
+  LogonInteractive = 2;
+  LogonProviderDefault = 0;
 
 type
   TQpSystemTime = record
@@ -180,9 +214,28 @@ var
   TaskRegistered: Boolean;
   { True once the installation step started, i.e. the app directory constant is final and may be expanded. }
   AppDirKnown: Boolean;
+  { AutoLogon pages: nil unless this is an interactive system-mode setup. }
+  AutoLogonPage: TInputOptionWizardPage;
+  AutoLogonAccountPage: TInputQueryWizardPage;
+  AutoLogonUser, AutoLogonDomain: String;
 
 procedure GetSystemTime(var lpSystemTime: TQpSystemTime);
   external 'GetSystemTime@kernel32.dll stdcall';
+
+function LogonUserInDomain(lpszUsername, lpszDomain, lpszPassword: String; dwLogonType, dwLogonProvider: DWORD;
+  var phToken: THandle): BOOL;
+  external 'LogonUserW@advapi32.dll stdcall';
+{ The same function with a NULL domain (user@domain names); Setup is a 32-bit process, so Cardinal fits a pointer. }
+function LogonUserByUpn(lpszUsername: String; lpszDomain: Cardinal; lpszPassword: String;
+  dwLogonType, dwLogonProvider: DWORD; var phToken: THandle): BOOL;
+  external 'LogonUserW@advapi32.dll stdcall';
+function CloseLogonToken(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+function SetProcessEnv(lpName, lpValue: String): BOOL;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+{ lpValue = 0 (NULL) deletes the variable. }
+function DeleteProcessEnv(lpName: String; lpValue: Cardinal): BOOL;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
 { ---------------------------------------------------------------------------------------------------------------- }
 { Helpers                                                                                                          }
@@ -586,6 +639,130 @@ begin
 end;
 
 { ---------------------------------------------------------------------------------------------------------------- }
+{ Automatic sign-in (AutoLogon)                                                                                    }
+{ ---------------------------------------------------------------------------------------------------------------- }
+
+{ The account at the screen, which may differ from the administrator who elevated Setup. }
+function DefaultAutoLogonAccount(): String;
+var
+  Prefix: String;
+begin
+  if not RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI',
+    'LastLoggedOnSAMUser', Result) then
+    Result := GetUserNameString();
+  { Local accounts are shown without the ".\" or computer name prefix. }
+  Prefix := Copy(Result, 1, Pos('\', Result));
+  if (Prefix = '.\') or (CompareText(Prefix, GetComputerNameString() + '\') = 0) then
+    Delete(Result, 1, Length(Prefix));
+end;
+
+procedure CreateAutoLogonPages();
+var
+  Enabled, Current, Info: String;
+begin
+  Info := CustomMessage('AutoLogonInfo');
+  if RegQueryStringValue(HKEY_LOCAL_MACHINE, WinlogonKey, 'AutoAdminLogon', Enabled) and (Enabled = '1') then
+  begin
+    if not RegQueryStringValue(HKEY_LOCAL_MACHINE, WinlogonKey, 'DefaultUserName', Current) then
+      Current := '?';
+    Info := Info + #13#10#13#10 + FmtMessage(CustomMessage('AutoLogonExisting'), [Current]);
+  end;
+  AutoLogonPage := CreateInputOptionPage(wpSelectTasks, CustomMessage('AutoLogonTitle'),
+    CustomMessage('AutoLogonDescription'), Info, False, False);
+  AutoLogonPage.Add(CustomMessage('AutoLogonOption'));
+  AutoLogonPage.Values[0] := False;
+
+  AutoLogonAccountPage := CreateInputQueryPage(AutoLogonPage.ID, CustomMessage('AutoLogonAccountTitle'),
+    CustomMessage('AutoLogonAccountDescription'), CustomMessage('AutoLogonAccountHint'));
+  AutoLogonAccountPage.Add(CustomMessage('AutoLogonUser'), False);
+  AutoLogonAccountPage.Add(CustomMessage('AutoLogonPassword'), True);
+  AutoLogonAccountPage.Values[0] := DefaultAutoLogonAccount();
+end;
+
+{ Signs in once with the entered data, so that a typo is not stored. Sets AutoLogonUser / AutoLogonDomain. }
+function ValidateAutoLogonAccount(): Boolean;
+var
+  Account, Password: String;
+  Separator, ErrorCode: Integer;
+  Token: THandle;
+begin
+  Result := False;
+  Account := Trim(AutoLogonAccountPage.Values[0]);
+  Password := AutoLogonAccountPage.Values[1];
+  if (Account = '') or (Password = '') then
+  begin
+    SuppressibleMsgBox(CustomMessage('AutoLogonMissing'), mbError, MB_OK, IDOK);
+    Exit;
+  end;
+  AutoLogonUser := Account;
+  AutoLogonDomain := GetComputerNameString();
+  Separator := Pos('\', Account);
+  if Separator > 0 then
+  begin
+    AutoLogonUser := Copy(Account, Separator + 1, Length(Account) - Separator);
+    if (Separator > 1) and (Copy(Account, 1, Separator - 1) <> '.') then
+      AutoLogonDomain := Copy(Account, 1, Separator - 1);
+  end
+  else if Pos('@', Account) > 0 then
+    AutoLogonDomain := 'MicrosoftAccount';
+  Result := LogonUserInDomain(AutoLogonUser, AutoLogonDomain, Password, LogonInteractive, LogonProviderDefault, Token);
+  ErrorCode := DLLGetLastError();
+  { Not a Microsoft account: a domain user principal name (user@domain). }
+  if not Result and (Separator = 0) and (Pos('@', Account) > 0) then
+  begin
+    AutoLogonDomain := '';
+    Result := LogonUserByUpn(AutoLogonUser, 0, Password, LogonInteractive, LogonProviderDefault, Token);
+    ErrorCode := DLLGetLastError();
+  end;
+  if Result then
+    CloseLogonToken(Token)
+  else
+  begin
+    Log(Format('AutoLogon: the entered account was rejected (error %d)', [ErrorCode]));
+    SuppressibleMsgBox(FmtMessage(CustomMessage('AutoLogonRejected'), [SysErrorMessage(ErrorCode),
+      IntToStr(ErrorCode)]), mbError, MB_OK, IDOK);
+  end;
+end;
+
+{ True only if the user ticked the box in an interactive system-mode setup. }
+function AutoLogonRequested(): Boolean;
+begin
+  Result := False;
+  if WizardSilent or not IsAdminInstallMode then
+    Exit;
+  if AutoLogonPage <> nil then
+    Result := AutoLogonPage.Values[0];
+end;
+
+{ The password goes to the script in the environment: never on a command line, in the log or in a file. }
+procedure ConfigureAutoLogon();
+var
+  Code: Integer;
+begin
+  if not AutoLogonRequested() then
+    Exit;
+  Code := -1;
+  SetProcessEnv('QP_AUTOLOGON_USER', AutoLogonUser);
+  SetProcessEnv('QP_AUTOLOGON_DOMAIN', AutoLogonDomain);
+  SetProcessEnv('QP_AUTOLOGON_PASSWORD', AutoLogonAccountPage.Values[1]);
+  try
+    RunHidden(SysExe('WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+      ExpandConstant('{app}\scripts\qp-autologon.ps1') + '"', Code);
+  finally
+    DeleteProcessEnv('QP_AUTOLOGON_PASSWORD', 0);
+    DeleteProcessEnv('QP_AUTOLOGON_USER', 0);
+    DeleteProcessEnv('QP_AUTOLOGON_DOMAIN', 0);
+    AutoLogonAccountPage.Values[1] := '';
+  end;
+  if Code <> 0 then
+  begin
+    Log(Format('WARNING: automatic sign-in was not set up (exit code %d)', [Code]));
+    SuppressibleMsgBox(FmtMessage(CustomMessage('AutoLogonWarning'), [IntToStr(Code)]), mbInformation, MB_OK, IDOK);
+  end;
+end;
+
+{ ---------------------------------------------------------------------------------------------------------------- }
 { Event functions                                                                                                  }
 { ---------------------------------------------------------------------------------------------------------------- }
 
@@ -611,6 +788,28 @@ begin
     SuppressibleMsgBox(CustomMessage('SystemInstallExists'), mbCriticalError, MB_OK, IDOK);
     Result := False;
   end;
+end;
+
+procedure InitializeWizard();
+begin
+  if IsAdminInstallMode and not WizardSilent then
+    CreateAutoLogonPages();
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if AutoLogonAccountPage <> nil then
+    if PageID = AutoLogonAccountPage.ID then
+      Result := not AutoLogonPage.Values[0];
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if AutoLogonAccountPage <> nil then
+    if CurPageID = AutoLogonAccountPage.ID then
+      Result := ValidateAutoLogonAccount();
 end;
 
 { Upgrade: end the running daemon/updater tasks and stop the broker so files can be replaced. }
@@ -646,6 +845,7 @@ begin
     end;
     RegisterTasks();
     CopyLastGoodInstaller();
+    ConfigureAutoLogon();
   end;
 end;
 

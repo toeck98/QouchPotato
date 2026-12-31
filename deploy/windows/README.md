@@ -4,6 +4,10 @@
 (Windows PowerShell 5.1 oder PowerShell 7+, **als Administrator**; `-WhatIf` geht auch ohne Admin).
 Das Skript ist idempotent und kann gefahrlos mehrfach ausgeführt werden.
 
+Wer mit dem Installer „Für alle Benutzer“ installiert, kann die automatische Anmeldung auch dort einrichten (LSA-Secret
+ohne Sysinternals-Tool, siehe [Installieren](../../docs/user/install.md)). Dann hier `-SkipAutoLogon` angeben, damit das
+Skript die Einstellung nicht anfasst.
+
 ## Aufrufbeispiele
 
 ```powershell
