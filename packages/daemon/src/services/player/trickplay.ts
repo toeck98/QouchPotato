@@ -123,8 +123,9 @@ export interface TrickplayLoaderOptions {
 export class TrickplayLoader implements SeekPreviewSource {
   private readonly abort = new AbortController();
   private readonly sheets = new Map<number, Promise<string>>();
+  private readonly decodedSheets = new Map<number, Promise<string>>();
   private readonly failed = new Set<number>();
-  /** Cut out pictures by file name, oldest first. */
+  /** Cut out frame metadata by key, oldest first. */
   private readonly frames = new Map<string, PreviewFrame>();
   private readonly pending = new Set<Promise<unknown>>();
   private dir: Promise<string> | null = null;
@@ -181,44 +182,74 @@ export class TrickplayLoader implements SeekPreviewSource {
   }
 
   private async cut(positionSec: number, size: PreviewSize): Promise<PreviewFrame> {
-    const { info, tools } = this.options;
-    const { signal } = this.abort;
+    const { info } = this.options;
     const thumbnail = thumbnailAt(info, positionSec);
     this.center = thumbnail.tileIndex;
-    const name = `${thumbnail.index}-${size.width}x${size.height}.bgra`;
-    const cached = this.frames.get(name);
+    const key = `${thumbnail.tileIndex}-${thumbnail.index}-${size.width}x${size.height}`;
+    const cached = this.frames.get(key);
     if (cached) return cached;
 
-    const sheet = await this.sheet(thumbnail.tileIndex);
+    const sheetFile = await this.sheetBgra(thumbnail.tileIndex);
+    const sheetWidth = info.width * info.tileWidth;
+    const stride = sheetWidth * 4;
+    const offset = (thumbnail.y * sheetWidth + thumbnail.x) * 4;
+    const frame: PreviewFrame = {
+      file: sheetFile,
+      width: info.width,
+      height: info.height,
+      offset,
+      stride,
+      displayWidth: size.width,
+      displayHeight: size.height,
+    };
+    this.frames.set(key, frame);
+    while (this.frames.size > MAX_CACHED_FRAMES) {
+      const oldest = this.frames.keys().next().value;
+      if (oldest === undefined) break;
+      this.frames.delete(oldest);
+    }
+    return frame;
+  }
+
+  /**
+   * Decodes a downloaded JPEG sheet once into a raw BGRA spritesheet (ADR-16 update).
+   * mpv's `overlay-add` then reads each tile directly via `offset` and `stride` with zero extra ffmpeg calls.
+   */
+  private sheetBgra(index: number): Promise<string> {
+    let decoded = this.decodedSheets.get(index);
+    if (!decoded) {
+      decoded = this.track(this.decodeSheet(index));
+      this.decodedSheets.set(index, decoded);
+      decoded.catch(() => this.decodedSheets.delete(index));
+    }
+    return decoded;
+  }
+
+  private async decodeSheet(index: number): Promise<string> {
+    const { info, tools } = this.options;
+    const { signal } = this.abort;
+    const sheetJpg = await this.sheet(index);
     const dir = await this.directory();
-    const file = path.join(dir, name);
-    const filter = [
-      `crop=${info.width}:${info.height}:${thumbnail.x}:${thumbnail.y}:exact=1`,
-      `scale=${size.width}:${size.height}`,
-      "format=bgra",
-    ].join(",");
+    const file = path.join(dir, `sheet-${index}.bgra`);
+    const sheetWidth = info.width * info.tileWidth;
+    const sheetHeight = info.height * info.tileHeight;
+    const filter = `scale=${sheetWidth}:${sheetHeight},format=bgra`;
     const { code } = await tools.run(
       "ffmpeg",
       [
         ...["-hide_banner", "-nostdin", "-nostats", "-y", "-v", "error"],
         // The file comes from the server: read it as a JPEG and nothing else.
-        ...["-protocol_whitelist", "file", "-f", "mjpeg", "-i", sheet],
+        ...["-protocol_whitelist", "file", "-f", "mjpeg", "-i", sheetJpg],
         ...["-vf", filter, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgra", file],
       ],
       { timeoutMs: FFMPEG_TIMEOUT_MS, signal, cwd: dir },
     );
     if (code !== 0) throw new Error(`ffmpeg ended with code ${code}`);
-    // mpv reads exactly that many bytes; a short file must not reach it.
-    if ((await stat(file)).size !== size.width * size.height * 4) throw new Error("ffmpeg wrote an incomplete picture");
-
-    const frame = { file, ...size };
-    this.frames.set(name, frame);
-    for (const [old, { file: oldFile }] of this.frames) {
-      if (this.frames.size <= MAX_CACHED_FRAMES) break;
-      this.frames.delete(old);
-      await rm(oldFile, { force: true }).catch(() => undefined);
-    }
-    return frame;
+    const expected = sheetWidth * sheetHeight * 4;
+    if ((await stat(file)).size !== expected) throw new Error("ffmpeg wrote an incomplete trickplay sheet");
+    // The JPEG is no longer needed once decoded.
+    await rm(sheetJpg, { force: true }).catch(() => undefined);
+    return file;
   }
 
   private sheet(index: number): Promise<string> {

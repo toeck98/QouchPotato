@@ -72,6 +72,11 @@ export interface JellyfinMediaStream {
   IsTextSubtitleStream?: boolean;
 }
 
+export interface JellyfinChapter {
+  Name?: string;
+  StartPositionTicks?: number;
+}
+
 export interface JellyfinItem {
   Id: string;
   Name?: string;
@@ -91,6 +96,7 @@ export interface JellyfinItem {
   MediaStreams?: JellyfinMediaStream[];
   /** The default indices follow the language preferences of the user who asked. */
   MediaSources?: { Id?: string; DefaultAudioStreamIndex?: number; DefaultSubtitleStreamIndex?: number }[];
+  Chapters?: JellyfinChapter[];
   ImageTags?: Record<string, string>;
   BackdropImageTags?: string[];
   ImageBlurHashes?: Record<string, Record<string, string>>;
@@ -134,7 +140,7 @@ export interface JellyfinClientOptions {
 interface RequestOptions {
   deviceId: string;
   token?: string;
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "DELETE";
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
 }
@@ -191,7 +197,7 @@ export interface JellyfinPlaybackReport {
   PositionTicks: number;
   IsPaused?: boolean;
   CanSeek?: boolean;
-  PlayMethod?: "DirectPlay";
+  PlayMethod?: "DirectPlay" | "Transcode";
 }
 
 export type JellyfinPlaybackEvent = "start" | "progress" | "stopped";
@@ -521,8 +527,41 @@ export class JellyfinClient {
 
   /** `null` if the item does not exist or the user may not see it. */
   getItemDetail(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
-    const fields = "Overview,Genres,MediaStreams,MediaSources,People,ImageBlurHashes,Trickplay";
+    const fields = "Overview,Genres,MediaStreams,MediaSources,People,ImageBlurHashes,Trickplay,Chapters";
     return this.getItem(itemId, userId, token, deviceId, fields);
+  }
+
+  /** HLS transcode URL (auth token travels in the `Authorization` header only, never in the query string). */
+  transcodeStreamUrl(
+    itemId: string,
+    mediaSourceId: string,
+    playSessionId: string,
+    deviceId: string,
+    profile: { maxStreamingBitrate: number; maxHeight: number; videoCodec?: string; audioCodec?: string },
+  ): string {
+    const url = new URL(`${this.baseUrl()}/Videos/${enc(itemId)}/master.m3u8`);
+    url.searchParams.set("mediaSourceId", mediaSourceId);
+    url.searchParams.set("playSessionId", playSessionId);
+    url.searchParams.set("deviceId", deviceId);
+    url.searchParams.set("videoCodec", profile.videoCodec ?? "h264");
+    url.searchParams.set("audioCodec", profile.audioCodec ?? "aac");
+    url.searchParams.set("maxStreamingBitrate", String(profile.maxStreamingBitrate));
+    url.searchParams.set("videoBitRate", String(profile.maxStreamingBitrate));
+    url.searchParams.set("maxHeight", String(profile.maxHeight));
+    url.searchParams.set("audioBitRate", "256000");
+    url.searchParams.set("segmentContainer", "ts");
+    url.searchParams.set("minSegments", "1");
+    return url.toString();
+  }
+
+  /** Tells Jellyfin to stop an active transcode session when playback stops or switches quality. */
+  async deleteActiveEncodings(playSessionId: string, deviceId: string, token: string): Promise<void> {
+    await this.request("/Videos/ActiveEncodings", {
+      deviceId,
+      token,
+      method: "DELETE",
+      query: { deviceId, playSessionId },
+    });
   }
 
   /** What is needed to find the trailers of an item. */

@@ -665,6 +665,14 @@
           "default": false,
           "type": "boolean"
         },
+        "player": {
+          "default": "embed",
+          "enum": [
+            "embed",
+            "mpv"
+          ],
+          "type": "string"
+        },
         "user_id": {
           "default": "",
           "pattern": "^\\d{0,20}$",
@@ -695,7 +703,8 @@
         "user_id",
         "user_login",
         "user_name",
-        "chat"
+        "chat",
+        "player"
       ],
       "type": "object"
     },

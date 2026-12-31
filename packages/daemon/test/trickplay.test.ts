@@ -104,18 +104,26 @@ describe("TrickplayLoader", () => {
     });
     // 3500 s is picture 350: sheet 3.
     expect(await trickplay.start(3500)).toBe(true);
-    await waitFor(() => files().filter((f) => f.endsWith(".jpg")).length === 8);
+    await waitFor(() => loaded.length === 8);
     expect(loaded).toEqual([3, 4, 2, 5, 1, 6, 0, 7]);
 
     const frame = await trickplay.frame(1234, size);
-    expect(frame).toMatchObject(size);
+    expect(frame).toMatchObject({
+      width: info.width,
+      height: info.height,
+      stride: info.width * info.tileWidth * 4,
+      offset: (360 * (info.width * info.tileWidth) + 960) * 4,
+      displayWidth: size.width,
+      displayHeight: size.height,
+    });
     const { args, options } = tools.runs.at(-1)!;
-    expect(args).toContain("crop=320:180:960:360:exact=1,scale=640:360,format=bgra");
+    expect(args).toContain("scale=3200:1800,format=bgra");
     expect(args[args.indexOf("-i") + 1]).toMatch(/sheet-1\.jpg$/);
     expect(options.signal.aborted).toBe(false);
-    // The same picture is cut only once.
+    // Subsequent tiles in the same sheet reuse the decoded BGRA sheet without running ffmpeg again.
     const runs = tools.runs.length;
     expect(await trickplay.frame(1235, size)).toEqual(frame);
+    expect(await trickplay.frame(1245, size)).toMatchObject({ width: info.width, height: info.height });
     expect(tools.runs).toHaveLength(runs);
 
     await trickplay.finish();
@@ -125,11 +133,13 @@ describe("TrickplayLoader", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  it("keeps a limited number of pictures", async () => {
-    const trickplay = loader({});
+  it("decodes each sheet once into a single BGRA file", async () => {
+    const tools = new FakeFfmpeg();
+    const trickplay = loader({ tools });
     await trickplay.start(0);
     for (let i = 1; i <= 60; i++) await trickplay.frame(i * 10, size);
-    expect(files().filter((f) => f.endsWith(".bgra"))).toHaveLength(40);
+    expect(files().filter((f) => f.endsWith(".bgra"))).toHaveLength(1);
+    expect(tools.runs).toHaveLength(1);
     await trickplay.finish();
   });
 

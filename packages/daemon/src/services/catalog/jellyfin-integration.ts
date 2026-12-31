@@ -94,9 +94,33 @@ export function createJellyfinIntegration(options: JellyfinIntegrationOptions): 
     ...(options.onToken ? { onToken: options.onToken } : {}),
     ...(log ? { log } : {}),
   });
+  const defaultNextEpisode = async (finished: { itemId: string; seriesId: string | null; accountId: string }) => {
+    if (!finished.seriesId) return null;
+    const owner = (await accounts.credentials()).find((c) => c.account.id === finished.accountId);
+    if (!owner) return null;
+    const episodes = await client.getEpisodesFrom(
+      owner.account.user_id,
+      owner.token,
+      owner.deviceId,
+      finished.seriesId,
+      finished.itemId,
+      2,
+    );
+    const next = episodes.find((e) => e.Id !== finished.itemId);
+    if (!next) return null;
+    return {
+      accountId: finished.accountId,
+      deviceId: owner.deviceId,
+      itemId: next.Id,
+      resume: false,
+      positionTicks: 0,
+    };
+  };
+
   const player = options.player
     ? new QpJellyfinPlayer({
         ...options.player,
+        nextEpisode: options.player.nextEpisode ?? defaultNextEpisode,
         accounts,
         client,
         signer: options.signer,

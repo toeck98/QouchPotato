@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import {
+  formatHudTime,
+  HUD_CONTROLS,
+  PlayerHud,
+  trickplayFanLayout,
+  type HudSnapshot,
+} from "../src/services/player/player-hud.js";
+
+function snapshot(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
+  return {
+    title: "Der Weg des Wassers",
+    seriesTitle: "Severance",
+    episodeBadge: "S02 E04",
+    positionSec: 100,
+    durationSec: 2970,
+    bufferSec: 400,
+    paused: false,
+    speed: 1,
+    subtitleDelayMs: 0,
+    aspect: "original",
+    accent: "jellyfin",
+    statsVisible: false,
+    qualityId: "direct",
+    tracks: [
+      {
+        id: 1,
+        kind: "audio",
+        title: "Deutsch",
+        lang: "de",
+        codec: "eac3",
+        channels: 6,
+        selected: true,
+        default: true,
+        forced: false,
+        external: false,
+      },
+      {
+        id: 1,
+        kind: "sub",
+        title: "Deutsch (SRT)",
+        lang: "de",
+        codec: "srt",
+        channels: null,
+        selected: true,
+        default: false,
+        forced: false,
+        external: true,
+      },
+    ],
+    chapters: [
+      { title: "Intro", startSec: 0 },
+      { title: "Kapitel 1", startSec: 45 },
+      { title: "Abspann", startSec: 2680 },
+    ],
+    intro: null,
+    outro: null,
+    hasNextEpisode: true,
+    nextEpisodeTitle: "S02 E05 · Trojan's Horse",
+    nowMs: new Date("2026-12-30T21:15:00Z").getTime(),
+    ...overrides,
+  };
+}
+
+describe("PlayerHud state machine", () => {
+  it("opens SeekPreview on left/right when HUD is hidden (decision 1)", () => {
+    const hud = new PlayerHud();
+    expect(hud.visible).toBe(false);
+    expect(hud.handleKey("left", snapshot())).toEqual({ type: "open_preview", direction: "back" });
+    expect(hud.handleKey("right", snapshot())).toEqual({ type: "open_preview", direction: "forward" });
+    expect(hud.visible).toBe(false);
+  });
+
+  it("handles intro skip pill when OK is pressed inside the intro", () => {
+    const hud = new PlayerHud();
+    const snap = snapshot({ positionSec: 20, intro: { startSec: 10, endSec: 45 } });
+    expect(hud.contextPill(snap)).toEqual({ kind: "intro", label: "Intro überspringen" });
+    expect(hud.handleKey("ok", snap)).toEqual({ type: "skip_intro" });
+  });
+
+  it("exits hierarchically on back: panel -> carousel -> cancel next / hide HUD -> quit", () => {
+    const hud = new PlayerHud();
+    const snap = snapshot();
+    expect(hud.handleKey("back", snap)).toEqual({ type: "quit" });
+
+    hud.show("controls");
+    hud.carouselOpen = true;
+    hud.panelOpen = "settings";
+    hud.focusZone = "panel";
+
+    expect(hud.handleKey("back", snap)).toEqual({ type: "none" });
+    expect(hud.panelOpen).toBeNull();
+    expect(hud.carouselOpen).toBe(true);
+
+    expect(hud.handleKey("back", snap)).toEqual({ type: "none" });
+    expect(hud.carouselOpen).toBe(false);
+    expect(hud.visible).toBe(true);
+
+    expect(hud.handleKey("back", snap)).toEqual({ type: "none" });
+    expect(hud.visible).toBe(false);
+
+    expect(hud.handleKey("back", snap)).toEqual({ type: "quit" });
+  });
+
+  it("supports cancelling next-episode countdown in the outro", () => {
+    const hud = new PlayerHud();
+    const snap = snapshot({ positionSec: 2940, outro: { startSec: 2925, endSec: 2970 } });
+    hud.show("controls");
+    expect(hud.contextPill(snap)?.kind).toBe("next");
+    expect(hud.handleKey("back", snap)).toEqual({ type: "cancel_next_countdown" });
+    expect(hud.nextCancelled).toBe(true);
+    expect(hud.contextPill(snap)).toBeNull();
+  });
+
+  it("adjusts subtitle sync offset in 50 ms steps", () => {
+    const hud = new PlayerHud();
+    const snap = snapshot({ subtitleDelayMs: 100 });
+    hud.show("controls");
+    hud.controlIndex = HUD_CONTROLS.findIndex((c) => c.id === "subtitles");
+    hud.handleKey("ok", snap);
+    expect(hud.panelOpen).toBe("subtitles");
+    // Move to the last entry (Timing anpassen / Sync).
+    const items = hud.panelItems(snap);
+    hud.panelIndex = items.length - 1;
+    expect(hud.handleKey("right", snap)).toEqual({ type: "set_subtitle_delay", delayMs: 150 });
+    expect(hud.handleKey("left", snap)).toEqual({ type: "set_subtitle_delay", delayMs: 50 });
+  });
+
+  it("cycles quality, speed, aspect, accent and stats in settings panel", () => {
+    const hud = new PlayerHud();
+    const snap = snapshot();
+    hud.show("panel");
+    hud.panelOpen = "settings";
+
+    hud.panelIndex = 0;
+    expect(hud.handleKey("ok", snap)).toEqual({ type: "set_quality", qualityId: "4k_40" });
+    hud.panelIndex = 1;
+    expect(hud.handleKey("ok", snap)).toEqual({ type: "set_speed", speed: 1.25 });
+    hud.panelIndex = 2;
+    expect(hud.handleKey("ok", snap)).toEqual({ type: "set_aspect", aspect: "zoom" });
+    hud.panelIndex = 3;
+    expect(hud.handleKey("ok", snap)).toEqual({ type: "set_accent", accent: "youtube" });
+    hud.panelIndex = 4;
+    expect(hud.handleKey("ok", snap)).toEqual({ type: "toggle_stats" });
+  });
+
+  it("raises subtitle position when chapter carousel is open", () => {
+    const hud = new PlayerHud();
+    expect(hud.subtitlePosPct()).toBe(90);
+    hud.show("carousel");
+    hud.carouselOpen = true;
+    expect(hud.subtitlePosPct()).toBe(68);
+  });
+});
+
+describe("PlayerHud rendering and trickplay fan", () => {
+  it("renders title, episode badge, chapter label, and OLED-safe colors scaled to 4K", () => {
+    const hud = new PlayerHud();
+    hud.show("controls");
+    const out = hud.render({ width: 3840, height: 2160 }, snapshot());
+    expect(out).toContain("Severance [S02 E04]");
+    expect(out).toContain("Der Weg des Wassers");
+    expect(out).toContain("Kapitel 1");
+    expect(out).toContain("&HD8D8D8&");
+    expect(out).toContain("&HDCA400&");
+  });
+
+  it("formats times cleanly", () => {
+    expect(formatHudTime(14)).toBe("00:14");
+    expect(formatHudTime(3725)).toBe("1:02:05");
+  });
+
+  it("clamps a 5-card trickplay fan inside the screen edges", () => {
+    const screen = { width: 1920, height: 1080 };
+    const startFan = trickplayFanLayout(screen, 16 / 9, 0, 2970, 10);
+    expect(startFan.every((s) => s.x >= 0 && s.x + s.width <= screen.width)).toBe(true);
+    const midFan = trickplayFanLayout(screen, 16 / 9, 1000, 2970, 10);
+    expect(midFan).toHaveLength(5);
+    expect(midFan.find((s) => s.offset === 0)?.brightness).toBe(1);
+    expect(midFan.find((s) => s.offset === -2)?.brightness).toBe(0.45);
+  });
+});

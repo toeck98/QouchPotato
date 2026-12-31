@@ -287,7 +287,15 @@ Der Launcher zeigt unter „Start“ und „Live“, welche Kanäle deines Twitc
 2. _Anmelden:_ In der PWA unter „Mediathek → Konten“ oder am TV unter „Einstellungen → Twitch“ die Client-ID eintragen
    und den angezeigten Code bei Twitch bestätigen.
 
-Streams laufen im offiziellen Twitch-Player in einem eigenen Fenster, mit Werbung wie auf twitch.tv:
+Unter „Einstellungen → Twitch → Player“ stehen zwei Player zur Wahl:
+
+- **Embed** (Standard): der offizielle Twitch-Player in einem eigenen Fenster, mit Chat und mit Werbung wie auf
+  twitch.tv.
+- **mpv (ohne Maus):** der eingebaute Player, die Stream-Adresse kommt von `yt-dlp` (dasselbe wie bei den Trailern,
+  es wird bei Bedarf geladen). Keine Dialoge, die eine Maus brauchen, aber auch kein Chat: ◀ / ▶ tun nichts, und nach
+  dem Ende eines Streams geht es zurück zum Launcher.
+
+Die Tasten im Embed (in mpv dieselben, ohne Chat):
 
 | Taste                        | Aktion                                        |
 | ---------------------------- | --------------------------------------------- |
