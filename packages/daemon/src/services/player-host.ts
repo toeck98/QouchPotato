@@ -16,6 +16,18 @@ import type { ActivityTracker } from "./activity-tracker.js";
 import { ChildProcessRunner, type ManagedProcess, type ProcessRunner } from "./app-manager.js";
 import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "./media-bridge.js";
 import type { MpvProvider } from "./mpv-provider.js";
+import {
+  HUD_AUTO_HIDE_MS,
+  HUD_FEEDBACK_MS,
+  type HudAccent,
+  type HudAction,
+  type HudAspect,
+  type HudChapter,
+  type HudKey,
+  type HudSegment,
+  type HudSnapshot,
+  PlayerHud,
+} from "./player/player-hud.js";
 import { SEEK_MESSAGE, SEEK_SECTION, SeekPreview, type SeekPreviewSource } from "./player/seek-preview.js";
 import { TrackMenu } from "./track-menu.js";
 import { pickTvAudioEndpoint, TV_NAME } from "./tv-audio-output.js";
@@ -198,6 +210,7 @@ export function buildMpvArgs(
   const windows = options.platform === "win32";
   return [
     "--fs",
+    "--osc=no",
     "--idle=yes",
     "--keep-open=no",
     "--no-terminal",
@@ -270,6 +283,18 @@ export interface PlayRequest {
   tracks?: { audio?: number; subtitle?: number | "no" };
   /** Subtitle files next to the stream; added once mpv has loaded it (same headers as the stream). */
   externalSubtitles?: readonly { url: string; title: string | null; lang: string | null; select?: boolean }[];
+  /** Enables the 10-foot ASS HUD overlay inside mpv (Option C). */
+  hud?: boolean;
+  episodeBadge?: string | null;
+  chapters?: readonly HudChapter[];
+  intro?: HudSegment | null;
+  outro?: HudSegment | null;
+  hasNextEpisode?: boolean;
+  nextEpisodeTitle?: string | null;
+  qualityId?: string;
+  onSkipIntro?: () => void;
+  onEpisodeStep?: (delta: 1 | -1) => void;
+  onQualityChange?: (qualityId: string, positionSec: number) => void;
   listener?: PlayerListener;
 }
 
@@ -332,6 +357,21 @@ interface Session {
   menuTimer: unknown;
   /** Set once there are pictures to show while seeking. */
   preview: SeekPreview | null;
+  /** 10-foot ASS HUD (enabled when `request.hud === true`). */
+  hud: PlayerHud | null;
+  hudTimer: unknown;
+  hudFeedbackTimer: unknown;
+  hudScreen: { width: number; height: number };
+  hudAccent: HudAccent;
+  hudAspect: HudAspect;
+  hudStats: boolean;
+  bufferSec: number;
+  speed: number;
+  subtitleDelayMs: number;
+  intro: HudSegment | null;
+  outro: HudSegment | null;
+  chapters: HudChapter[];
+  qualityId: string;
   /** The file is loaded, and the viewer was told about the track menu. */
   loaded: boolean;
   hinted: boolean;
@@ -348,11 +388,30 @@ const OBSERVED = [
   "eof-reached",
   "media-title",
   "vid",
+  "demuxer-cache-duration",
+  "speed",
+  "sub-delay",
 ] as const;
 const SOCKET_FILE = /^mpv-[0-9a-f]+\.sock$/;
 const MAX_RECONNECTS = 3;
 const MENU_MESSAGE = "qp-tracks";
 const MENU_SECTION = "qp-tracks";
+const HUD_MESSAGE = "qp-hud";
+const HUD_SECTION = "qp-hud";
+const HUD_OSD_ID = 2;
+const HUD_BINDINGS = [
+  ["UP", "up"],
+  ["DOWN", "down"],
+  ["LEFT", "left"],
+  ["RIGHT", "right"],
+  ["ENTER", "ok"],
+  ["SPACE", "play_pause"],
+  ["ESC", "back"],
+  ["BS", "back"],
+  ["GO_BACK", "back"],
+]
+  .map(([key, action]) => `${key} script-message ${HUD_MESSAGE} ${action}\n`)
+  .join("");
 const MENU_TIMEOUT_MS = 20_000;
 /** Keys while the track menu is open; disabling the section gives them back to mpv. */
 const MENU_BINDINGS = [
@@ -601,6 +660,25 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     return true;
   }
 
+  /** Updates live metadata (segments, chapters) displayed by the 10-foot HUD. */
+  updateHudMetadata(
+    request: PlayRequest,
+    patch: {
+      intro?: HudSegment | null;
+      outro?: HudSegment | null;
+      chapters?: readonly HudChapter[];
+      hasNextEpisode?: boolean;
+    },
+  ): void {
+    const s = this.current();
+    if (!s || s.request !== request || !s.hud) return;
+    if (patch.intro !== undefined) s.intro = patch.intro;
+    if (patch.outro !== undefined) s.outro = patch.outro;
+    if (patch.chapters !== undefined) s.chapters = [...patch.chapters];
+    if (patch.hasNextEpisode !== undefined) s.request.hasNextEpisode = patch.hasNextEpisode;
+    void this.renderHud(s);
+  }
+
   // ---- internals -------------------------------------------------------------
 
   private current(): Session | null {
@@ -694,6 +772,20 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       menu: new TrackMenu(),
       menuTimer: null,
       preview: null,
+      hud: request.hud ? new PlayerHud() : null,
+      hudTimer: null,
+      hudFeedbackTimer: null,
+      hudScreen: { width: 1920, height: 1080 },
+      hudAccent: "jellyfin",
+      hudAspect: "original",
+      hudStats: false,
+      bufferSec: 0,
+      speed: 1.0,
+      subtitleDelayMs: 0,
+      intro: request.intro ?? null,
+      outro: request.outro ?? null,
+      chapters: request.chapters ? [...request.chapters] : [],
+      qualityId: request.qualityId ?? "direct",
       loaded: false,
       hinted: false,
       reconnects: 0,
@@ -769,16 +861,23 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     }
     if (request.startSec) await client.command(["set_property", "start", String(seconds(request.startSec))]);
     if (request.title) await client.command(["set_property", "force-media-title", request.title]);
-    // OK on the remote opens the track menu on top of the video; the launcher is behind mpv meanwhile.
-    // Without the menu the film still plays.
-    await client.command(["keybind", "ENTER", `script-message ${MENU_MESSAGE} open`]).catch((e: unknown) => {
-      this.options.log?.warn(`[player] no track menu: ${errMsg(e)}`);
-    });
-    // The open track menu overrides these with its forced section.
-    for (const key of QUIT_KEYS) {
-      await client.command(["keybind", key, "quit"]).catch((e: unknown) => {
-        this.options.log?.warn(`[player] could not bind ${key}: ${errMsg(e)}`);
+    if (request.hud) {
+      await client.command(["define-section", HUD_SECTION, HUD_BINDINGS, "force"]).catch((e: unknown) => {
+        this.options.log?.warn(`[player] no HUD: ${errMsg(e)}`);
       });
+      await client.command(["enable-section", HUD_SECTION]).catch(() => undefined);
+    } else {
+      // OK on the remote opens the track menu on top of the video; the launcher is behind mpv meanwhile.
+      // Without the menu the film still plays.
+      await client.command(["keybind", "ENTER", `script-message ${MENU_MESSAGE} open`]).catch((e: unknown) => {
+        this.options.log?.warn(`[player] no track menu: ${errMsg(e)}`);
+      });
+      // The open track menu overrides these with its forced section.
+      for (const key of QUIT_KEYS) {
+        await client.command(["keybind", key, "quit"]).catch((e: unknown) => {
+          this.options.log?.warn(`[player] could not bind ${key}: ${errMsg(e)}`);
+        });
+      }
     }
     const { audio: aid, subtitle: sid } = request.tracks ?? {};
     for (const [property, id] of [
@@ -808,8 +907,172 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
   private async armPreview(session: Session): Promise<void> {
     if (!session.preview) return;
     await session.preview.arm();
-    // The section enabled last wins: an open track menu keeps its keys.
+    // The section enabled last wins: an open track menu or active HUD keeps its keys.
     if (session.menu.isOpen) await session.client?.command(["enable-section", MENU_SECTION]);
+    else if (session.hud) await session.client?.command(["enable-section", HUD_SECTION]);
+  }
+
+  // ---- 10-foot ASS HUD (Option C) --------------------------------------------
+
+  private hudSnapshot(session: Session): HudSnapshot {
+    const r = session.request;
+    return {
+      title: r.title ?? session.mediaTitle ?? "Wiedergabe",
+      seriesTitle: r.artistOrSeries ?? null,
+      episodeBadge: r.episodeBadge ?? null,
+      positionSec: session.positionSec,
+      durationSec: session.durationSec,
+      bufferSec: session.positionSec + session.bufferSec,
+      paused: session.paused,
+      speed: session.speed,
+      subtitleDelayMs: session.subtitleDelayMs,
+      aspect: session.hudAspect,
+      accent: session.hudAccent,
+      statsVisible: session.hudStats,
+      qualityId: session.qualityId,
+      tracks: session.tracks,
+      chapters: session.chapters,
+      intro: session.intro,
+      outro: session.outro,
+      hasNextEpisode: r.hasNextEpisode === true,
+      nextEpisodeTitle: r.nextEpisodeTitle ?? null,
+      nowMs: this.now(),
+    };
+  }
+
+  private async onHudMessage(session: Session, rawKey: unknown): Promise<void> {
+    const hud = session.hud;
+    const client = session.client;
+    if (!hud || !client || typeof rawKey !== "string") return;
+    const key = rawKey as HudKey;
+    const snap = this.hudSnapshot(session);
+    const action = hud.handleKey(key, snap);
+    await this.applyHudAction(session, action);
+    this.scheduleHudHide(session);
+    await this.renderHud(session);
+  }
+
+  private async applyHudAction(session: Session, action: HudAction): Promise<void> {
+    const client = session.client;
+    if (!client) return;
+    switch (action.type) {
+      case "none":
+        break;
+      case "quit":
+        await this.end(session, "stopped");
+        break;
+      case "open_preview":
+        if (session.preview) {
+          await session.preview.handle(action.direction);
+        } else {
+          const delta = action.direction === "forward" ? 10 : -10;
+          await client.command(["seek", delta, "relative"]);
+          this.showHudFeedback(session, `${delta > 0 ? "+" : ""}${delta}s`);
+        }
+        break;
+      case "play_pause":
+        await client.command(["cycle", "pause"]);
+        this.showHudFeedback(session, session.paused ? "Wiedergabe" : "Pausiert");
+        break;
+      case "seek_absolute":
+        await client.command(["seek", Math.max(0, action.positionSec), "absolute"]);
+        break;
+      case "seek_relative":
+        await client.command(["seek", action.deltaSec, "relative"]);
+        this.showHudFeedback(session, `${action.deltaSec > 0 ? "+" : ""}${action.deltaSec}s`);
+        break;
+      case "skip_intro":
+        session.request.onSkipIntro?.();
+        this.showHudFeedback(session, "Intro übersprungen");
+        break;
+      case "next_episode":
+        session.request.onEpisodeStep?.(1);
+        break;
+      case "prev_episode":
+        session.request.onEpisodeStep?.(-1);
+        break;
+      case "select_track":
+        await client.command(["set_property", TRACK_PROPERTY[action.kind], action.id]);
+        this.markSelected(session, action.kind, action.id);
+        break;
+      case "set_subtitle_delay":
+        session.subtitleDelayMs = action.delayMs;
+        await client.command(["set_property", "sub-delay", action.delayMs / 1000]);
+        break;
+      case "set_quality":
+        session.qualityId = action.qualityId;
+        session.request.onQualityChange?.(action.qualityId, session.positionSec);
+        break;
+      case "set_speed":
+        session.speed = action.speed;
+        await client.command(["set_property", "speed", action.speed]);
+        // Bitstreamed audio (Atmos/DTS) cannot be time-stretched: fall back to PCM while speed !== 1.
+        await client
+          .command(["set_property", "audio-spdif", action.speed === 1 ? this.options.config.audio_spdif : ""])
+          .catch(() => undefined);
+        break;
+      case "set_aspect":
+        session.hudAspect = action.aspect;
+        await client.command(["set_property", "panscan", action.aspect === "zoom" ? 1 : 0]);
+        await client.command(["set_property", "keepaspect", action.aspect !== "stretch"]);
+        break;
+      case "set_accent":
+        session.hudAccent = action.accent;
+        break;
+      case "toggle_stats":
+        session.hudStats = !session.hudStats;
+        await client.command(["script-binding", "stats/display-stats-toggle"]).catch(() => undefined);
+        break;
+      case "cancel_next_countdown":
+        this.showHudFeedback(session, "Autoplay abgebrochen");
+        break;
+    }
+  }
+
+  private showHudFeedback(session: Session, text: string): void {
+    if (!session.hud) return;
+    session.hud.feedbackText = text;
+    this.clearTimer(session.hudFeedbackTimer);
+    session.hudFeedbackTimer = this.setTimer(() => {
+      if (!session.hud || session.ending) return;
+      session.hud.feedbackText = null;
+      void this.renderHud(session);
+    }, HUD_FEEDBACK_MS);
+  }
+
+  private scheduleHudHide(session: Session): void {
+    this.clearTimer(session.hudTimer);
+    session.hudTimer = null;
+    const hud = session.hud;
+    if (!hud || !hud.visible || session.paused || hud.carouselOpen || hud.panelOpen) return;
+    session.hudTimer = this.setTimer(() => {
+      if (!session.hud || session.ending) return;
+      session.hud.hide();
+      void this.renderHud(session);
+    }, HUD_AUTO_HIDE_MS);
+  }
+
+  private async renderHud(session: Session): Promise<void> {
+    const hud = session.hud;
+    const client = session.client;
+    if (!hud || !client || session.ending) return;
+    const size = (await client.command(["get_property", "osd-dimensions"]).catch(() => null)) as {
+      w?: unknown;
+      h?: unknown;
+    } | null;
+    if (size && typeof size.w === "number" && typeof size.h === "number" && size.w >= 320 && size.h >= 180) {
+      session.hudScreen = { width: size.w, height: size.h };
+    }
+    const data = hud.render(session.hudScreen, this.hudSnapshot(session));
+    const { width: res_x, height: res_y } = session.hudScreen;
+    await client.command(["set_property", "sub-pos", hud.subtitlePosPct()]).catch(() => undefined);
+    if (!data) {
+      await client.command({ name: "osd-overlay", id: HUD_OSD_ID, format: "none", data: "" }).catch(() => undefined);
+      return;
+    }
+    await client
+      .command({ name: "osd-overlay", id: HUD_OSD_ID, format: "ass-events", data, res_x, res_y })
+      .catch(() => undefined);
   }
 
   // ---- track menu ------------------------------------------------------------
@@ -898,7 +1161,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         });
         break;
       case "client-message":
-        if (event.args?.[0] === MENU_MESSAGE) void this.onMenuMessage(session, event.args[1]);
+        if (event.args?.[0] === HUD_MESSAGE) void this.onHudMessage(session, event.args[1]);
+        else if (event.args?.[0] === MENU_MESSAGE) void this.onMenuMessage(session, event.args[1]);
         else if (event.args?.[0] === SEEK_MESSAGE && !session.menu.isOpen) void session.preview?.handle(event.args[1]);
         break;
       case "playback-restart":
@@ -952,6 +1216,15 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         break;
       case "pause":
         if (typeof data === "boolean") this.setPaused(session, data);
+        break;
+      case "demuxer-cache-duration":
+        if (typeof data === "number" && data >= 0) session.bufferSec = data;
+        break;
+      case "speed":
+        if (typeof data === "number" && data > 0) session.speed = data;
+        break;
+      case "sub-delay":
+        if (typeof data === "number") session.subtitleDelayMs = Math.round(data * 1000);
         break;
     }
   }
@@ -1008,6 +1281,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
   private async teardown(session: Session, reason: PlayerEndReason): Promise<void> {
     this.clearTimer(session.pauseTimer);
     this.clearTimer(session.menuTimer);
+    this.clearTimer(session.hudTimer);
+    this.clearTimer(session.hudFeedbackTimer);
     session.preview?.dispose();
     // The last observed position, also at `eof`: a stream that broke off ends the same way, and reporting the
     // full duration would mark the item as watched.
