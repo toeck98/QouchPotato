@@ -210,6 +210,7 @@ foreach ($f in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'CHANGELOG.md
 }
 New-Item -ItemType Directory -Path (Join-Path $AppDir 'scripts') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'qp-tasks.ps1') -Destination (Join-Path $AppDir 'scripts\qp-tasks.ps1')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'qp-autologon.ps1') -Destination (Join-Path $AppDir 'scripts\qp-autologon.ps1')
 
 # --- 4. NativeAOT helpers -------------------------------------------------------------------------------------
 $binDir = Join-Path $AppDir 'bin'

@@ -131,6 +131,7 @@ function Get-QpRequiredAppFiles {
     'bin\qp-splash.exe',
     'config\default.yaml',
     'scripts\qp-tasks.ps1',
+    'scripts\qp-autologon.ps1',
     'LICENSE',
     'THIRD_PARTY_NOTICES.md',
     'README.md'

@@ -90,6 +90,15 @@ function Invoke-Daemon {
     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
 }
 
+# The automatic sign-in settings a silent setup must leave alone (values are compared, never printed).
+function Get-AutoLogonState {
+    $key = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    return (@('AutoAdminLogon', 'DefaultUserName', 'DefaultDomainName', 'DefaultPassword') | ForEach-Object {
+            $property = $key.PSObject.Properties[$_]
+            if ($property) { '{0}={1}' -f $_, $property.Value } else { '{0} absent' -f $_ }
+        }) -join "`n"
+}
+
 function Wait-Until {
     param([scriptblock]$Condition, [int]$Seconds)
     $deadline = (Get-Date).AddSeconds($Seconds)
@@ -133,10 +142,13 @@ try {
     $modeSwitch = if ($system) { '/ALLUSERS' } else { '/CURRENTUSER' }
     $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART {0} /DIR="{1}" /DATADIR="{2}" /LOG="{3}"' -f $modeSwitch, $appDir, $dataDir, $installLog
     Write-Host ('> setup {0}' -f $installArgs)
+    $autoLogonBefore = Get-AutoLogonState
     $p = Start-Process -FilePath $InstallerPath -ArgumentList $installArgs -Wait -PassThru
     $installed = $true
     if ($p.ExitCode -ne 0) { Show-Log $installLog; throw ('Setup exited with code {0}' -f $p.ExitCode) }
     Check (Test-Path -LiteralPath (Get-UninstallKey -System $system)) ('uninstall entry registered ({0})' -f $modeName)
+    Check ((Get-AutoLogonState) -ceq $autoLogonBefore) 'silent setup left the automatic sign-in unchanged'
+    Check (Test-Path -LiteralPath (Join-Path $appDir 'scripts\qp-autologon.ps1') -PathType Leaf) 'scripts\qp-autologon.ps1 installed'
 
     # --- install.json -------------------------------------------------------------------------------------
     $installJsonPath = Join-Path $appDir 'install.json'

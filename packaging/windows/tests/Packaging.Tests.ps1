@@ -146,6 +146,67 @@ It 'shortcuts: start menu on, desktop icon off, both open the launcher with the 
     Assert-True (Test-Path -LiteralPath (Join-Path $WinDir 'qouchpotato.ico') -PathType Leaf) 'qouchpotato.ico missing'
 }
 
+Write-Host '== Automatic sign-in (AutoLogon)'
+$autoLogonPath = Join-Path $WinDir 'qp-autologon.ps1'
+$autoLogon = [System.IO.File]::ReadAllText($autoLogonPath)
+It 'ships qp-autologon.ps1 (publish, required files, [Files])' {
+    $publish = Get-Content -LiteralPath (Join-Path $WinDir 'publish.ps1') -Raw
+    Assert-True ($publish.Contains("'scripts\qp-autologon.ps1'")) 'publish.ps1 does not copy it'
+    Assert-True ((Get-QpRequiredAppFiles) -ccontains 'scripts\qp-autologon.ps1') 'not a required app file'
+    Assert-True ($issLines -ccontains 'Source: "{#SourceDir}\scripts\qp-autologon.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion') '[Files] entry missing'
+}
+It 'is offered only in an interactive system-mode setup, off by default and never remembered' {
+    Assert-True ($iss -match 'if IsAdminInstallMode and not WizardSilent then\s+CreateAutoLogonPages\(\);') 'pages must be guarded'
+    Assert-True ($iss -match 'if WizardSilent or not IsAdminInstallMode then\s+Exit;') 'AutoLogonRequested must refuse silent and user-mode setups'
+    Assert-True ($iss -match 'if not AutoLogonRequested\(\) then\s+Exit;') 'ConfigureAutoLogon must check AutoLogonRequested'
+    Assert-True ($issLines -ccontains 'AutoLogonPage.Values[0] := False;') 'must be unchecked by default'
+    Assert-True (-not ($iss -match '(?m)^Name: "autologon')) 'no [Tasks] entry: Inno re-applies those on upgrades'
+}
+It 'keeps the password off command lines, logs, files and the registry' {
+    # The only statements that touch the password field.
+    $uses = @($issLines | Where-Object { $_.Contains('AutoLogonAccountPage.Values[1]') })
+    $allowed = @(
+        'Password := AutoLogonAccountPage.Values[1];',
+        "SetProcessEnv('QP_AUTOLOGON_PASSWORD', AutoLogonAccountPage.Values[1]);",
+        "AutoLogonAccountPage.Values[1] := '';"
+    )
+    Assert-Equal ($allowed -join "`n") ($uses -join "`n") 'uses of the password field'
+    foreach ($statement in ($iss -split ';')) {
+        if ($statement -match '\b(Log|RunHidden|Exec|SaveStringToFile|RegWriteStringValue)\(') {
+            Assert-True (-not ($statement -match '\bPassword\b|Values\[1\]')) ('password passed to: ' + $statement.Trim())
+        }
+    }
+    Assert-True (-not ($autoLogon -match "(New|Set)-ItemProperty[^\r\n]*'DefaultPassword'")) 'plaintext DefaultPassword written'
+    Assert-True (-not ($autoLogon -match 'Write-\w+[^\r\n]*\$password')) 'password written to the output'
+}
+It 'stores the LSA secret before AutoAdminLogon and drops the variables before starting the compiler' {
+    $cleared = $autoLogon.IndexOf('[Environment]::SetEnvironmentVariable($name, $null)')
+    $compile = $autoLogon.IndexOf('Add-Type -TypeDefinition $LsaSource')
+    $store = $autoLogon.IndexOf("[QpLsaSecret]::Store('DefaultPassword', `$password)")
+    $enable = $autoLogon.IndexOf("-Name 'AutoAdminLogon' -Value '1'")
+    Assert-True ($cleared -ge 0 -and $compile -gt $cleared) 'variables must be removed before Add-Type'
+    Assert-True ($store -gt $compile -and $enable -gt $store) 'AutoAdminLogon must come after the secret'
+}
+It 'changes nothing without a password (exit code 2)' {
+    $env:QP_AUTOLOGON_USER = 'qp-test'
+    $env:QP_AUTOLOGON_DOMAIN = 'qp-test'
+    $env:QP_AUTOLOGON_PASSWORD = ''
+    try {
+        & $autoLogonPath 3>$null
+        Assert-Equal 2 $LASTEXITCODE 'exit code'
+        Assert-True (-not $env:QP_AUTOLOGON_USER) 'variables not removed'
+    } finally {
+        foreach ($name in @('QP_AUTOLOGON_USER', 'QP_AUTOLOGON_DOMAIN', 'QP_AUTOLOGON_PASSWORD')) {
+            Remove-Item -LiteralPath ('Env:' + $name) -ErrorAction SilentlyContinue
+        }
+    }
+}
+It 'the LSA helper of qp-autologon.ps1 compiles' {
+    $m = [regex]::Match($autoLogon, "(?s)\`$LsaSource = @'\r?\n(.*?)\r?\n'@")
+    Assert-True $m.Success 'C# source not found'
+    Add-Type -TypeDefinition $m.Groups[1].Value -IgnoreWarnings
+}
+
 Write-Host '== PowerShell sources'
 $psFiles = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'packaging') -Recurse -File -Filter '*.ps1')
 It ('all {0} packaging scripts parse' -f $psFiles.Count) {
