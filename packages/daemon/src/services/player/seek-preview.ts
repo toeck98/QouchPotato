@@ -9,9 +9,16 @@ export interface PreviewSize {
   height: number;
 }
 
-/** A raw BGRA file of `width` × `height`, no padding between the rows. */
+/** A raw BGRA file of `width` × `height` (or a slice of a BGRA spritesheet via `offset`/`stride`). */
 export interface PreviewFrame extends PreviewSize {
   file: string;
+  /** Byte offset inside `file` where the top-left pixel starts (default 0). */
+  offset?: number;
+  /** Bytes per row in `file` (default `width * 4`). */
+  stride?: number;
+  /** Optional display size in window pixels when mpv scales an overlay slice (`dw`/`dh`). */
+  displayWidth?: number;
+  displayHeight?: number;
 }
 
 export interface SeekPreviewSource {
@@ -299,7 +306,9 @@ export class SeekPreview {
       const key = `${frame.file}@${picture.x},${picture.y}`;
       if (key === this.shown) return;
       const { file, width, height } = frame;
-      await command(["overlay-add", OVERLAY_ID, picture.x, picture.y, file, 0, "bgra", width, height, width * 4]);
+      const offset = frame.offset ?? 0;
+      const stride = frame.stride ?? width * 4;
+      await command(["overlay-add", OVERLAY_ID, picture.x, picture.y, file, offset, "bgra", width, height, stride]);
       if (generation === this.generation) this.shown = key;
       this.failures = 0;
     } catch (e) {

@@ -211,6 +211,7 @@ diesen Speicher. Nach dem Abschalten bleiben die Dateien liegen, bis sie im Cach
 | DELETE  | `/api/v1/twitch/auth/device` | Laufende Anmeldung abbrechen      |   ✓   |  –  |
 | DELETE  | `/api/v1/twitch/auth`        | Abmelden                          |   –   |  –  |
 | POST    | `/api/v1/twitch/chat`        | Chat ein- oder ausblenden         |   ✓   |  ✓  |
+| POST    | `/api/v1/twitch/player`      | Player wählen (`embed` / `mpv`)   |   ✓   |  ✓  |
 
 ## Ambilight, VPN, Bluetooth
 

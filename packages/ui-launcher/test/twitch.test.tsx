@@ -88,6 +88,21 @@ describe("Twitch settings", () => {
     expect(calls).toEqual([{ path: "POST /api/v1/twitch/chat", body: { enabled: false } }]);
   });
 
+  it("chooses the player and says where the chat is shown", async () => {
+    status = { ...READY, chat: true, player: "embed" };
+    await open();
+    expect(screen.queryByText("Den Chat gibt es nur im Embed-Modus.")).not.toBeInTheDocument();
+    await press("mpv (ohne Maus)");
+    expect(calls).toEqual([{ path: "POST /api/v1/twitch/player", body: { mode: "mpv" } }]);
+  });
+
+  it("points out that mpv shows no chat", async () => {
+    status = { ...READY, chat: true, player: "mpv" };
+    await open();
+    expect(screen.getByText("Den Chat gibt es nur im Embed-Modus.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "mpv (ohne Maus)" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("says what is wrong with the account", async () => {
     status = { ...OFF, state: "error", client_id: CLIENT, error: { code: "login_expired", message: "Abgelaufen." } };
     await open();

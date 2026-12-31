@@ -4,11 +4,16 @@ import { Focusable } from "./Focusable";
 import { QrCode } from "./QrCode";
 import { Choice, ON_OFF, SettingRow, TextField } from "./settings-ui";
 
+const PLAYERS = [
+  { id: "embed", label: "Embed" },
+  { id: "mpv", label: "mpv (ohne Maus)" },
+] as const;
+
 const BUTTON = "rounded-[1rem] px-[1.2rem] py-[0.7rem] text-[1.3rem] font-semibold";
 
 /** „Twitch“ tab of the settings: the account whose followed channels appear in the launcher. */
 export function TwitchSettings({ client }: { client: DaemonClient }) {
-  const { status, busy, error, login, cancel, disconnect, setChat } = useTwitch(client);
+  const { status, busy, error, login, cancel, disconnect, setChat, setPlayer } = useTwitch(client);
   const [draft, setDraft] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   if (!status) return <p className="text-[1.5rem] text-slate-400">Twitch ist gerade nicht verfügbar.</p>;
@@ -52,7 +57,17 @@ export function TwitchSettings({ client }: { client: DaemonClient }) {
               {asking ? "Wirklich abmelden?" : "Abmelden"}
             </Focusable>
           </SettingRow>
-          <SettingRow title="Chat neben dem Stream" description="Beim Zuschauen schalten ◀ und ▶ ihn um.">
+          <SettingRow title="Player" description="„Embed“ ist der offizielle Player von Twitch.">
+            <Choice name="SET_TWITCH_PLAYER" value={status.player ?? "embed"} options={PLAYERS} onChange={setPlayer} />
+          </SettingRow>
+          <SettingRow
+            title="Chat neben dem Stream"
+            description={
+              status.player === "mpv"
+                ? "Den Chat gibt es nur im Embed-Modus."
+                : "Beim Zuschauen schalten ◀ und ▶ ihn um."
+            }
+          >
             <Choice
               name="SET_TWITCH_CHAT"
               value={status.chat ? "on" : "off"}

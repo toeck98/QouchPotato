@@ -18,6 +18,10 @@ export type TwitchErrorCode =
   | "login_expired"
   | "channel_offline"
   | "nothing_live"
+  | "ytdlp_missing"
+  | "ytdlp_installing"
+  | "stream_timeout"
+  | "stream_unavailable"
   | "token_rejected"
   | "rate_limited"
   | "upstream_error"
@@ -35,6 +39,13 @@ const ERRORS: Readonly<Record<TwitchErrorCode, readonly [status: number, message
   login_expired: [403, "Die Twitch-Anmeldung ist abgelaufen. Bitte melde dich neu an."],
   channel_offline: [409, "Dieser Kanal ist gerade nicht live."],
   nothing_live: [409, "Gerade ist keiner deiner Kanäle live."],
+  ytdlp_missing: [503, "yt-dlp ist nicht installiert. Der mpv-Player für Twitch braucht es."],
+  ytdlp_installing: [
+    503,
+    "yt-dlp fehlt noch und wird gerade geladen. Bitte in ein paar Minuten noch einmal abspielen.",
+  ],
+  stream_timeout: [504, "Der Twitch-Stream hat nicht rechtzeitig geantwortet."],
+  stream_unavailable: [502, "Der Twitch-Stream konnte nicht geöffnet werden."],
   token_rejected: [502, "Twitch lehnt den Zugriff ab."],
   rate_limited: [503, "Zu viele Anfragen an Twitch. Bitte versuche es gleich noch einmal."],
   upstream_error: [502, "Twitch meldet einen Fehler."],

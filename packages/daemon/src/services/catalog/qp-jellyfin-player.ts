@@ -4,6 +4,7 @@ import type { CatalogInvalidatedPayload, CatalogPlayResult } from "@qouchpotato/
 import type { ToolRunner } from "../../platform/tool-runner.js";
 import type { MediaUrlSigner } from "../../security/media-signer.js";
 import type { AppManager, ForegroundClaim } from "../app-manager.js";
+import { HUD_QUALITY_OPTIONS } from "../player/player-hud.js";
 import { parseTrickplay, TrickplayLoader } from "../player/trickplay.js";
 import type { PlayerEndInfo, PlayerHost, PlayerStatus, PlayRequest } from "../player-host.js";
 import { CatalogError } from "./catalog-service.js";
@@ -58,6 +59,8 @@ export interface QpJellyfinPlayerOptions {
 export interface QpJellyfinPlayerEvents {
   /** The intro segment of what is playing (`null`: none / playback over). */
   intro_segment: [segment: Segment | null];
+  /** The outro segment of what is playing (`null`: none / playback over). */
+  outro_segment: [segment: Segment | null];
 }
 
 interface Playback {
@@ -65,8 +68,13 @@ interface Playback {
   owner: JellyfinCredentials;
   mediaSourceId: string;
   playSessionId: string;
+  playMethod: "DirectPlay" | "Transcode";
+  qualityId: string;
+  request: JellyfinPlayRequest;
+  playRequest: PlayRequest | null;
   claim: ForegroundClaim | null;
   intro: Segment | null;
+  outro: Segment | null;
   trickplay: TrickplayLoader | null;
   /** `POST /Sessions/Playing` was queued; progress may follow. */
   reporting: boolean;
@@ -127,13 +135,31 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     return this.current?.intro ?? null;
   }
 
-  play(request: JellyfinPlayRequest): Promise<CatalogPlayResult> {
+  /** Outro of what is playing, `null` if the server knows none. */
+  get outroSegment(): Segment | null {
+    return this.current?.outro ?? null;
+  }
+
+  play(request: JellyfinPlayRequest, qualityId = "direct"): Promise<CatalogPlayResult> {
     const result = this.queue.then(
-      () => this.start(request),
-      () => this.start(request),
+      () => this.start(request, qualityId),
+      () => this.start(request, qualityId),
     );
     this.queue = result.catch(() => undefined);
     return result;
+  }
+
+  /** Restarts the current item at `positionSec` using either Direct Play or Jellyfin HLS transcoding. */
+  async switchQuality(qualityId: string, positionSec?: number): Promise<CatalogPlayResult | null> {
+    const active = this.current;
+    if (!active || active.qualityId === qualityId) return null;
+    const pos = positionSec ?? this.options.host.status()?.positionSec ?? 0;
+    const nextRequest: JellyfinPlayRequest = {
+      ...active.request,
+      resume: true,
+      positionTicks: ticks(pos),
+    };
+    return this.play(nextRequest, qualityId);
   }
 
   /** Jumps behind the intro if the position is inside it. */
@@ -159,7 +185,7 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
 
   // ---- internals -------------------------------------------------------------
 
-  private async start(request: JellyfinPlayRequest): Promise<CatalogPlayResult> {
+  private async start(request: JellyfinPlayRequest, qualityId = "direct"): Promise<CatalogPlayResult> {
     if (this.disposed) throw new CatalogError("provider_unavailable", "The player is shut down");
     const { accounts, client, host, apps, onLeave = "stop" } = this.options;
 
@@ -173,6 +199,10 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     const source = item.MediaSources?.[0]?.Id;
     const mediaSourceId = source && ITEM_ID.test(source) ? source : item.Id;
     const resumeTicks = resumePositionTicks(request, item);
+    const playSessionId = randomUUID();
+    const quality = HUD_QUALITY_OPTIONS.find((q) => q.id === qualityId) ?? HUD_QUALITY_OPTIONS[0]!;
+    const isTranscode = quality.maxStreamingBitrate !== null && quality.maxHeight !== null;
+    const playMethod: "DirectPlay" | "Transcode" = isTranscode ? "Transcode" : "DirectPlay";
 
     // Before the screen changes hands: without a player nothing should move.
     host.assertAvailable();
@@ -188,9 +218,14 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       item,
       owner,
       mediaSourceId,
-      playSessionId: randomUUID(),
+      playSessionId,
+      playMethod,
+      qualityId: quality.id,
+      request,
+      playRequest: null,
       claim,
       intro: null,
+      outro: null,
       trickplay: null,
       reporting: false,
       ended: false,
@@ -198,9 +233,22 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       reports: Promise.resolve(),
     };
     const episode = item.Type === "Episode";
+    const episodeBadge =
+      episode && typeof item.ParentIndexNumber === "number" && typeof item.IndexNumber === "number"
+        ? `S${String(item.ParentIndexNumber).padStart(2, "0")} E${String(item.IndexNumber).padStart(2, "0")}`
+        : null;
+    const chapters = (item.Chapters ?? [])
+      .filter((c): c is { Name?: string; StartPositionTicks: number } => typeof c.StartPositionTicks === "number")
+      .map((c, idx) => ({ title: c.Name ?? `Kapitel ${idx + 1}`, startSec: c.StartPositionTicks / TICKS_PER_SECOND }));
     const selection = mpvTracks(base, item, mediaSourceId, trackChoiceFor(request, item));
+    const url = isTranscode
+      ? client.transcodeStreamUrl(item.Id, mediaSourceId, playSessionId, deviceId, {
+          maxStreamingBitrate: quality.maxStreamingBitrate!,
+          maxHeight: quality.maxHeight!,
+        })
+      : `${base}/Videos/${encodeURIComponent(item.Id)}/stream?static=true&mediaSourceId=${encodeURIComponent(mediaSourceId)}`;
     const playRequest: PlayRequest = {
-      url: `${base}/Videos/${encodeURIComponent(item.Id)}/stream?static=true&mediaSourceId=${encodeURIComponent(mediaSourceId)}`,
+      url,
       httpHeaders: [`Authorization: ${client.authorization(deviceId, token)}`],
       startSec: Math.floor(resumeTicks / TICKS_PER_SECOND),
       title: item.Name ?? null,
@@ -211,6 +259,21 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       accountId: account.id,
       tracks: selection.tracks,
       externalSubtitles: selection.externalSubtitles,
+      hud: true,
+      episodeBadge,
+      chapters,
+      hasNextEpisode: episode && Boolean(this.options.nextEpisode),
+      qualityId: quality.id,
+      onSkipIntro: () => void this.skipIntro(),
+      onEpisodeStep: (delta) => {
+        if (delta === 1 && episode && this.options.nextEpisode) {
+          void this.options
+            .nextEpisode({ itemId: item.Id, seriesId: item.SeriesId ?? null, accountId: account.id })
+            .then((next) => (next ? this.play(next) : undefined))
+            .catch(() => undefined);
+        }
+      },
+      onQualityChange: (nextQualityId, posSec) => void this.switchQuality(nextQualityId, posSec),
       listener: {
         onStatus: (status) => {
           if (playback.reporting && !playback.ended) this.report(playback, "progress", status);
@@ -218,6 +281,7 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
         onEnded: (info) => this.track(this.finish(playback, info)),
       },
     };
+    playback.playRequest = playRequest;
     try {
       await host.play(playRequest);
     } catch (e) {
@@ -270,7 +334,7 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       PositionTicks: ticks(status.positionSec),
       IsPaused: status.paused,
       CanSeek: true,
-      PlayMethod: "DirectPlay" as const,
+      PlayMethod: playback.playMethod,
     };
     playback.reports = playback.reports.then(async () => {
       try {
@@ -304,11 +368,23 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     const { token, deviceId } = playback.owner;
     try {
       const segments = await this.options.client.getMediaSegments(playback.item.Id, token, deviceId);
+      if (playback.ended) return;
       const intro = segments.find((s) => s.Type === "Intro");
-      if (playback.ended || !intro || typeof intro.StartTicks !== "number" || typeof intro.EndTicks !== "number")
-        return;
-      playback.intro = { startSec: intro.StartTicks / TICKS_PER_SECOND, endSec: intro.EndTicks / TICKS_PER_SECOND };
-      this.emit("intro_segment", playback.intro);
+      const outro = segments.find((s) => s.Type === "Outro");
+      if (intro && typeof intro.StartTicks === "number" && typeof intro.EndTicks === "number") {
+        playback.intro = { startSec: intro.StartTicks / TICKS_PER_SECOND, endSec: intro.EndTicks / TICKS_PER_SECOND };
+        this.emit("intro_segment", playback.intro);
+      }
+      if (outro && typeof outro.StartTicks === "number" && typeof outro.EndTicks === "number") {
+        playback.outro = { startSec: outro.StartTicks / TICKS_PER_SECOND, endSec: outro.EndTicks / TICKS_PER_SECOND };
+        this.emit("outro_segment", playback.outro);
+      }
+      if (playback.playRequest && (playback.intro || playback.outro)) {
+        this.options.host.updateHudMetadata(playback.playRequest, {
+          intro: playback.intro,
+          outro: playback.outro,
+        });
+      }
     } catch (e) {
       this.warn(`[player] media segments unavailable: ${errMsg(e)}`);
     }
@@ -343,6 +419,12 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     clear(playback.timer);
     if (this.current === playback) this.current = null;
     if (playback.intro) this.emit("intro_segment", null);
+    if (playback.outro) this.emit("outro_segment", null);
+    if (playback.playMethod === "Transcode") {
+      void this.options.client
+        .deleteActiveEncodings(playback.playSessionId, playback.owner.deviceId, playback.owner.token)
+        .catch(() => undefined);
+    }
     // Not awaited here: removing files must not delay the way back to the launcher.
     const removed = playback.trickplay?.finish();
 
