@@ -165,6 +165,55 @@ describe("PlayerHud rendering and trickplay fan", () => {
     expect(out).toContain("&HDCA400&");
   });
 
+  it("draws scrim bands that neither overlap nor leave gaps", () => {
+    for (const [width, height] of [
+      [1920, 1080],
+      [3840, 2160],
+      [1366, 768],
+    ] as const) {
+      const hud = new PlayerHud();
+      hud.show("controls");
+      const out = hud.render({ width, height }, snapshot());
+      const bands = [...out.matchAll(/\\pos\(0,(\d+)\)\S*?\\p1\}m 0 0 l (\d+) 0 \d+ (\d+) /g)]
+        .filter((m) => Number(m[2]) === width)
+        .map((m) => ({ y: Number(m[1]), h: Number(m[3]) }))
+        .sort((a, b) => a.y - b.y);
+      expect(bands).toHaveLength(48);
+      for (const part of [bands.slice(0, 24), bands.slice(24)]) {
+        part.slice(1).forEach((b, i) => {
+          expect(b.y).toBe(part[i]!.y + part[i]!.h);
+        });
+      }
+      expect(bands[0]!.y).toBe(0);
+      expect(bands.at(-1)!.y + bands.at(-1)!.h).toBe(height);
+    }
+  });
+
+  it("keeps the focused entry of a long panel in view", () => {
+    const hud = new PlayerHud();
+    const sub = snapshot().tracks[1]!;
+    const snap = snapshot({
+      tracks: Array.from({ length: 20 }, (_, i) => ({ ...sub, id: i + 1, title: `Spur ${i + 1}`, selected: false })),
+    });
+    hud.show("panel");
+    hud.panelOpen = "subtitles";
+    expect(hud.render({ width: 1920, height: 1080 }, snap)).not.toContain("Timing anpassen");
+    hud.panelIndex = 21;
+    const out = hud.render({ width: 1920, height: 1080 }, snap);
+    expect(out).toContain("Timing anpassen");
+    expect(out).toContain("Spur 20");
+  });
+
+  it("names channel layouts and escapes titles", () => {
+    const hud = new PlayerHud();
+    hud.show("panel");
+    hud.panelOpen = "audio";
+    const track = { ...snapshot().tracks[0]!, title: "{\\fs200}\nTon" };
+    const out = hud.render({ width: 1920, height: 1080 }, snapshot({ tracks: [track] }));
+    expect(out).toContain("EAC3 5.1");
+    expect(out).toContain("(/fs200) Ton");
+  });
+
   it("formats times cleanly", () => {
     expect(formatHudTime(14)).toBe("00:14");
     expect(formatHudTime(3725)).toBe("1:02:05");

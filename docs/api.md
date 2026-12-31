@@ -24,6 +24,7 @@ Ohne Token erreichbar sind nur:
 - `POST /api/v1/pairing/complete`: tauscht den 6-stelligen Code gegen ein Geräte-Token
 - `GET /img/v1/:provider/:ref` und `GET /video/v1/trailer/:key`: Bilder und Trailer, nur mit gültiger, ablaufender Signatur
 - die Oberflächen unter `/`, `/remote/` und `/twitch.html`; die Verbindung der Twitch-Seite zum Daemon braucht einen Zufallsschlüssel
+- `GET /api/v1/player/overlay`: die leere Seite des HTML-Player-Overlays; Zustand und Aktionen brauchen ein Token
 
 ## Zustand und System
 
@@ -49,14 +50,16 @@ Ohne Token erreichbar sind nur:
 
 ## Apps, Eingaben, Wiedergabe
 
-| Methode | Pfad                      | Zweck                                       | Handy | HA  |
-| ------- | ------------------------- | ------------------------------------------- | :---: | :-: |
-| POST    | `/api/v1/apps/launch`     | App starten oder nach vorn holen            |   ✓   |  ✓  |
-| POST    | `/api/v1/input/key`       | Taste senden                                |   ✓   |  ✓  |
-| POST    | `/api/v1/input/text`      | Text tippen                                 |   ✓   |  ✓  |
-| POST    | `/api/v1/media/transport` | Wiedergabe steuern                          |   ✓   |  ✓  |
-| GET     | `/api/v1/player/tracks`   | Video-, Ton- und Untertitelspuren (Player)  |   ✓   |  ✓  |
-| POST    | `/api/v1/player/tracks`   | Spur wählen: `{kind, id}`, `id: "no"` = aus |   ✓   |  ✓  |
+| Methode | Pfad                            | Zweck                                       | Handy | HA  |
+| ------- | ------------------------------- | ------------------------------------------- | :---: | :-: |
+| POST    | `/api/v1/apps/launch`           | App starten oder nach vorn holen            |   ✓   |  ✓  |
+| POST    | `/api/v1/input/key`             | Taste senden                                |   ✓   |  ✓  |
+| POST    | `/api/v1/input/text`            | Text tippen                                 |   ✓   |  ✓  |
+| POST    | `/api/v1/media/transport`       | Wiedergabe steuern                          |   ✓   |  ✓  |
+| GET     | `/api/v1/player/tracks`         | Video-, Ton- und Untertitelspuren (Player)  |   ✓   |  ✓  |
+| POST    | `/api/v1/player/tracks`         | Spur wählen: `{kind, id}`, `id: "no"` = aus |   ✓   |  ✓  |
+| GET     | `/api/v1/player/overlay/state`  | Zustand für das HTML-Player-Overlay         |   ✓   |  ✓  |
+| POST    | `/api/v1/player/overlay/action` | Aktion des Overlays: `{type, …}`            |   ✓   |  ✓  |
 
 Solange der eingebaute Player läuft, stehen die Spuren auch in `state.media.tracks`. `kind` ist `video`,
 `audio` oder `sub`; das Bild lässt sich nicht abschalten. Am Fernseher öffnet die OK-Taste während der

@@ -1,3 +1,5 @@
+import { type FanSlot, trickplayFanLayout } from "./player-hud.js";
+
 /**
  * Seek preview in mpv: left / right move a target time while the film goes on, OK jumps there, back gives up. The
  * picture of the target is an `overlay-add` bitmap, the time line an `osd-overlay`. The keys are bound in input
@@ -36,6 +38,9 @@ export const SEEK_STEP_S = 10;
 export const SEEK_LONG_STEP_S = 60;
 export const SEEK_TIMEOUT_MS = 15_000;
 const OVERLAY_ID = 0;
+/** Extra overlay ids for the 5-card trickplay fan, one per card (lower ids sit behind higher ones). */
+const FAN_OVERLAYS: Readonly<Record<FanSlot["offset"], number>> = { [-2]: 10, 2: 11, [-1]: 12, 1: 13, 0: 14 };
+const FAN_OVERLAY_IDS: readonly number[] = Object.values(FAN_OVERLAYS);
 const OSD_ID = 1;
 const MAX_FRAME_FAILURES = 3;
 /** Jumping to the very end would end the film. */
@@ -213,6 +218,7 @@ export class SeekPreview {
       [
         command(["disable-section", SEEK_OPEN_SECTION]),
         command(["overlay-remove", OVERLAY_ID]),
+        ...FAN_OVERLAY_IDS.map((id) => command(["overlay-remove", id])),
         command({ name: "osd-overlay", id: OSD_ID, format: "none", data: "" }),
         command(["show-text", "", 1]),
       ].map((sent) => sent.catch((e: unknown) => this.warn(e))),
@@ -303,12 +309,27 @@ export class SeekPreview {
     try {
       const frame = await source.frame(targetSec, { width: picture.width, height: picture.height });
       if (generation !== this.generation || !frame) return;
-      const key = `${frame.file}@${picture.x},${picture.y}`;
+      const key = `${frame.file}@${frame.offset ?? 0}:${picture.x},${picture.y}`;
       if (key === this.shown) return;
+
+      // BGRA spritesheet available: render a 5-card fan using mpv's overlay-add scaling (dw/dh).
+      if (frame.offset !== undefined && frame.stride !== undefined) {
+        if (await this.drawFan(targetSec, frame, generation)) {
+          if (generation === this.generation) this.shown = key;
+          this.failures = 0;
+          return;
+        }
+        // Closed meanwhile: a picture added now would stay on the screen.
+        if (generation !== this.generation) return;
+      }
+
+      // One picture in its own size (an mpv without dw/dh cannot scale it): in the middle, right above the times.
       const { file, width, height } = frame;
       const offset = frame.offset ?? 0;
       const stride = frame.stride ?? width * 4;
-      await command(["overlay-add", OVERLAY_ID, picture.x, picture.y, file, offset, "bgra", width, height, stride]);
+      const x = Math.max(0, picture.x + Math.round((picture.width - width) / 2));
+      const y = Math.max(0, picture.y + picture.height - height);
+      await command(["overlay-add", OVERLAY_ID, x, y, file, offset, "bgra", width, height, stride]);
       if (generation === this.generation) this.shown = key;
       this.failures = 0;
     } catch (e) {
@@ -316,9 +337,54 @@ export class SeekPreview {
       this.warn(e);
       this.shown = null;
       // Rather no picture than one of another moment.
-      await command(["overlay-remove", OVERLAY_ID]).catch(() => undefined);
+      await this.removeOverlays([OVERLAY_ID, ...FAN_OVERLAY_IDS]);
       if (++this.failures >= MAX_FRAME_FAILURES) await this.disarm();
     }
+  }
+
+  /**
+   * The picture of the target between its neighbours. `false` if mpv refused the one in the middle: then nothing of
+   * the fan is left on the screen.
+   */
+  private async drawFan(targetSec: number, center: PreviewFrame, generation: number): Promise<boolean> {
+    const { source, command, status } = this.options;
+    const slots = trickplayFanLayout(this.screen, source.aspect, targetSec, status().durationSec, SEEK_STEP_S);
+    const cards = await Promise.all(
+      slots.map(async (slot) => ({
+        slot,
+        // A neighbour may be on a sheet that cannot be loaded: the others are shown without it.
+        frame:
+          slot.offset === 0
+            ? center
+            : await source.frame(slot.positionSec, { width: slot.width, height: slot.height }).catch(() => null),
+      })),
+    );
+    if (generation !== this.generation) return false;
+    const drawn = new Set<number>();
+    await Promise.all(
+      cards.map(async ({ slot, frame }) => {
+        if (!frame) return;
+        const { file, width, height, offset = 0, stride = width * 4 } = frame;
+        const id = FAN_OVERLAYS[slot.offset];
+        // overlay-add <id> <x> <y> <file> <offset> <fmt> <w> <h> <stride> <dw> <dh>
+        const args = [id, slot.x, slot.y, file, offset, "bgra", width, height, stride, slot.width, slot.height];
+        await command(["overlay-add", ...args]).then(
+          () => drawn.add(id),
+          () => undefined,
+        );
+      }),
+    );
+    // `close` has removed everything (or a new preview is open): these ids are not ours any more.
+    if (generation !== this.generation) return false;
+    const ok = drawn.has(FAN_OVERLAYS[0]);
+    // Cards without a picture (start and end of the film, errors) would keep the one of an earlier target.
+    const unused = FAN_OVERLAY_IDS.filter((id) => !ok || !drawn.has(id));
+    await this.removeOverlays(ok ? [OVERLAY_ID, ...unused] : unused);
+    return ok;
+  }
+
+  private async removeOverlays(ids: readonly number[]): Promise<void> {
+    await Promise.all(ids.map((id) => this.options.command(["overlay-remove", id]).catch(() => undefined)));
   }
 
   /** It does not work: give left and right back to mpv for the rest of the playback. */

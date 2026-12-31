@@ -120,6 +120,33 @@ export function ExperimentalSettings({
           Auf Standard zurücksetzen
         </Focusable>
       </SettingRow>
+      <section
+        aria-label="HTML-Player-Overlay"
+        className="flex flex-col gap-[0.9rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10"
+      >
+        <div>
+          <h3 className="text-[1.5rem] font-bold">HTML-Player-Overlay (Vorschau)</h3>
+          <p className="text-[1.15rem] leading-snug text-slate-400">
+            Merkt vor, dass die Bedienoberfläche des Players als Webseite über dem Film liegen soll. Eingeblendet wird
+            sie noch nicht: Am Fernseher bleibt es vorerst bei der eingebauten Oberfläche. Ansehen lässt sie sich im
+            Browser unter der Adresse unten.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-[0.8rem]">
+          <Choice
+            name="SET_PLAYER_HTML_OVERLAY"
+            value={experimental.player_html_overlay ? "on" : "off"}
+            options={[
+              { id: "off", label: "Aus (eingebaut)" },
+              { id: "on", label: "Ein (HTML-Overlay)" },
+            ]}
+            onChange={(value) => save({ player_html_overlay: value === "on" })}
+          />
+        </div>
+        <output aria-label="Overlay-Vorschau-URL" className="break-all font-mono text-[1.05rem] text-slate-400">
+          /api/v1/player/overlay
+        </output>
+      </section>
     </>
   );
 }

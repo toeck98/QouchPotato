@@ -837,6 +837,20 @@ describe("daemon playback", () => {
     expect((await call("POST", "/api/v1/player/tracks", { kind: "audio", id: 2 })).statusCode).toBe(200);
     expect((await call("POST", "/api/v1/player/tracks", { kind: "video", id: "no" })).statusCode).toBe(400);
 
+    const overlay = (body: object) => call("POST", "/api/v1/player/overlay/action", body);
+    expect((await call("GET", "/api/v1/player/overlay/state")).json()).toMatchObject({
+      ok: true,
+      active: true,
+      title: "Pilot",
+      seriesTitle: "The Show",
+    });
+    expect((await overlay({ type: "set_speed", speed: 1.5 })).statusCode).toBe(200);
+    expect(instance.commands).toContainEqual(["set_property", "speed", 1.5]);
+    expect((await overlay({ type: "set_speed", speed: 1 })).statusCode).toBe(200);
+    const sent = instance.commands.length;
+    expect((await overlay({ type: "select_track", kind: "audio", id: 99 })).statusCode).toBeGreaterThanOrEqual(400);
+    expect(instance.commands).toHaveLength(sent);
+
     smtc = null;
     expect((await call("POST", "/api/v1/media/transport", { action: "stop" })).statusCode).toBe(200);
     await waitFor(() => fake.reports("/Stopped").length === 1 && state().active_app === "launcher");
@@ -850,6 +864,8 @@ describe("daemon playback", () => {
     expect(playback.every((r) => r.authorization.includes(token))).toBe(true);
     expect((await call("GET", "/api/v1/player/tracks")).json()).toEqual({ ok: true, active: false, tracks: [] });
     expect((await call("POST", "/api/v1/player/tracks", { kind: "audio", id: 1 })).statusCode).toBe(409);
+    expect((await call("GET", "/api/v1/player/overlay/state")).json()).toEqual({ ok: true, active: false });
+    expect((await overlay({ type: "play_pause" })).statusCode).toBe(409);
     expect(warnings.join("\n")).not.toContain(token);
     expect(routePermission("GET", "/api/v1/player/tracks")).toBe("state.read");
     expect(routePermission("POST", "/api/v1/player/tracks")).toBe("input");
