@@ -9,7 +9,7 @@ import { defaultDataDir } from "../core/install-context.js";
 import { FocusGuard, SW, type WindowController, type WindowHandle } from "../platform/win32-window.js";
 import type { AppId } from "../state/types.js";
 import type { StateStore } from "../state/state-store.js";
-import type { YoutubeBridge } from "./youtube-bridge.js";
+import type { YoutubeBridge, YoutubeBridgeFeatures } from "./youtube-bridge.js";
 
 // ---------------------------------------------------------------------------
 // App types, launch parameters, browser profiles
@@ -367,6 +367,8 @@ export interface AppManagerOptions {
   youtubeUserAgent?: () => string;
   /** Whether the YouTube kiosk Edge extension is loaded, asked at every start. Default: `true` when a bridge is given. */
   youtubeExtensionEnabled?: () => boolean;
+  /** Individual features of the YouTube kiosk Edge extension, asked at every start. Default: all enabled. */
+  youtubeExtensionFeatures?: () => Partial<YoutubeBridgeFeatures>;
   /** Extension of the YouTube kiosk. Without it YouTube is closed when it leaves the screen. */
   youtubeBridge?: Pick<YoutubeBridge, "prepare" | "revoke" | "connected" | "background" | "bringToForeground">;
   /** Separate Chromium profile for the launcher so it never hands off to the YouTube instance. */
@@ -623,6 +625,10 @@ interface RunningApp {
   userAgent: string | undefined;
   /** YouTube only: whether the Edge extension was enabled when it was started. */
   extensionEnabled: boolean | undefined;
+  /** YouTube only: serialized feature flags the extension was started with. */
+  extensionFeaturesKey: string | undefined;
+  /** YouTube only: whether Home-pause was enabled when it was started. */
+  pauseOnHome: boolean | undefined;
   unsubscribe: () => void;
 }
 
@@ -1063,8 +1069,9 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
           this.opts.youtubeUserAgent?.(),
         );
         // Next to the profile, not inside it: the browser owns that directory.
+        const features = this.resolveYoutubeExtensionFeatures();
         const extension = this.isYoutubeExtensionEnabled()
-          ? this.opts.youtubeBridge?.prepare(`${profile}-bridge`)
+          ? this.opts.youtubeBridge?.prepare(`${profile}-bridge`, features)
           : undefined;
         return extension ? withExtension(cmd, extension) : cmd;
       }
@@ -1307,6 +1314,19 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     return this.opts.youtubeBridge !== undefined && (this.opts.youtubeExtensionEnabled?.() ?? true);
   }
 
+  private resolveYoutubeExtensionFeatures(): YoutubeBridgeFeatures {
+    const custom = this.opts.youtubeExtensionFeatures?.();
+    return {
+      backExit: custom?.backExit ?? true,
+      pauseOnHome: custom?.pauseOnHome ?? true,
+      kioskCss: custom?.kioskCss ?? true,
+    };
+  }
+
+  private youtubeExtensionFeaturesKey(features: YoutubeBridgeFeatures): string {
+    return `${features.backExit}:${features.pauseOnHome}:${features.kioskCss}`;
+  }
+
   /**
    * Home while YouTube is open: it stays behind the launcher, paused, and comes back as it was. If the extension
    * is not there or does not confirm the pause, YouTube is closed as before, so nothing keeps playing unseen.
@@ -1318,6 +1338,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       !bridge ||
       !entry ||
       !entry.extensionEnabled ||
+      !entry.pauseOnHome ||
       entry.backgrounded ||
       this.opts.closeOthersOnSwitch ||
       !bridge.connected
@@ -1386,6 +1407,9 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       backgrounded: false,
       userAgent: app === "youtube" ? this.opts.youtubeUserAgent?.() : undefined,
       extensionEnabled: app === "youtube" ? this.isYoutubeExtensionEnabled() : undefined,
+      extensionFeaturesKey:
+        app === "youtube" ? this.youtubeExtensionFeaturesKey(this.resolveYoutubeExtensionFeatures()) : undefined,
+      pauseOnHome: app === "youtube" ? this.resolveYoutubeExtensionFeatures().pauseOnHome : undefined,
       unsubscribe: () => {},
     };
     entry.unsubscribe = proc.onExit((exit) => this.handleExit(app, entry, exit));
@@ -1500,10 +1524,12 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private dropOutdatedYoutube(params: AppLaunchParams): void {
     const entry = this.running.get("youtube");
     if (!entry?.backgrounded) return;
+    const featuresKey = this.youtubeExtensionFeaturesKey(this.resolveYoutubeExtensionFeatures());
     if (
       params.url === undefined &&
       entry.userAgent === this.opts.youtubeUserAgent?.() &&
-      entry.extensionEnabled === this.isYoutubeExtensionEnabled()
+      entry.extensionEnabled === this.isYoutubeExtensionEnabled() &&
+      entry.extensionFeaturesKey === featuresKey
     )
       return;
     this.drop("youtube", entry);

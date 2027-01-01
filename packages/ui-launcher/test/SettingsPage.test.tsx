@@ -159,6 +159,9 @@ describe("SettingsPage", () => {
     const extRegion = screen.getByRole("region", { name: "YouTube-Erweiterung" });
     fireEvent.click(within(extRegion).getByRole("button", { name: "Ein" }));
     await settle();
+    expect(within(extRegion).getByText("Zurück beendet YouTube")).toBeInTheDocument();
+    expect(within(extRegion).getByText("Home pausiert YouTube")).toBeInTheDocument();
+    expect(within(extRegion).getByText("Kiosk-CSS")).toBeInTheDocument();
     expect(routes.patches).toEqual(
       [
         { youtube_user_agent_preset: "webos" },

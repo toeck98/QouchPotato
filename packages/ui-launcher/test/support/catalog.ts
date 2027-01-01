@@ -38,6 +38,9 @@ export function makeSettings(ui: Partial<Settings["ui"]> = {}): Settings {
       youtube_user_agent_preset: "default",
       youtube_user_agent_custom: "",
       youtube_extension_enabled: false,
+      youtube_extension_back_exit: true,
+      youtube_extension_pause_on_home: true,
+      youtube_extension_kiosk_css: true,
       player_html_overlay: false,
     },
   } as Settings;

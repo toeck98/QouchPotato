@@ -145,6 +145,52 @@ export function ExperimentalSettings({
             onChange={(value) => save({ youtube_extension_enabled: value === "on" })}
           />
         </div>
+        {experimental.youtube_extension_enabled && (
+          <div className="mt-[0.4rem] flex flex-col gap-[0.7rem] border-t border-white/10 pt-[0.9rem]">
+            <SettingRow
+              title="Zurück beendet YouTube"
+              description="Zurück/Escape auf der Startseite von YouTube beendet die App."
+            >
+              <Choice
+                name="SET_YT_EXT_BACK"
+                value={experimental.youtube_extension_back_exit ? "on" : "off"}
+                options={[
+                  { id: "on", label: "Ein" },
+                  { id: "off", label: "Aus" },
+                ]}
+                onChange={(value) => save({ youtube_extension_back_exit: value === "on" })}
+              />
+            </SettingRow>
+            <SettingRow
+              title="Home pausiert YouTube"
+              description="Home lässt YouTube pausiert im Hintergrund statt es zu schließen."
+            >
+              <Choice
+                name="SET_YT_EXT_HOME"
+                value={experimental.youtube_extension_pause_on_home ? "on" : "off"}
+                options={[
+                  { id: "on", label: "Ein" },
+                  { id: "off", label: "Aus" },
+                ]}
+                onChange={(value) => save({ youtube_extension_pause_on_home: value === "on" })}
+              />
+            </SettingRow>
+            <SettingRow
+              title="Kiosk-CSS"
+              description="Blendet Scrollbars, Mauszeiger und Browser-Fokusrahmen im YouTube-Kiosk aus."
+            >
+              <Choice
+                name="SET_YT_EXT_CSS"
+                value={experimental.youtube_extension_kiosk_css ? "on" : "off"}
+                options={[
+                  { id: "on", label: "Ein" },
+                  { id: "off", label: "Aus" },
+                ]}
+                onChange={(value) => save({ youtube_extension_kiosk_css: value === "on" })}
+              />
+            </SettingRow>
+          </div>
+        )}
       </section>
       <section
         aria-label="HTML-Player-Overlay"

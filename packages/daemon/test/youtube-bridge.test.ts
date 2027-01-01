@@ -42,6 +42,20 @@ describe("YoutubeBridge", () => {
     expect(bridge.authorize(configOf(target).token)).toBe(true);
   });
 
+  it("applies individual features: omits kiosk.css, returns flags in heartbeat, skips empty extension", async () => {
+    const bridge = make();
+    const target = path.join(dir, "youtube-bridge-features");
+    expect(bridge.prepare(target, { backExit: false, pauseOnHome: true, kioskCss: false })).toBe(target);
+    expect(existsSync(path.join(target, "kiosk.css"))).toBe(false);
+    const manifest = JSON.parse(readFileSync(path.join(target, "manifest.json"), "utf8")) as {
+      content_scripts: { css?: string[] }[];
+    };
+    expect(manifest.content_scripts[0]!.css).toBeUndefined();
+    expect(await bridge.heartbeat(null)).toMatchObject({ backExit: false, pauseOnHome: true });
+
+    expect(bridge.prepare(target, { backExit: false, pauseOnHome: false, kioskCss: false })).toBeNull();
+  });
+
   it("accepts no token before a start, after it, or a wrong one", () => {
     const bridge = make();
     expect(bridge.authorize("")).toBe(false);
@@ -73,7 +87,7 @@ describe("YoutubeBridge", () => {
 
     const paused = bridge.background();
     const next = await held;
-    expect(next).toEqual({ seq: hello.seq + 1, foreground: false });
+    expect(next).toEqual({ seq: hello.seq + 1, foreground: false, backExit: true, pauseOnHome: true });
     const following = bridge.heartbeat(next.seq);
     await expect(paused).resolves.toBe(true);
 

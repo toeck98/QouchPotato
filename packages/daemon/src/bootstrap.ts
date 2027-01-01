@@ -816,6 +816,14 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ...(native ? {} : { ensureDir: () => {} }),
       youtubeUserAgent: () => resolveYoutubeUserAgent(settings.get().experimental, config.apps.youtube.user_agent),
       youtubeExtensionEnabled: () => settings.get().experimental.youtube_extension_enabled,
+      youtubeExtensionFeatures: () => {
+        const exp = settings.get().experimental;
+        return {
+          backExit: exp.youtube_extension_back_exit,
+          pauseOnHome: exp.youtube_extension_pause_on_home,
+          kioskCss: exp.youtube_extension_kiosk_css,
+        };
+      },
       // Simulate runs write no files and have no browser that could load it (tests inject their own bridge).
       ...(native || options.youtubeBridge ? { youtubeBridge } : {}),
       ...options.appOptions,
