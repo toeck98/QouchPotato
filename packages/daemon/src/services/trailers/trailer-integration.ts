@@ -23,6 +23,7 @@ import { TrailerPipeline } from "./trailer-pipeline.js";
 import { TrailerResolver } from "./trailer-resolver.js";
 import { TrailerStore } from "./trailer-store.js";
 import { type CachedTrailer, TrailerSync } from "./trailer-sync.js";
+import { searchYoutube } from "./youtube-search.js";
 
 /** Builds the trailer downloads of the daemon. */
 
@@ -144,8 +145,17 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
           ...logging,
         })
       : null;
-  const { tmdb, kinocheck, igdb } = options.metadata;
-  const sources = [config.languages, config.youtube.enabled, tmdb.enabled, kinocheck.enabled, igdb.enabled];
+  const { tmdb, kinocheck, cinemeta, igdb } = options.metadata;
+  const services = [tmdb.enabled, kinocheck.enabled, cinemeta.enabled, igdb.enabled];
+  const sources = [config.languages, config.youtube.enabled, config.youtube.search, ...services];
+  const resolver = new TrailerResolver({
+    jellyfin,
+    metadata,
+    steam,
+    youtube: config.youtube.enabled,
+    language: () => settings.get().ui.language,
+    maxHeight: () => pipeline.maxHeight(),
+  });
 
   const sync: TrailerSync = new TrailerSync({
     config,
@@ -158,14 +168,16 @@ export function createTrailerIntegration(options: TrailerIntegrationOptions): Tr
     }),
     catalog: options.catalog,
     state,
-    resolver: new TrailerResolver({
-      jellyfin,
-      metadata,
-      steam,
-      youtube: config.youtube.enabled,
-      language: () => settings.get().ui.language,
-      maxHeight: () => pipeline.maxHeight(),
-    }),
+    resolver,
+    search:
+      config.youtube.enabled && config.youtube.search
+        ? async (title, job) => {
+            const query = await resolver.query(title);
+            if (!query) return [];
+            const search = { tools, cacheDir: dirs.ytDlp, languages: config.languages };
+            return store.withTempDir((dir) => searchYoutube(query, { ...job, dir }, search));
+          }
+        : null,
     pipeline,
     store,
     ...(options.downloads ? { downloads: options.downloads } : {}),

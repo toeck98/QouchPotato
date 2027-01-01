@@ -1,11 +1,12 @@
 import type { CatalogItem } from "@qouchpotato/protocol";
 import type { JellyfinAccountManager, JellyfinCredentials } from "../catalog/jellyfin-account-manager.js";
-import type { JellyfinClient } from "../catalog/jellyfin-client.js";
+import type { JellyfinClient, JellyfinItem } from "../catalog/jellyfin-client.js";
 import { type JsonClient, ServiceUnavailableError } from "../metadata/json-client.js";
 import type { MetadataService, TrailerSearch } from "../metadata/metadata-service.js";
 import { findSteamTrailers } from "./steam-trailers.js";
 import type { StoredCandidate } from "./trailer-index.js";
 import { type TrailerCandidate, TrailerError } from "./trailer-types.js";
+import type { TrailerQuery } from "./youtube-search.js";
 
 /** Finds the trailers of a card: files next to the film or on the store page first, then YouTube. */
 
@@ -94,6 +95,27 @@ export class TrailerResolver {
     return { lane, ref, open };
   }
 
+  /** What to search YouTube for; `null`: nothing that could be told from other titles. Only films and shows. */
+  async query(title: TrailerTitle): Promise<TrailerQuery | null> {
+    if (title.kind === "game") return null;
+    const { client } = this.options.jellyfin;
+    let answered = false;
+    for (const { account, token, deviceId } of await this.owners(title)) {
+      const item = await client.getTrailerInfo(title.ref, account.user_id, token, deviceId).catch(() => undefined);
+      answered ||= item !== undefined;
+      if (!item) continue;
+      const names = [item.Name ?? title.name, item.OriginalTitle ?? ""].filter((name) => name !== "");
+      return {
+        kind: title.kind,
+        names: [...new Set(names)],
+        year: item.ProductionYear ?? null,
+        ...(title.season ? { season: title.season } : {}),
+      };
+    }
+    if (answered) return null;
+    throw new TrailerError("NETWORK", "Jellyfin cannot be asked about the title");
+  }
+
   /** Accounts that see the title and want trailers. */
   private async owners(title: TrailerTitle): Promise<JellyfinCredentials[]> {
     const all = await this.options.jellyfin.accounts.credentials();
@@ -106,10 +128,10 @@ export class TrailerResolver {
       try {
         const item = await client.getTrailerInfo(title.ref, account.user_id, token, deviceId);
         if (!item) continue;
-        const local =
-          (item.LocalTrailerCount ?? 0) > 0
-            ? await client.getLocalTrailers(title.ref, account.user_id, token, deviceId)
-            : [];
+        // Without the local files there are still the online services.
+        const local = await this.local(item, () =>
+          client.getLocalTrailers(title.ref, account.user_id, token, deviceId),
+        );
         const ids = new Map(Object.entries(item.ProviderIds ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
         const tmdb = Number(ids.get("tmdb"));
         const imdb = ids.get("imdb");
@@ -127,14 +149,26 @@ export class TrailerResolver {
           }),
         );
         return {
-          candidates: [...local.map(({ Id }) => ({ lane: "jellyfin" as const, ref: Id })), ...online.candidates],
-          complete: online.complete,
+          candidates: [...local.candidates, ...online.candidates],
+          complete: local.complete && online.complete,
         };
       } catch {
         // Another account may still be able to answer.
       }
     }
     return { candidates: [], complete: false };
+  }
+
+  private async local(
+    { LocalTrailerCount: count = 0 }: JellyfinItem,
+    list: () => Promise<{ Id: string }[]>,
+  ): Promise<ResolvedTrailers> {
+    if (count <= 0) return { candidates: [], complete: true };
+    try {
+      return { candidates: (await list()).map(({ Id }) => ({ lane: "jellyfin", ref: Id })), complete: true };
+    } catch {
+      return { candidates: [], complete: false };
+    }
   }
 
   private async game(title: TrailerTitle): Promise<ResolvedTrailers> {

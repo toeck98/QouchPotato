@@ -1,6 +1,6 @@
 /** YouTube videos that could be the trailer of a title, and how to pick the best one. */
 
-export type YoutubeCandidateSource = "tmdb" | "kinocheck" | "jellyfin_remote" | "igdb";
+export type YoutubeCandidateSource = "tmdb" | "kinocheck" | "jellyfin_remote" | "igdb" | "cinemeta";
 
 export interface YoutubeCandidate {
   source: YoutubeCandidateSource;
@@ -48,7 +48,22 @@ const SOURCE_ORDER: Readonly<Record<YoutubeCandidateSource, number>> = {
   igdb: 0,
   kinocheck: 1,
   jellyfin_remote: 2,
+  cinemeta: 3,
 };
+
+/** For comparing names: lower case, without accents and punctuation, words separated by one space. */
+export function normalizeName(name: string): string {
+  return (
+    name
+      // Before normalising: that would turn ™ into the letters "TM".
+      .replace(/[™®©]/g, "")
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim()
+  );
+}
 
 /** Best first, each video once: language, source, official, trailer before teaser, name, resolution, newest. */
 export function rankTrailers(

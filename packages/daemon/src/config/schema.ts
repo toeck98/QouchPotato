@@ -402,6 +402,11 @@ export const metadataSchema = z
       .object({ enabled: z.boolean().default(true) })
       .strict()
       .prefault({}),
+    /** On by default: works without a key, by IMDb id. */
+    cinemeta: z
+      .object({ enabled: z.boolean().default(true) })
+      .strict()
+      .prefault({}),
     /** Client secret of an own confidential Twitch application: `QOUCHPOTATO_IGDB_CLIENT_SECRET`. */
     igdb: z
       .object({
@@ -438,6 +443,8 @@ export const trailersSchema = z
     youtube: z
       .object({
         enabled: z.boolean().default(true),
+        /** Search YouTube by name and year for films and shows no other source has a working trailer for. */
+        search: z.boolean().default(true),
         rate_limit_mbit: z.number().min(1).max(1000).default(50),
         min_interval_s: seconds.min(10).default(10),
         max_interval_s: seconds.default(30),

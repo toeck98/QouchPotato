@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { JsonClient } from "./json-client.js";
 import { CredentialsRejectedError, ServiceUnavailableError } from "./json-client.js";
-import { isYoutubeId, looksLikeTrailer, type YoutubeCandidate } from "./trailer-candidates.js";
+import { isYoutubeId, looksLikeTrailer, normalizeName, type YoutubeCandidate } from "./trailer-candidates.js";
 
 /**
  * Game trailers from IGDB (https://api-docs.igdb.com). Needs an own *confidential* Twitch application: the client
@@ -137,19 +137,6 @@ export class IgdbClient {
 
 function parseList<T extends z.ZodType>(body: unknown, schema: T): z.output<T>[] {
   return Array.isArray(body) ? body.flatMap((entry) => schema.safeParse(entry).data ?? []) : [];
-}
-
-function normalizeName(name: string): string {
-  return (
-    name
-      // Before normalising: that would turn ™ into the letters "TM".
-      .replace(/[™®©]/g, "")
-      .normalize("NFKD")
-      .replace(/\p{M}/gu, "")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, " ")
-      .trim()
-  );
 }
 
 function trailersOf(game: Game): YoutubeCandidate[] {
