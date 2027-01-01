@@ -80,6 +80,7 @@ export interface JellyfinChapter {
 export interface JellyfinItem {
   Id: string;
   Name?: string;
+  OriginalTitle?: string;
   Type?: string;
   SeriesName?: string;
   SeriesId?: string;
@@ -576,7 +577,7 @@ export class JellyfinClient {
 
   /** What is needed to find the trailers of an item. */
   getTrailerInfo(itemId: string, userId: string, token: string, deviceId: string): Promise<JellyfinItem | null> {
-    return this.getItem(itemId, userId, token, deviceId, "ProviderIds,RemoteTrailers,LocalTrailerCount");
+    return this.getItem(itemId, userId, token, deviceId, "ProviderIds,RemoteTrailers,LocalTrailerCount,OriginalTitle");
   }
 
   private async getItem(

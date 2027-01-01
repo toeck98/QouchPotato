@@ -870,6 +870,148 @@ describe("TrailerSync and the limits of YouTube", () => {
   });
 });
 
+describe("TrailerSync and the search on YouTube", () => {
+  const nothing = (): ResolvedTrailers => ({ candidates: [], complete: true });
+  type Search = NonNullable<TrailerSyncOptions["search"]>;
+  /** Searches that reach YouTube. */
+  const searching = (answer: (title: TrailerTitle, attempt: number) => string[] | TrailerErrorCode) => {
+    let attempt = 0;
+    return vi.fn<Search>(async (title, { onContact }) => {
+      onContact?.();
+      const result = answer(title, ++attempt);
+      if (typeof result === "string") throw new TrailerError(result, result);
+      return result;
+    });
+  };
+
+  it("searches only for titles that nobody knows a trailer for and loads what it finds", async () => {
+    const search = searching(() => [VIDEO]);
+    const t = await setup({
+      views: { home: view("home", [movie("known"), movie("rare")]) },
+      candidates: ({ ref }) =>
+        ref === "rare" ? nothing() : { candidates: [{ lane: "jellyfin", ref }], complete: true },
+      sync: { search },
+    });
+    await waitFor(() => t.state.getState().trailers?.ready === 2);
+    expect(search.mock.calls.map(([title]) => title.ref)).toEqual(["rare"]);
+    expect(t.loads).toContain(VIDEO);
+    expect(t.index.titles.get("jf:rare")).toMatchObject({
+      candidates: [],
+      searched: [{ lane: "youtube", ref: VIDEO }],
+      key: t.keyOf({ lane: "youtube", ref: VIDEO }),
+    });
+  });
+
+  it("also searches when every known video stopped working", async () => {
+    const search = searching(() => [VIDEO]);
+    const t = await setup({
+      candidates: () => ({ candidates: [{ lane: "youtube", ref: "deleted" }], complete: true }),
+      result: (c) => (c.ref === "deleted" ? "GONE" : 1),
+      sync: { search },
+    });
+    await waitFor(() => t.loads.includes("deleted"));
+    await waitFor(() => t.index.titles.get("jf:m0")?.searched.length === 1);
+    expect(search).toHaveBeenCalledOnce();
+    expect(t.sync.queue().counts.failed).toBe(0);
+  });
+
+  it("calls a title without trailer only after the search, and searches again after three days", async () => {
+    let now = Date.now();
+    let release = (_found: string[]) => {};
+    const search = vi.fn<Search>(() => new Promise((resolve) => (release = resolve)));
+    const t = await setup({ candidates: nothing, sync: { search }, now: () => now });
+    await waitFor(() => search.mock.calls.length === 1);
+    expect(await t.sync.preview("jf:m0")).toEqual({ status: "pending" });
+    expect(t.sync.queue().counts).toMatchObject({ queued: 1, failed: 0 });
+    release([]);
+    await waitFor(() => t.sync.queue().counts.failed === 1);
+    expect(t.sync.queue().items[0]).toMatchObject({ error: "NOT_FOUND" });
+    expect(await t.sync.preview("jf:m0")).toEqual({ status: "unavailable" });
+    now += 2 * DAY;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(search).toHaveBeenCalledOnce();
+    now += DAY;
+    await waitFor(() => search.mock.calls.length === 2);
+    release([]);
+  });
+
+  it("does not search during the VPN", async () => {
+    const vpn = searching(() => []);
+    const connected = await setup({
+      candidates: nothing,
+      sync: { search: vpn, timings: { startDelayMs: 40, publishMs: 1, resumeMs: 20, pollMs: 10 } },
+    });
+    connected.state.update({ vpn: { connected: true } });
+    await waitFor(() => (connected.index.titles.get("jf:m0")?.resolve_at ?? 0) > 0);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(vpn).not.toHaveBeenCalled();
+    connected.state.update({ vpn: { connected: false } });
+    await waitFor(() => vpn.mock.calls.length === 1);
+  });
+
+  it("does not search for a title that was set to have no trailer", async () => {
+    const none = searching(() => []);
+    const chosen = await setup({
+      views: { home: view("home", [movie("off")]) },
+      candidates: nothing,
+      settings: { overrides: [{ title: "jf:off", video: null }] },
+      sync: { search: none },
+    });
+    await waitFor(() => (chosen.index.titles.get("jf:off")?.resolve_at ?? 0) > 0);
+    await chosen.settled();
+    expect(none).not.toHaveBeenCalled();
+  });
+
+  it.each(["NETWORK", "TOOL_MISSING"] as const)("does not try one title after the other after %s", async (code) => {
+    const search = searching(() => code);
+    const t = await setup({
+      views: { home: view("home", [movie("x"), movie("y")]) },
+      candidates: nothing,
+      // Nothing was asked: without the rest the next title would follow at once.
+      sync: { search: vi.fn<Search>((title, { signal }) => search(title, { signal })) },
+    });
+    await waitFor(() => (t.index.titles.get("jf:x")?.search_at ?? 0) > 0);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(search).toHaveBeenCalledOnce();
+  });
+
+  it("rests after a broken tool, also after a restart, until there is a new yt-dlp", async () => {
+    const warn = vi.fn();
+    const broken = searching(() => "TOOL_OUTDATED");
+    const rejected = await setup({
+      views: { home: view("home", [movie("x"), movie("y")]) },
+      candidates: nothing,
+      sync: { search: broken, log: { info: () => {}, warn } },
+    });
+    await waitFor(() => warn.mock.calls.some(([m]) => String(m).includes("searching YouTube is paused until")));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(broken).toHaveBeenCalledOnce();
+    expect(rejected.store.laneState("search")?.reason).toBe("TOOL_OUTDATED");
+    rejected.sync.ytDlpUpdated();
+    expect(rejected.store.laneState("search")?.open_until).toBe(0);
+  });
+
+  it("keeps what is known when a service cannot be asked", async () => {
+    let now = Date.now();
+    let complete = true;
+    const t = await setup({
+      candidates: () => ({
+        candidates: [{ lane: "jellyfin", ref: complete ? "german" : "english" }],
+        complete,
+      }),
+      now: () => now,
+    });
+    await waitFor(() => t.state.getState().trailers?.ready === 1);
+    await t.settled();
+    complete = false;
+    now += 8 * DAY;
+    await waitFor(() => t.resolve.mock.calls.length === 2);
+    await waitFor(() => t.index.titles.get("jf:m0")?.candidates.length === 2);
+    expect(t.index.titles.get("jf:m0")?.candidates.map((c) => c.ref)).toEqual(["german", "english"]);
+    expect(t.loads).toEqual(["german"]);
+  });
+});
+
 describe("TrailerResolver", () => {
   const title = (extra: Partial<TrailerTitle> = {}): TrailerTitle => ({
     id: "jf:1",
@@ -940,6 +1082,27 @@ describe("TrailerResolver", () => {
     const t = setupResolver();
     t.client.getTrailerInfo.mockRejectedValue(new Error("offline"));
     expect(await t.resolver.resolve(title())).toEqual({ candidates: [], complete: false });
+  });
+
+  it("asks the online services although the local files cannot be listed", async () => {
+    const t = setupResolver({ item: { Id: "1", LocalTrailerCount: 1 } });
+    t.client.getLocalTrailers.mockRejectedValue(new Error("HTTP 500"));
+    expect(await t.resolver.resolve(title())).toEqual({
+      candidates: [{ lane: "youtube", ref: "aqz-KE-bpKQ" }],
+      complete: false,
+    });
+  });
+
+  it("describes films and shows for the search, but never games", async () => {
+    const t = setupResolver({ item: { Id: "1", Name: "Matrix", OriginalTitle: "The Matrix", ProductionYear: 1999 } });
+    expect(await t.resolver.query(title())).toEqual({ kind: "movie", names: ["Matrix", "The Matrix"], year: 1999 });
+    expect(await t.resolver.query(title({ kind: "tv", season: 2 }))).toMatchObject({ kind: "tv", season: 2 });
+    expect(await t.resolver.query(title({ provider: "steam", kind: "game" }))).toBeNull();
+    const deleted = setupResolver();
+    deleted.client.getTrailerInfo.mockResolvedValue(null as never);
+    expect(await deleted.resolver.query(title())).toBeNull();
+    t.client.getTrailerInfo.mockRejectedValue(new Error("offline"));
+    await expect(t.resolver.query(title())).rejects.toMatchObject({ code: "NETWORK" });
   });
 
   it("asks nobody about YouTube when it is off", async () => {

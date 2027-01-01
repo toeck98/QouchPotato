@@ -1,5 +1,6 @@
 import type { MetadataConfig } from "../../config/schema.js";
 import type { SecretKey } from "../../core/secret-store.js";
+import { CinemetaClient, isImdbId } from "./cinemeta.js";
 import { IgdbClient } from "./igdb.js";
 import { JsonClient, ServiceUnavailableError } from "./json-client.js";
 import { KinoCheckClient } from "./kinocheck.js";
@@ -53,17 +54,24 @@ export class MetadataService {
   private readonly clients: JsonClient[] = [];
   private readonly tmdb: TmdbClient | null = null;
   private readonly kinocheck: KinoCheckClient | null = null;
+  private readonly cinemeta: CinemetaClient | null = null;
   private readonly igdb: IgdbClient | null = null;
 
   constructor(private readonly options: MetadataServiceOptions) {
     const { config, fetch: f, secret } = options;
     if (!f) return;
-    const client = (name: string, gapMs: number, limitPauseMs: number): JsonClient => {
+    const client = (
+      name: string,
+      gapMs: number,
+      limitPauseMs: number,
+      redirects: "error" | "missing" = "error",
+    ): JsonClient => {
       const http = new JsonClient({
         name,
         fetch: f,
         gapMs: options.gapMs ?? gapMs,
         limitPauseMs,
+        redirects,
         ...(options.now ? { now: options.now } : {}),
         ...(options.log ? { log: options.log } : {}),
       });
@@ -76,6 +84,9 @@ export class MetadataService {
     if (config.kinocheck.enabled) {
       this.kinocheck = new KinoCheckClient(client("KinoCheck", 1000, 24 * HOUR_MS), () => secret("kinocheck.api_key"));
     }
+    if (config.cinemeta.enabled) {
+      this.cinemeta = new CinemetaClient(client("Cinemeta", 500, HOUR_MS, "missing"));
+    }
     if (config.igdb.enabled) {
       // Limit: 4 requests per second.
       this.igdb = new IgdbClient(client("IGDB", 300, 60_000), {
@@ -87,7 +98,7 @@ export class MetadataService {
   }
 
   async videoTrailers(title: VideoTitle): Promise<TrailerSearch> {
-    const { tmdb, kinocheck } = this;
+    const { tmdb, kinocheck, cinemeta } = this;
     const languages = this.options.languages();
     const search = new Search();
     const id =
@@ -107,12 +118,18 @@ export class MetadataService {
         }
         search.add(await search.ask(() => tmdb.trailers(ref, languages)));
       }
-      // The quota is small: only ask for what TMDB does not have in the preferred language.
-      const [preferred] = languages;
-      const known = [...season, ...search.candidates].some((c) => c.language === preferred && c.type === "Trailer");
-      if (kinocheck && preferred && !known && this.options.kinocheck?.() !== false) {
-        search.add(await search.ask(() => kinocheck.trailers(ref, preferred)));
-      }
+    }
+    const [preferred] = languages;
+    const imdb = isImdbId(title.imdb) ? title.imdb : null;
+    /** The others are only asked for what is not there in the preferred language: fewer requests, small quota. */
+    const known = (): boolean =>
+      [...season, ...search.candidates].some((c) => c.language === preferred && c.type === "Trailer");
+    const anyId = id ?? imdb;
+    if (kinocheck && anyId && preferred && !known() && this.options.kinocheck?.() !== false) {
+      search.add(await search.ask(() => kinocheck.trailers({ type: title.kind, id: anyId }, preferred)));
+    }
+    if (cinemeta && imdb && !known()) {
+      search.add(await search.ask(() => cinemeta.trailers(title.kind, imdb)));
     }
     for (const { url, name } of title.remote_trailers ?? []) {
       const video_id = youtubeIdFromUrl(url);

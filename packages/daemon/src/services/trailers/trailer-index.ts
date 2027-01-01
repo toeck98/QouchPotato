@@ -28,6 +28,10 @@ const titleSchema = z.object({
   candidates: z.array(candidateSchema),
   /** Look for videos again after this time, 0 = never looked. */
   resolve_at: z.number(),
+  /** Found by searching YouTube, because none of `candidates` works. */
+  searched: z.array(candidateSchema).catch([]),
+  /** No other search before this time, 0 = never searched. */
+  search_at: z.number().catch(0),
   /** Finished file. */
   key: z.string().regex(TRAILER_KEY).nullable(),
   /** Size of the last file, to know whether it fits before loading it again. */
@@ -81,7 +85,7 @@ export class TrailerIndex {
     const stale = data.sources !== this.options.sources;
     for (const [id, value] of Object.entries(data.titles)) {
       const entry = titleSchema.safeParse(value).data;
-      if (entry) this.titles.set(id, stale ? { ...entry, resolve_at: 0 } : entry);
+      if (entry) this.titles.set(id, stale ? { ...entry, resolve_at: 0, search_at: 0 } : entry);
     }
     for (const [name, until] of Object.entries(data.blocked)) this.blocked.set(name, until);
     for (const [name, at] of Object.entries(data.provider_seen)) this.providerSeen.set(name, at);
@@ -98,6 +102,8 @@ export class TrailerIndex {
         last_seen: now,
         candidates: [],
         resolve_at: 0,
+        searched: [],
+        search_at: 0,
         key: null,
         bytes: 0,
         failures: 0,

@@ -59,6 +59,30 @@ weder Spiele noch laufende Wiedergabe beeinträchtigen.
 - Für die Lautheit genügt eine Messung (`loudnorm`) und eine feste Verstärkung (`volume`). Das entspricht dem linearen
   Modus von `loudnorm`, fällt aber nie auf die dynamische Regelung zurück.
 
+## Suche nach dem richtigen Video (2027-01-01)
+
+Viele Titel blieben ohne Trailer: Ohne TMDB-Schlüssel kamen Videos nur aus Jellyfin und von KinoCheck. KinoCheck kennt
+vor allem neuere Titel. Stichprobe mit 14 bekannten Filmen und Serien, Abfrage per IMDb-ID:
+
+| Dienst (ohne Schlüssel) | Titel mit Trailer | Bemerkung                                           |
+| ----------------------- | ----------------- | --------------------------------------------------- |
+| KinoCheck (deutsch)     | 6 von 14          | Englisch brachte keinen weiteren Titel              |
+| Cinemeta                | 14 von 14         | ohne Angabe der Sprache                             |
+| iTunes Search API       | –                 | liefert keine Filme mehr (0 Treffer), nicht genutzt |
+
+Reihenfolge für Filme und Serien:
+
+1. lokale Trailer aus Jellyfin,
+2. TMDB (nur mit Schlüssel), auch für die Staffel,
+3. KinoCheck per TMDB- oder IMDb-ID und danach Cinemeta per IMDb-ID, solange kein Trailer in der bevorzugten Sprache da
+   ist,
+4. Links aus Jellyfin (`RemoteTrailers`); bei gleicher Sprache stehen sie vor Cinemeta,
+5. Suche bei YouTube mit `yt-dlp`, wenn nichts davon funktioniert, also auch, wenn alle Videos gelöscht oder gesperrt sind.
+
+Die Suche hat eigene Grenzen (40 pro Stunde, 200 pro Tag) und einen eigenen Circuit Breaker, ruht beim VPN und wird
+frühestens nach drei Tagen wiederholt. Ein Video zählt nur, wenn sein Titel genau diesen Film nennt und das Jahr passt;
+bei Serien muss Jahr oder Staffel dabeistehen. Lieber kein Trailer als der eines Remakes.
+
 ## Reihenfolge und Aufräumen
 
 - Reihenfolge: fokussierte Karte, die ersten drei Karten jeder Zeile der Startseite, ihr Rest, die anderen Bereiche,
