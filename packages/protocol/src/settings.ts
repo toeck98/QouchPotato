@@ -296,6 +296,8 @@ export const experimentalSettingsSchema = z
     youtube_user_agent_custom: youtubeUserAgentCustomSchema.default(""),
     /** Show the player HUD as a transparent HTML page on top of mpv. Stored only: there is no WebView2 host yet. */
     player_html_overlay: z.boolean().default(false),
+    /** Show the status bar and the legend of the colour keys at the bottom of „Start“. */
+    dashboard_bars: z.boolean().default(false),
   })
   .strict();
 

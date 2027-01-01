@@ -165,6 +165,23 @@ describe("SettingsPage", () => {
     );
   });
 
+  it("shows the bars of „Start“ only if asked to", async () => {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    await renderPage("experimental");
+    const row = within(screen.getByRole("region", { name: "Leisten auf der Startseite" }));
+    const option = (name: string) => row.getByRole("button", { name });
+    expect(option("Aus")).toHaveAttribute("aria-pressed", "true");
+    for (const name of ["An", "Aus"]) {
+      fireEvent.click(option(name));
+      await settle();
+      expect(option(name)).toHaveAttribute("aria-pressed", "true");
+    }
+    expect(routes.patches).toEqual([
+      { experimental: { dashboard_bars: true } },
+      { experimental: { dashboard_bars: false } },
+    ]);
+  });
+
   it("says that Steam needs no setup", async () => {
     installCatalogRoutes(installDaemonFakes());
     await renderPage("steam");

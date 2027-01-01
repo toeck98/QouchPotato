@@ -138,8 +138,10 @@ export class MusicService {
 
   async setVolume({ volume, muted }: MusicVolumeRequest): Promise<MusicState> {
     const { backend } = this.requireOn();
+    // Unmuting brings back the volume from before, so the new one has to come last.
+    if (muted === false) await backend.setMuted(false);
     if (volume !== undefined) await backend.setVolume(volume);
-    if (muted !== undefined) await backend.setMuted(muted);
+    if (muted === true) await backend.setMuted(true);
     return this.answer();
   }
 

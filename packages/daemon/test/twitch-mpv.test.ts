@@ -192,6 +192,8 @@ describe("TwitchPlayer with mpv", () => {
     await player.play("anna");
     expect(player.handleKey("channel_up")).toBe(true);
     await playing("ben");
+    // The arrows, OK and Back are pressed for mpv, which knows what they mean.
+    for (const key of ["UP", "ENTER", "BACK"] as const) expect(player.handleRemoteKey(key)).toBe(false);
     expect(loaded()).toBe(address("ben"));
     press("next");
     await playing("carl");

@@ -17,9 +17,13 @@ import {
 import {
   currentSong,
   type DaemonClient,
+  MUSIC_VOLUME_LEVELS,
   type MusicEntry,
   type MusicItem,
   musicNotice,
+  musicVolumeAt,
+  musicVolumeLabel,
+  musicVolumeLevel,
   playlistsHint,
   type MusicRepeatMode,
   type MusicState,
@@ -200,12 +204,12 @@ function Player({ music, control }: { music: MusicState; control: UseMusic }) {
         <Volume2 className="h-5 w-5 shrink-0" aria-hidden="true" />
         <Slider
           label="Lautstärke der Musik"
-          value={music.volume}
-          max={100}
+          value={musicVolumeLevel(music)}
+          max={MUSIC_VOLUME_LEVELS}
           disabled={!loaded}
-          onChange={(volume) => control.volume({ volume })}
+          onChange={(level) => control.volume(musicVolumeAt(level))}
         />
-        <span className="w-10 text-right">{music.volume} %</span>
+        <span className="w-12 text-right">{musicVolumeLabel(music)}</span>
       </div>
     </Section>
   );

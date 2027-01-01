@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import type { CatalogPlayResult, TwitchPlayerMode } from "@qouchpotato/protocol";
+import type { CatalogPlayResult, RemoteKey, TwitchPlayerMode } from "@qouchpotato/protocol";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { SettingsStore } from "../../core/settings-store.js";
@@ -42,7 +42,8 @@ type PlayerReport = z.output<typeof reportSchema>;
 /** What the page is told. `show` also after a reload of the page. */
 export type TwitchPageMessage =
   | { type: "show"; login: string; name: string; title: string | null; game: string | null; chat: boolean }
-  | { type: "play" | "pause" };
+  /** `toggle`: the page knows better than the daemon whether it plays. */
+  | { type: "play" | "pause" | "toggle" };
 
 export interface TwitchPlayerOptions {
   twitch: Pick<TwitchService, "followed" | "find">;
@@ -72,6 +73,16 @@ const MPV_KEYS: Readonly<Record<string, string>> = {
   // Nothing to seek in a live stream.
   LEFT: "none",
   RIGHT: "none",
+};
+
+/** Keys of the remote while the embed is on the screen, mapped like those of its page. */
+const EMBED_KEYS: Readonly<Partial<Record<RemoteKey, "next" | "previous" | "chat" | "toggle" | "back">>> = {
+  UP: "next",
+  DOWN: "previous",
+  LEFT: "chat",
+  RIGHT: "chat",
+  ENTER: "toggle",
+  BACK: "back",
 };
 
 /** What the built-in player needs of {@link PlayerHost}. */
@@ -188,6 +199,19 @@ export class TwitchPlayer implements MediaTelemetryAdapter {
     if (key === "channel_up" || key === "next") this.zap(1);
     else if (key === "channel_down" || key === "previous") this.zap(-1);
     else void this.sendTransport(key === "toggle" ? "play_pause" : key);
+    return true;
+  }
+
+  /**
+   * Keys of the remote (TV, phone, Home Assistant) for the embed. They must not be pressed on this computer: the
+   * frames of Twitch take the focus of the window, and the page around them would never see the key. mpv gets its
+   * keys itself.
+   */
+  handleRemoteKey(key: RemoteKey): boolean {
+    const action = EMBED_KEYS[key];
+    if (!action || !this.onScreen || this.mpv) return false;
+    if (action === "toggle") this.send({ type: "toggle" });
+    else this.report({ event: action });
     return true;
   }
 

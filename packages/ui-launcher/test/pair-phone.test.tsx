@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { PAIR_QR_TIMEOUT_MS } from "../src/App";
 import { DAEMON_UNAUTHORIZED, useDaemon } from "../src/useDaemon";
+import { withBars } from "./support/catalog";
 import { flushAsync, installDaemonFakes } from "./support/daemon-fakes";
 
 /** The pairing QR code carries the API token: hidden by default, shown on demand, gone after 60 s. */
@@ -12,6 +13,7 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/?token=tv-secret");
   fakes = installDaemonFakes();
+  fakes.settings = withBars();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -45,6 +47,7 @@ describe("Launcher: 'Handy koppeln'", () => {
   it("shows the QR code with the token after a click, focused inside the overlay", async () => {
     const qr = vi.spyOn(QRCode, "toDataURL");
     render(<App />);
+    await flushAsync();
     fireEvent.click(pairButton());
     expect(dialog()).toBeInTheDocument();
     await waitFor(() => expect(qr).toHaveBeenCalled());
@@ -61,6 +64,7 @@ describe("Launcher: 'Handy koppeln'", () => {
     vi.useFakeTimers();
     expect(PAIR_QR_TIMEOUT_MS).toBe(60_000);
     render(<App />);
+    await flushAsync();
     fireEvent.click(pairButton());
     expect(dialog()).toBeInTheDocument();
 
@@ -83,14 +87,16 @@ describe("Launcher: 'Handy koppeln'", () => {
   ])("closes immediately via %s", async (_label, close) => {
     vi.useFakeTimers();
     render(<App />);
+    await flushAsync();
     fireEvent.click(pairButton());
     expect(dialog()).toBeInTheDocument();
     act(() => close());
     expect(dialog()).toBeNull();
   });
 
-  it("clicks inside the panel do not close it", () => {
+  it("clicks inside the panel do not close it", async () => {
     render(<App />);
+    await flushAsync();
     fireEvent.click(pairButton());
     fireEvent.click(screen.getByRole("dialog", { name: "QR-Code zum Koppeln" }));
     expect(dialog()).toBeInTheDocument();
@@ -99,6 +105,7 @@ describe("Launcher: 'Handy koppeln'", () => {
   it("clears the timer on close: a re-opened QR code gets its own full 60 s", async () => {
     vi.useFakeTimers();
     render(<App />);
+    await flushAsync();
     fireEvent.click(pairButton());
     await advance(40_000);
     fireEvent.click(screen.getByRole("button", { name: "QR-Code schließen" }));
@@ -114,13 +121,15 @@ describe("Launcher: 'Handy koppeln'", () => {
   it("clears the timer when the launcher unmounts", async () => {
     vi.useFakeTimers();
     const { unmount } = render(<App />);
+    await flushAsync();
     fireEvent.click(pairButton());
     unmount();
     expect(() => vi.advanceTimersByTime(PAIR_QR_TIMEOUT_MS)).not.toThrow();
   });
 
-  it("Escape closes the pairing overlay before the VPN drawer", () => {
+  it("Escape closes the pairing overlay before the VPN drawer", async () => {
     render(<App />);
+    await flushAsync();
     fireEvent.keyDown(window, { key: "F1" });
     expect(screen.getByRole("complementary")).toBeInTheDocument();
     fireEvent.click(pairButton());

@@ -1,5 +1,5 @@
 import { act } from "@testing-library/react";
-import type { CapabilitiesResponse } from "@qouchpotato/ui-core";
+import type { CapabilitiesResponse, Settings } from "@qouchpotato/ui-core";
 import { vi } from "vitest";
 import type { SystemState } from "../../src/types";
 
@@ -164,6 +164,8 @@ export function installDaemonFakes(initial: SystemState = makeState()) {
     state: initial,
     /** Served by GET /api/v1/capabilities when set (otherwise `{ ok: true }` like every other route). */
     capabilities: null as CapabilitiesResponse | null,
+    /** Served by GET /api/v1/settings when set. */
+    settings: null as Settings | null,
     offline: false,
     calls: [] as FetchCall[],
     get posts(): FetchCall[] {
@@ -180,7 +182,9 @@ export function installDaemonFakes(initial: SystemState = makeState()) {
         ? ctx.state
         : method === "GET" && url.endsWith("/api/v1/capabilities") && ctx.capabilities
           ? ctx.capabilities
-          : { ok: true };
+          : method === "GET" && url.endsWith("/api/v1/settings") && ctx.settings
+            ? { ok: true, settings: ctx.settings }
+            : { ok: true };
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { "Content-Type": "application/json" },

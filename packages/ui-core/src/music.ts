@@ -38,6 +38,33 @@ export function useMusicPosition(music: MusicState): number {
   return musicPosition(music, now);
 }
 
+/** The volume has this many levels, and 0 = silent. */
+export const MUSIC_VOLUME_LEVELS = 10;
+const LEVEL_PCT = 100 / MUSIC_VOLUME_LEVELS;
+
+/** Level 0..10. What can be heard is never 0, also if the app itself was set to something in between. */
+export function musicVolumeLevel({ volume }: Pick<MusicState, "volume">): number {
+  const level = Math.min(MUSIC_VOLUME_LEVELS, Math.max(0, Math.round(volume / LEVEL_PCT)));
+  return volume > 0 ? Math.max(1, level) : 0;
+}
+
+/** Sets a level; anything that can be heard also ends the mute. */
+export function musicVolumeAt(level: number): MusicVolumeRequest {
+  const volume = Math.min(MUSIC_VOLUME_LEVELS, Math.max(0, Math.round(level))) * LEVEL_PCT;
+  return volume > 0 ? { volume, muted: false } : { volume };
+}
+
+/** One level louder or quieter. Quieter leaves a mute alone. */
+export function musicVolumeStep(music: Pick<MusicState, "volume">, step: 1 | -1): MusicVolumeRequest {
+  const change = musicVolumeAt(musicVolumeLevel(music) + step);
+  return step > 0 ? change : { volume: change.volume };
+}
+
+export function musicVolumeLabel(music: Pick<MusicState, "volume" | "muted">): string {
+  const level = musicVolumeLevel(music);
+  return music.muted || level === 0 ? "Stumm" : `${level * LEVEL_PCT} %`;
+}
+
 /** What to do before music can play; `null` = nothing. */
 export function musicNotice(music: MusicState): { title: string; text: string; action: string | null } | null {
   switch (music.status) {

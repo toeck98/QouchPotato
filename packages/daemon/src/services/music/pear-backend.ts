@@ -18,6 +18,7 @@ import {
   queueIndexOf,
 } from "./pear-api.js";
 import { PEAR_HOME, type PearApp } from "./pear-app.js";
+import { PearVolume } from "./pear-volume.js";
 
 /** Plays music with Pear Desktop, which runs on its own in the background. */
 
@@ -53,6 +54,7 @@ export class PearBackend implements MusicBackend {
   private searches: Promise<unknown> = Promise.resolve();
   /** The latest wish wins: a start that takes long must not replace it. */
   private wish = 0;
+  private readonly volume = new PearVolume();
   private readonly fetchFn: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
@@ -108,11 +110,19 @@ export class PearBackend implements MusicBackend {
   }
 
   async setVolume(volume: number): Promise<void> {
-    await this.requireApi().call("POST", "volume", { volume });
+    const api = this.requireApi();
+    // First: the report may overtake the answer.
+    this.volume.ask(volume);
+    await api.call("POST", "volume", { volume });
+    // The next step counts from here, even if it comes before the report.
+    if (this.volume.isLatest(volume)) this.change({ volume });
   }
 
+  /** The app only knows a button, so the next press must not rely on a report that is still on its way. */
   async setMuted(muted: boolean): Promise<void> {
-    if (muted !== this.playback.muted) await this.requireApi().call("POST", "toggle-mute");
+    if (muted === this.playback.muted) return;
+    await this.requireApi().call("POST", "toggle-mute");
+    this.change({ muted });
   }
 
   async setShuffle(on: boolean): Promise<void> {
@@ -298,9 +308,12 @@ export class PearBackend implements MusicBackend {
     } catch {
       return;
     }
-    const next = applyPearMessage(this.playback, message);
-    if (!next) return;
-    this.playback = next;
+    const next = applyPearMessage(this.playback, message, (reported) => this.volume.read(reported));
+    if (next) this.change(next);
+  }
+
+  private change(patch: Partial<MusicPlayback>): void {
+    this.playback = { ...this.playback, ...patch };
     this.onChange?.();
   }
 

@@ -167,6 +167,10 @@
     "experimental": {
       "additionalProperties": false,
       "properties": {
+        "dashboard_bars": {
+          "default": false,
+          "type": "boolean"
+        },
         "player_html_overlay": {
           "default": false,
           "type": "boolean"
@@ -195,7 +199,8 @@
       "required": [
         "youtube_user_agent_preset",
         "youtube_user_agent_custom",
-        "player_html_overlay"
+        "player_html_overlay",
+        "dashboard_bars"
       ],
       "type": "object"
     },

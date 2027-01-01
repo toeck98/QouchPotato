@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import QRCode from "qrcode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
+import { withBars } from "./support/catalog";
 import { FakeWebSocket, flushAsync, installDaemonFakes, makeState } from "./support/daemon-fakes";
 
 /**
@@ -34,6 +35,7 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     fakes.calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url === "/api/v1/state") return json(makeState());
+    if (url === "/api/v1/settings") return json({ ok: true, settings: withBars() });
     if (url === "/api/v1/capabilities") {
       return json({
         protocol_version: 2,

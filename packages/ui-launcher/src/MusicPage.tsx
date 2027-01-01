@@ -21,6 +21,8 @@ import {
   type MusicEntry,
   type MusicItem,
   musicNotice,
+  musicVolumeLabel,
+  musicVolumeStep,
   playlistsHint,
   type MusicRepeatMode,
   type MusicState,
@@ -36,7 +38,6 @@ import { Cover } from "./MiniPlayer";
 import { TextField } from "./settings-ui";
 import type { SettingsTab } from "./SettingsPage";
 
-const VOLUME_STEP = 5;
 const NEXT_REPEAT: Readonly<Record<MusicRepeatMode, MusicRepeatMode>> = { none: "all", all: "one", one: "none" };
 const REPEAT_LABEL: Readonly<Record<MusicRepeatMode, string>> = {
   none: "Wiederholen: aus",
@@ -224,7 +225,7 @@ function Player({ music, control }: { music: MusicState; control: UseMusic }) {
         </Focusable>
         <Focusable
           focusKey="MUSIC_VOL_DOWN"
-          onPress={() => control.volume({ volume: Math.max(0, music.volume - VOLUME_STEP) })}
+          onPress={() => control.volume(musicVolumeStep(music, -1))}
           disabled={!loaded}
           label="Musik leiser"
           className={toggle(false)}
@@ -232,11 +233,11 @@ function Player({ music, control }: { music: MusicState; control: UseMusic }) {
           <Volume1 className={ICON} aria-hidden="true" />
         </Focusable>
         <output aria-label="Lautstärke der Musik" className="w-[4.4rem] text-center text-[1.3rem] tabular-nums">
-          {music.muted ? "Stumm" : `${music.volume} %`}
+          {musicVolumeLabel(music)}
         </output>
         <Focusable
           focusKey="MUSIC_VOL_UP"
-          onPress={() => control.volume({ volume: Math.min(100, music.volume + VOLUME_STEP), muted: false })}
+          onPress={() => control.volume(musicVolumeStep(music, 1))}
           disabled={!loaded}
           label="Musik lauter"
           className={toggle(false)}

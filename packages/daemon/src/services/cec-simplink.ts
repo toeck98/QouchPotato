@@ -348,6 +348,8 @@ export interface CecSimplinkDeps {
   injector: InputInjector;
   /** `true`: the key was handled and is not pressed on this computer. */
   onMediaKey?: (key: MediaKey) => boolean;
+  /** The app on the screen takes its keys from the daemon. `true`: as above. */
+  onAppKey?: (key: RemoteKey) => boolean;
   runner?: CecProcessRunner;
   /** Base reconnect delay (doubles per attempt: 1 s → 2 s → … → 60 s). Default 1000 ms. */
   reconnectDelayMs?: number;
@@ -378,6 +380,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
   private readonly state: StateStore;
   private readonly injector: InputInjector;
   private readonly onMediaKey: CecSimplinkDeps["onMediaKey"];
+  private readonly onAppKey: CecSimplinkDeps["onAppKey"];
   private readonly runner: CecProcessRunner;
   private readonly reconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
@@ -406,6 +409,7 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     this.state = deps.state;
     this.injector = deps.injector;
     this.onMediaKey = deps.onMediaKey;
+    this.onAppKey = deps.onAppKey;
     this.runner = deps.runner ?? new ChildProcessCecRunner();
     this.reconnectDelayMs = deps.reconnectDelayMs ?? 1000;
     this.maxReconnectDelayMs = deps.maxReconnectDelayMs ?? MAX_RECONNECT_DELAY_MS;
@@ -635,10 +639,11 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
 
   private handleKey(token: string): void {
     const full = `${CEC_KEY_PREFIX}${token}`;
-    const back = Object.hasOwn(CEC_REMOTE_KEYS, token) && CEC_REMOTE_KEYS[token] === "BACK";
+    const remote = Object.hasOwn(CEC_REMOTE_KEYS, token) ? CEC_REMOTE_KEYS[token] : undefined;
+    const back = remote === "BACK";
     if (back && this.backHold) return; // auto-repeat of a held BACK
     this.endBackHold();
-    if (Object.hasOwn(CEC_REMOTE_KEYS, token)) this.emit("remote_key", CEC_REMOTE_KEYS[token] as RemoteKey);
+    if (remote) this.emit("remote_key", remote);
     const action = this.keymaps.global_intercept_keys[full];
     if (action !== undefined && isGlobalAction(action)) {
       this.emit("action", action, full);
@@ -646,6 +651,11 @@ export class CecSimplinkService extends EventEmitter<CecSimplinkEvents> {
     }
     const media = Object.hasOwn(CEC_MEDIA_KEYS, token) ? CEC_MEDIA_KEYS[token] : undefined;
     if (media && this.onMediaKey?.(media)) return;
+    if (remote && this.onAppKey?.(remote)) {
+      // Its auto-repeat must not go on to whatever is on the screen next.
+      if (back) this.startBackHold(full);
+      return;
+    }
     const vkName = this.keymaps.navigation_and_media_keys[full];
     if (vkName !== undefined && isVirtualKeyName(vkName)) {
       try {

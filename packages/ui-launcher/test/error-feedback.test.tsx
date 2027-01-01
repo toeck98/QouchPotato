@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 import type { SystemState } from "../src/types";
 import { DAEMON_UNREACHABLE, ERROR_CLEAR_MS, useDaemon } from "../src/useDaemon";
+import { withBars } from "./support/catalog";
 import { FakeWebSocket, flushAsync, installDaemonFakes, makeState } from "./support/daemon-fakes";
 
 let fakes: ReturnType<typeof installDaemonFakes>;
 beforeEach(() => {
   fakes = installDaemonFakes();
+  fakes.settings = withBars();
 });
 afterEach(() => {
   vi.useRealTimers();

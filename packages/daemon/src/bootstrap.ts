@@ -74,6 +74,7 @@ import {
   createKoffiWin32HotkeyApi,
   type GlobalAction,
   type InputInjector,
+  type RemoteKey,
   type Win32HotkeyApi,
 } from "./platform/win32-input.js";
 import {
@@ -797,6 +798,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   let apiRef: DaemonApiServer | null = null;
   let arbiterRef: AudioArbiter | null = null;
   const onMediaKey = (key: MediaKey): boolean => twitchPlayer.handleKey(key) || (arbiterRef?.handleKey(key) ?? false);
+  const onAppKey = (key: RemoteKey): boolean => twitchPlayer.handleRemoteKey(key);
   const focusGuard = new FocusGuard(windows);
   const youtubeBridge =
     options.youtubeBridge ??
@@ -832,7 +834,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   });
 
   const hotkeyListener = new GlobalHotkeyListener(config.keymaps.global_intercept_keys);
-  const inputRouter = new InputRouter({ injector: inputInjector, hotkeys: hotkeyListener, onMediaKey });
+  const inputRouter = new InputRouter({ injector: inputInjector, hotkeys: hotkeyListener, onMediaKey, onAppKey });
 
   // Native global hotkeys for physical Bluetooth remotes (VK_BROWSER_HOME, …). Lazy: koffi is only loaded in
   // start(), so a missing koffi merely disables the hotkeys with a warning.
@@ -844,6 +846,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     state,
     injector: inputInjector,
     onMediaKey,
+    onAppKey,
     ...(options.cecRunner ? { runner: options.cecRunner } : {}),
   });
 

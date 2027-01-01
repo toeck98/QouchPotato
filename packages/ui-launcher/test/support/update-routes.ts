@@ -71,7 +71,7 @@ export function installUpdateRoutes(
         const patch = JSON.parse(String(init?.body)) as { updates: Partial<UpdateRoutes["settings"]> };
         ctx.settings = { ...ctx.settings, ...patch.updates };
       }
-      return json(200, { ok: true, settings: { updates: ctx.settings } });
+      return json(200, { ok: true, settings: { updates: ctx.settings, experimental: { dashboard_bars: true } } });
     }),
   );
   return ctx;

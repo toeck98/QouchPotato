@@ -762,7 +762,8 @@ export class Win32GlobalHotkeyAdapter extends EventEmitter<Win32HotkeyAdapterEve
 
 export type RouteSource = "remote_key" | "virtual_key" | "hotkey";
 
-export type RouteResult = { kind: "action"; action: GlobalAction } | { kind: "key"; vk: number } | { kind: "media" };
+export type RouteResult =
+  { kind: "action"; action: GlobalAction } | { kind: "key"; vk: number } | { kind: "media" } | { kind: "app" };
 
 export interface InputRouterEvents {
   action: [action: GlobalAction, source: RouteSource];
@@ -774,6 +775,8 @@ export interface InputRouterOptions {
   hotkeys?: GlobalHotkeyListener;
   /** `true`: the key was handled and is not pressed on this computer. */
   onMediaKey?: (key: "toggle" | "stop" | "next" | "previous") => boolean;
+  /** The app on the screen takes its keys from the daemon. `true`: as above. */
+  onAppKey?: (key: RemoteKey) => boolean;
   /** Overrides `DEFAULT_REMOTE_KEY_ACTIONS`. */
   keyActions?: Readonly<Partial<Record<RemoteKey, GlobalAction>>>;
 }
@@ -789,6 +792,7 @@ export class InputRouter extends EventEmitter<InputRouterEvents> {
   private readonly injector: InputInjector;
   private readonly hotkeys: GlobalHotkeyListener | undefined;
   private readonly onMediaKey: InputRouterOptions["onMediaKey"];
+  private readonly onAppKey: InputRouterOptions["onAppKey"];
   private readonly keyActions: Readonly<Partial<Record<RemoteKey, GlobalAction>>>;
   private readonly onHotkeyAction = (action: GlobalAction): void => {
     this.emit("action", action, "hotkey");
@@ -798,6 +802,7 @@ export class InputRouter extends EventEmitter<InputRouterEvents> {
     super();
     this.injector = options.injector;
     this.onMediaKey = options.onMediaKey;
+    this.onAppKey = options.onAppKey;
     this.hotkeys = options.hotkeys;
     this.keyActions = options.keyActions ?? DEFAULT_REMOTE_KEY_ACTIONS;
     this.hotkeys?.on("action", this.onHotkeyAction);
@@ -812,6 +817,7 @@ export class InputRouter extends EventEmitter<InputRouterEvents> {
     }
     const media = MEDIA_KEYS[key];
     if (media && this.onMediaKey?.(media)) return { kind: "media" };
+    if (this.onAppKey?.(key)) return { kind: "app" };
     const vk = logicalKeyToVirtualKey(key);
     this.injector.sendVirtualKey(vk);
     return { kind: "key", vk };

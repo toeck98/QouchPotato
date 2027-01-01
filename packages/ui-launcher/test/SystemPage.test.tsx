@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { releasePreviews } from "../src/App";
+import { withBars } from "./support/catalog";
 import { FakeWebSocket, flushAsync, installDaemonFakes, makeCapabilities, makeState } from "./support/daemon-fakes";
 import { mockLayout } from "./support/layout";
 
@@ -9,6 +10,7 @@ let restoreLayout: (() => void) | null = null;
 
 beforeEach(() => {
   fakes = installDaemonFakes();
+  fakes.settings = withBars();
 });
 afterEach(() => {
   restoreLayout?.();

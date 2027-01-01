@@ -8,6 +8,8 @@ import "./twitch-page.css";
 const SCRIPT = "https://player.twitch.tv/js/embed/v1.js";
 export const INFO_MS = 8000;
 const GAMEPAD_MS = 60;
+/** How often the page looks whether a frame of Twitch has the focus. */
+export const FOCUS_MS = 500;
 
 interface EmbedPlayer {
   setChannel(channel: string): void;
@@ -39,7 +41,7 @@ interface Show {
   game: string | null;
   chat: boolean;
 }
-type Message = Show | { type: "play" | "pause" };
+type Message = Show | { type: "play" | "pause" | "toggle" };
 type Key = "back" | "next" | "previous" | "chat";
 
 const KEYS: Readonly<Record<string, Key | "toggle">> = {
@@ -135,7 +137,7 @@ export function startTwitchPage(load: () => Promise<EmbedApi> = loadEmbed): () =
     document.title = `Twitch – ${next.name}`;
     byId("name").textContent = next.name;
     byId("title").textContent = [next.title, next.game].filter(Boolean).join(" · ");
-    byId("help").textContent = `▲▼ Kanal · ◀▶ Chat ${next.chat ? "aus" : "an"}`;
+    byId("help").textContent = `▲▼ Kanal · ◀▶ Chat ${next.chat ? "aus" : "an"} · OK Pause · Zurück beendet`;
     byId("info").hidden = false;
     window.clearTimeout(infoTimer);
     infoTimer = window.setTimeout(() => {
@@ -164,6 +166,7 @@ export function startTwitchPage(load: () => Promise<EmbedApi> = loadEmbed): () =
   events.onmessage = ({ data }: MessageEvent<string>) => {
     const message = JSON.parse(data) as Message;
     if (message.type === "show") show(message);
+    else if (message.type === "toggle") press("toggle");
     else player?.[message.type]();
   };
   load().then(
@@ -182,17 +185,28 @@ export function startTwitchPage(load: () => Promise<EmbedApi> = loadEmbed): () =
   };
   window.addEventListener("keydown", onKeyDown);
 
-  // Keys only arrive while this page has the focus. Whoever uses a mouse may type into the chat.
-  const onBlur = (): void => {
-    window.setTimeout(() => {
-      const frame = document.activeElement;
-      if (frame instanceof HTMLIFrameElement && !frame.matches(":hover")) {
-        frame.blur();
-        window.focus();
-      }
-    });
+  // A pointer that merely rests somewhere on the TV is no mouse in use: it also enters whatever appears below it.
+  let pointer: { x: number; y: number } | null = null;
+  let mouseUsed = false;
+  const onPointer = ({ screenX: x, screenY: y }: MouseEvent): void => {
+    if (pointer && (pointer.x !== x || pointer.y !== y)) mouseUsed = true;
+    pointer = { x, y };
   };
+  document.addEventListener("pointerover", onPointer);
+
+  // Keys only arrive while this page has the focus, but the frames of Twitch take it: the player when it starts or is
+  // clicked, the chat when it loads. Only who went to the chat with a mouse may keep it there, to type.
+  const reclaimFocus = (): void => {
+    const frame = document.activeElement;
+    if (!(frame instanceof HTMLIFrameElement) || !document.hasFocus()) return;
+    if (frame === chat && mouseUsed && chat.matches(":hover")) return;
+    frame.blur();
+    window.focus();
+  };
+  const onBlur = (): void => void window.setTimeout(reclaimFocus);
   window.addEventListener("blur", onBlur);
+  // From one frame to the other there is no event.
+  const focusTimer = window.setInterval(reclaimFocus, FOCUS_MS);
 
   let held = new Set<number>();
   const gamepad = window.setInterval(() => {
@@ -209,7 +223,9 @@ export function startTwitchPage(load: () => Promise<EmbedApi> = loadEmbed): () =
   return () => {
     events.close();
     window.clearInterval(gamepad);
+    window.clearInterval(focusTimer);
     window.clearTimeout(infoTimer);
+    document.removeEventListener("pointerover", onPointer);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("blur", onBlur);
   };
