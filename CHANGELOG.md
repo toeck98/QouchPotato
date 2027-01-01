@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.3](https://github.com/toeck98/QouchPotato/compare/v0.3.2...v0.3.3) (2027-01-01)
+
+
+### Features
+
+* **player:** autohide cursor, audio passthrough toggles, chapter thumbnails, accelerated seek, quality fallback ([#164](https://github.com/toeck98/QouchPotato/issues/164)) ([92f7342](https://github.com/toeck98/QouchPotato/commit/92f73424b1ce01f18e3a193ac6dab95722a8628e))
+* **trailers:** add Cinemeta source, KinoCheck IMDb lookup, and yt-dlp YouTube search fallback ([#167](https://github.com/toeck98/QouchPotato/issues/167)) ([821ed00](https://github.com/toeck98/QouchPotato/commit/821ed00245f6fb0d95fc99ca8164beebcb4dfd4e))
+* **youtube:** PS4 Cobalt 26 als Standard-UA & Erweiterung als Opt-in ([#163](https://github.com/toeck98/QouchPotato/issues/163)) ([a78c72b](https://github.com/toeck98/QouchPotato/commit/a78c72b86fcb1e766bf307f2eb3c084d67191d43))
+
+
+### Bug Fixes
+
+* **ui,music,twitch:** Twitch remote control, 10-step Pear volume, Jellyfin logo & opt-in dashboard bars ([#166](https://github.com/toeck98/QouchPotato/issues/166)) ([67fe77b](https://github.com/toeck98/QouchPotato/commit/67fe77be856e66b9e43866cd4ba99c23e75e0560))
+
 ## [0.3.2](https://github.com/toeck98/QouchPotato/compare/v0.3.1...v0.3.2) (2026-12-31)
 
 
