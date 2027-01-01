@@ -133,6 +133,13 @@ describe("YouTube bridge of the daemon", () => {
       youtubeBridge: bridge,
     });
     port = (await daemon.start()).port;
+    const enabled = await daemon.api.app.inject({
+      method: "PATCH",
+      url: "/api/v1/settings",
+      headers: { authorization: `Bearer ${master}` },
+      payload: { experimental: { youtube_extension_enabled: true } },
+    });
+    expect(enabled.statusCode).toBe(200);
   });
   afterEach(async () => {
     close?.();

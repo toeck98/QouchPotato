@@ -171,6 +171,10 @@
           "default": false,
           "type": "boolean"
         },
+        "youtube_extension_enabled": {
+          "default": false,
+          "type": "boolean"
+        },
         "youtube_user_agent_custom": {
           "default": "",
           "maxLength": 300,
@@ -195,6 +199,7 @@
       "required": [
         "youtube_user_agent_preset",
         "youtube_user_agent_custom",
+        "youtube_extension_enabled",
         "player_html_overlay"
       ],
       "type": "object"

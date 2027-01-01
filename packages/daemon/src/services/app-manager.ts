@@ -365,6 +365,8 @@ export interface AppManagerOptions {
   browserExecutable?: string;
   /** User-Agent of YouTube TV, asked at every start. Default: `config.apps.youtube.user_agent`. */
   youtubeUserAgent?: () => string;
+  /** Whether the YouTube kiosk Edge extension is loaded, asked at every start. Default: `true` when a bridge is given. */
+  youtubeExtensionEnabled?: () => boolean;
   /** Extension of the YouTube kiosk. Without it YouTube is closed when it leaves the screen. */
   youtubeBridge?: Pick<YoutubeBridge, "prepare" | "revoke" | "connected" | "background" | "bringToForeground">;
   /** Separate Chromium profile for the launcher so it never hands off to the YouTube instance. */
@@ -619,6 +621,8 @@ interface RunningApp {
   backgrounded: boolean;
   /** YouTube only: the User-Agent it was started with. */
   userAgent: string | undefined;
+  /** YouTube only: whether the Edge extension was enabled when it was started. */
+  extensionEnabled: boolean | undefined;
   unsubscribe: () => void;
 }
 
@@ -1059,7 +1063,9 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
           this.opts.youtubeUserAgent?.(),
         );
         // Next to the profile, not inside it: the browser owns that directory.
-        const extension = this.opts.youtubeBridge?.prepare(`${profile}-bridge`);
+        const extension = this.isYoutubeExtensionEnabled()
+          ? this.opts.youtubeBridge?.prepare(`${profile}-bridge`)
+          : undefined;
         return extension ? withExtension(cmd, extension) : cmd;
       }
       case "jellyfin": {
@@ -1297,6 +1303,10 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     }
   }
 
+  private isYoutubeExtensionEnabled(): boolean {
+    return this.opts.youtubeBridge !== undefined && (this.opts.youtubeExtensionEnabled?.() ?? true);
+  }
+
   /**
    * Home while YouTube is open: it stays behind the launcher, paused, and comes back as it was. If the extension
    * is not there or does not confirm the pause, YouTube is closed as before, so nothing keeps playing unseen.
@@ -1304,7 +1314,15 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private backgroundYoutube(): void {
     const bridge = this.opts.youtubeBridge;
     const entry = this.running.get("youtube");
-    if (!bridge || !entry || entry.backgrounded || this.opts.closeOthersOnSwitch || !bridge.connected) return;
+    if (
+      !bridge ||
+      !entry ||
+      !entry.extensionEnabled ||
+      entry.backgrounded ||
+      this.opts.closeOthersOnSwitch ||
+      !bridge.connected
+    )
+      return;
     entry.backgrounded = true;
     void bridge
       .background()
@@ -1367,6 +1385,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
       returnTo,
       backgrounded: false,
       userAgent: app === "youtube" ? this.opts.youtubeUserAgent?.() : undefined,
+      extensionEnabled: app === "youtube" ? this.isYoutubeExtensionEnabled() : undefined,
       unsubscribe: () => {},
     };
     entry.unsubscribe = proc.onExit((exit) => this.handleExit(app, entry, exit));
@@ -1477,11 +1496,16 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
     this.drop(app, entry);
   }
 
-  /** A paused YouTube in the background is started anew for another URL or a changed User-Agent. */
+  /** A paused YouTube in the background is started anew for another URL, User-Agent or extension setting. */
   private dropOutdatedYoutube(params: AppLaunchParams): void {
     const entry = this.running.get("youtube");
     if (!entry?.backgrounded) return;
-    if (params.url === undefined && entry.userAgent === this.opts.youtubeUserAgent?.()) return;
+    if (
+      params.url === undefined &&
+      entry.userAgent === this.opts.youtubeUserAgent?.() &&
+      entry.extensionEnabled === this.isYoutubeExtensionEnabled()
+    )
+      return;
     this.drop("youtube", entry);
   }
 

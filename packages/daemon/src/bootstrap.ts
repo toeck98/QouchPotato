@@ -815,6 +815,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       profilesRoot: browserProfilesRootFor(installContext, env),
       ...(native ? {} : { ensureDir: () => {} }),
       youtubeUserAgent: () => resolveYoutubeUserAgent(settings.get().experimental, config.apps.youtube.user_agent),
+      youtubeExtensionEnabled: () => settings.get().experimental.youtube_extension_enabled,
       // Simulate runs write no files and have no browser that could load it (tests inject their own bridge).
       ...(native || options.youtubeBridge ? { youtubeBridge } : {}),
       ...options.appOptions,

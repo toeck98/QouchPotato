@@ -294,6 +294,8 @@ export const experimentalSettingsSchema = z
     youtube_user_agent_preset: z.enum(YOUTUBE_UA_PRESET_IDS).default("default"),
     /** Used with the preset `custom`. */
     youtube_user_agent_custom: youtubeUserAgentCustomSchema.default(""),
+    /** Load the Edge extension (`youtube-bridge`) into the YouTube kiosk; off by default, applies with the next start. */
+    youtube_extension_enabled: z.boolean().default(false),
     /** Show the player HUD as a transparent HTML page on top of mpv. Stored only: there is no WebView2 host yet. */
     player_html_overlay: z.boolean().default(false),
   })

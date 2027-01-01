@@ -15,6 +15,7 @@ describe("experimental YouTube user agent", () => {
     const expected = {
       youtube_user_agent_preset: "default",
       youtube_user_agent_custom: "",
+      youtube_extension_enabled: false,
       player_html_overlay: false,
     };
     expect(defaultSettings().experimental).toEqual(expected);

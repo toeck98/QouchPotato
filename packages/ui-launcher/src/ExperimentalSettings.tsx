@@ -121,6 +121,32 @@ export function ExperimentalSettings({
         </Focusable>
       </SettingRow>
       <section
+        aria-label="YouTube-Erweiterung"
+        className="flex flex-col gap-[0.9rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10"
+      >
+        <div>
+          <h3 className="text-[1.5rem] font-bold">YouTube-Erweiterung (Opt-in)</h3>
+          <p className="text-[1.15rem] leading-snug text-slate-400">
+            Lädt die Edge-Erweiterung (youtube-bridge) im YouTube-Kiosk (Kiosk-CSS, Pausieren per Home-Taste und
+            Beenden per Zurück). Standardmäßig aus, da der neue Standard-User-Agent die Darstellung bereits löst.{" "}
+            {youtubeRunning
+              ? "YouTube läuft gerade – die Änderung gilt beim nächsten Start von YouTube."
+              : "Gilt beim nächsten Start von YouTube."}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-[0.8rem]">
+          <Choice
+            name="SET_YT_EXT"
+            value={experimental.youtube_extension_enabled ? "on" : "off"}
+            options={[
+              { id: "off", label: "Aus (Standard)" },
+              { id: "on", label: "Ein" },
+            ]}
+            onChange={(value) => save({ youtube_extension_enabled: value === "on" })}
+          />
+        </div>
+      </section>
+      <section
         aria-label="HTML-Player-Overlay"
         className="flex flex-col gap-[0.9rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10"
       >

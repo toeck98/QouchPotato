@@ -34,7 +34,12 @@ export function makeSettings(ui: Partial<Settings["ui"]> = {}): Settings {
       default_section: "home",
       ...ui,
     },
-    experimental: { youtube_user_agent_preset: "default", youtube_user_agent_custom: "", player_html_overlay: false },
+    experimental: {
+      youtube_user_agent_preset: "default",
+      youtube_user_agent_custom: "",
+      youtube_extension_enabled: false,
+      player_html_overlay: false,
+    },
   } as Settings;
 }
 
