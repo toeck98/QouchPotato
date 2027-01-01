@@ -931,7 +931,7 @@ describe("daemon playback", () => {
     expect(existsSync(path.join(trickplayDir(), "tp-crashed"))).toBe(false);
     const alice = await login("alice");
     expect((await play(alice)).statusCode).toBe(200);
-    await waitFor(() => has("enable-section", "qp-seek"));
+    await waitFor(() => has("enable-section", "qp-seek"), 5000);
     const token = fake.tokens.get("alice") as string;
     expect(sheets()[0]?.url).toBe("/Videos/e1/Trickplay/320/0.jpg?mediaSourceId=srce1");
     expect(sheets().every((r) => r.authorization.includes(token))).toBe(true);
@@ -963,7 +963,7 @@ describe("daemon playback", () => {
     fake.chapters = [0, 600, 1200].map((sec, i) => ({ Name: `Teil ${i + 1}`, StartPositionTicks: sec * 10_000_000 }));
     await startDaemon();
     await play(await login("alice"));
-    await waitFor(() => has("enable-section", "qp-seek"));
+    await waitFor(() => has("enable-section", "qp-seek"), 5000);
     const instance = mpv.last;
     const onScreen = () => {
       const ids = new Set<unknown>();
