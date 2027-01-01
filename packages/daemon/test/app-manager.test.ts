@@ -714,16 +714,24 @@ describe("AppManager", () => {
 
     let bridge: FakeBridge;
     let userAgent: string;
+    let extensionEnabled: boolean;
     let own: AppManager;
     beforeEach(() => {
       bridge = new FakeBridge();
       userAgent = "TV/1";
+      extensionEnabled = true;
       own = new AppManager({
         config,
         state,
         windows,
         runner,
-        options: { ...FAST, youtubeBridge: bridge, youtubeUserAgent: () => userAgent, ensureDir: () => {} },
+        options: {
+          ...FAST,
+          youtubeBridge: bridge,
+          youtubeUserAgent: () => userAgent,
+          youtubeExtensionEnabled: () => extensionEnabled,
+          ensureDir: () => {},
+        },
       });
     });
     afterEach(async () => {
@@ -829,7 +837,17 @@ describe("AppManager", () => {
       expect(bridge.calls.at(-1)).toBe("revoke");
     });
 
-    it("starts anew for another URL or a changed User-Agent", async () => {
+    it("does not load the extension or pause on HOME when disabled", async () => {
+      extensionEnabled = false;
+      const youtube = await openYoutube();
+      expect(bridge.prepared).toHaveLength(0);
+      expect(runner.last().args.some((a) => a.startsWith("--load-extension"))).toBe(false);
+      await own.launch("launcher");
+      expect(youtube.killed).toBe(true);
+      expect(bridge.calls).not.toContain("background");
+    });
+
+    it("starts anew for another URL, a changed User-Agent, or a changed extension setting", async () => {
       const first = await openYoutube();
       await own.launch("launcher");
       userAgent = "TV/2";
@@ -839,9 +857,16 @@ describe("AppManager", () => {
 
       const second = runner.last().proc;
       await own.launch("launcher");
+      extensionEnabled = false;
+      expect((await own.launch("youtube")).started).toBe(true);
+      expect(second.killed).toBe(true);
+      expect(runner.last().args.some((a) => a.startsWith("--load-extension"))).toBe(false);
+
+      const third = runner.last().proc;
+      await own.launch("launcher");
       const res = await own.launch("youtube", { url: "https://www.youtube.com/tv#/watch?v=abc" });
       expect(res.started).toBe(true);
-      expect(second.killed).toBe(true);
+      expect(third.killed).toBe(true);
     });
 
     it("Twitch is still closed when it leaves the screen", async () => {

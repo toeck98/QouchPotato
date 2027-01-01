@@ -133,7 +133,8 @@ describe("SettingsPage", () => {
     const active = () => screen.getByRole("status", { name: "Aktiver User-Agent" });
     expect(screen.getByRole("button", { name: "Experimentell" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByText(/noch erprobt/)).toBeInTheDocument();
-    expect(screen.getByText(/Gilt beim nächsten Start von YouTube/)).toBeInTheDocument();
+    const uaRegion = screen.getByRole("region", { name: "YouTube User-Agent" });
+    expect(within(uaRegion).getByText(/Gilt beim nächsten Start von YouTube/)).toBeInTheDocument();
     expect(active()).toHaveTextContent("Yaml-UA/1.0");
 
     await press("LG webOS");
@@ -155,12 +156,19 @@ describe("SettingsPage", () => {
 
     await press("Auf Standard zurücksetzen");
     expect(active()).toHaveTextContent("Yaml-UA/1.0");
+    const extRegion = screen.getByRole("region", { name: "YouTube-Erweiterung" });
+    fireEvent.click(within(extRegion).getByRole("button", { name: "Ein" }));
+    await settle();
+    expect(within(extRegion).getByText("Zurück beendet YouTube")).toBeInTheDocument();
+    expect(within(extRegion).getByText("Home pausiert YouTube")).toBeInTheDocument();
+    expect(within(extRegion).getByText("Kiosk-CSS")).toBeInTheDocument();
     expect(routes.patches).toEqual(
       [
         { youtube_user_agent_preset: "webos" },
         { youtube_user_agent_preset: "custom" },
         { youtube_user_agent_custom: "Mine/2.0 (TV)" },
         { youtube_user_agent_preset: "default", youtube_user_agent_custom: "" },
+        { youtube_extension_enabled: true },
       ].map((experimental) => ({ experimental })),
     );
   });

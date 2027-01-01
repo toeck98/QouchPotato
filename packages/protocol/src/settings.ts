@@ -294,6 +294,14 @@ export const experimentalSettingsSchema = z
     youtube_user_agent_preset: z.enum(YOUTUBE_UA_PRESET_IDS).default("default"),
     /** Used with the preset `custom`. */
     youtube_user_agent_custom: youtubeUserAgentCustomSchema.default(""),
+    /** Load the Edge extension (`youtube-bridge`) into the YouTube kiosk; off by default, applies with the next start. */
+    youtube_extension_enabled: z.boolean().default(false),
+    /** Extension feature: pressing Back on the YouTube start page exits YouTube. */
+    youtube_extension_back_exit: z.boolean().default(true),
+    /** Extension feature: pressing Home pauses YouTube in the background instead of closing it. */
+    youtube_extension_pause_on_home: z.boolean().default(true),
+    /** Extension feature: inject `kiosk.css` (hide scrollbars, cursor and default focus outline). */
+    youtube_extension_kiosk_css: z.boolean().default(true),
     /** Show the player HUD as a transparent HTML page on top of mpv. Stored only: there is no WebView2 host yet. */
     player_html_overlay: z.boolean().default(false),
     /** Show the status bar and the legend of the colour keys at the bottom of „Start“. */

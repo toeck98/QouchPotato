@@ -7,6 +7,9 @@
   let connected = false;
   /** Something else is on the screen: every video stays paused. */
   let background = false;
+  /** Individual features enabled by the daemon (default on for backwards compatibility). */
+  let backExit = true;
+  let pauseOnHome = true;
   /** State number of the daemon that was applied; sent back with the next heartbeat as the confirmation. */
   let seq = null;
   /** The current press was taken, so its repeats and release must not reach YouTube either. */
@@ -24,7 +27,7 @@
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       if (!event.repeat) taken = false;
       if (taken) return block(event);
-      if (!connected || !globalThis.qpPageState.shouldExit(location, document)) return;
+      if (!connected || !backExit || !globalThis.qpPageState.shouldExit(location, document)) return;
       block(event);
       // A key held since the video player must not leave YouTube as soon as the start page shows up.
       if (event.repeat) return;
@@ -48,13 +51,15 @@
   document.addEventListener(
     "play",
     (event) => {
-      if (background) event.target.pause();
+      if (pauseOnHome && background) event.target.pause();
     },
     true,
   );
 
   function apply(state) {
-    background = state.foreground === false;
+    if (typeof state.backExit === "boolean") backExit = state.backExit;
+    if (typeof state.pauseOnHome === "boolean") pauseOnHome = state.pauseOnHome;
+    background = pauseOnHome && state.foreground === false;
     if (background) for (const video of document.querySelectorAll("video")) video.pause();
   }
 
