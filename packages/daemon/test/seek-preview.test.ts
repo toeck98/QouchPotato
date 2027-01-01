@@ -16,6 +16,7 @@ type Command = readonly unknown[] | Record<string, unknown>;
 function setup(options: { frame?: SeekPreviewSource["frame"]; refuse?: (name: string) => boolean } = {}) {
   const sent: Command[] = [];
   const status = { positionSec: 100, durationSec: 3600 };
+  const clock = { now: 0, gapMs: 1000 };
   const timers: { callback: () => void; ms: number; cleared: boolean }[] = [];
   const nameOf = (c: Command): string => String(Array.isArray(c) ? c[0] : (c as Record<string, unknown>)["name"]);
   const frame = vi.fn(
@@ -30,6 +31,8 @@ function setup(options: { frame?: SeekPreviewSource["frame"]; refuse?: (name: st
       return Array.isArray(command) && command[1] === "osd-dimensions" ? { w: 3840, h: 2160 } : null;
     },
     status: () => status,
+    // Every key is a press of its own unless a test holds it down.
+    now: () => (clock.now += clock.gapMs),
     setTimeout: (callback, ms) => timers.push({ callback, ms, cleared: false }) - 1,
     clearTimeout: (handle) => {
       const timer = timers[handle as number];
@@ -39,7 +42,7 @@ function setup(options: { frame?: SeekPreviewSource["frame"]; refuse?: (name: st
   });
   const named = (name: string) => sent.filter((c) => nameOf(c) === name);
   const has = (...words: unknown[]) => sent.some((c) => Array.isArray(c) && words.every((w, i) => c[i] === w));
-  return { preview, sent, status, timers, frame, named, has };
+  return { preview, sent, status, clock, timers, frame, named, has };
 }
 
 describe("seek preview state machine", () => {
@@ -88,6 +91,16 @@ describe("seek preview state machine", () => {
     expect(t.named("osd-overlay").at(-1)).toMatchObject({ format: "none" });
     // Left and right stay bound.
     expect(t.has("disable-section", "qp-seek")).toBe(false);
+  });
+
+  it("moves faster while the key is held down", async () => {
+    const t = setup();
+    t.clock.gapMs = 200;
+    for (let i = 0; i < 12; i++) await t.preview.handle("forward");
+    expect(t.preview.targetSec).toBe(100 + 5 * 10 + 5 * 30 + 2 * 60);
+    t.clock.gapMs = 1000;
+    await t.preview.handle("forward");
+    expect(t.preview.targetSec).toBe(430);
   });
 
   it("gives up on back and after a while without a key", async () => {

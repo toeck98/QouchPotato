@@ -4,7 +4,7 @@
 export type * from "@qouchpotato/protocol";
 export { hasTrackChoice, SETUP_STEPS, trackLabel } from "@qouchpotato/protocol";
 export { DOWNLOAD_KINDS, DOWNLOAD_PROGRESS_EVENT, trailerDownloadId } from "@qouchpotato/protocol";
-export { CACHE_CATEGORIES } from "@qouchpotato/protocol";
+export { AUDIO_PASSTHROUGH_FORMATS, CACHE_CATEGORIES } from "@qouchpotato/protocol";
 export {
   resolveYoutubeUserAgent,
   YOUTUBE_UA_MAX_LENGTH,

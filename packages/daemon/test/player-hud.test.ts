@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  carouselLayout,
   formatHudTime,
   HUD_CONTROLS,
   PlayerHud,
@@ -212,6 +213,68 @@ describe("PlayerHud rendering and trickplay fan", () => {
     const out = hud.render({ width: 1920, height: 1080 }, snapshot({ tracks: [track] }));
     expect(out).toContain("EAC3 5.1");
     expect(out).toContain("(/fs200) Ton");
+  });
+
+  it("lays the chapter cards out with a picture area inside each card", () => {
+    for (const [width, height] of [
+      [1920, 1080],
+      [3840, 2160],
+      [1366, 768],
+    ] as const) {
+      for (const pictureAspect of [16 / 9, 2.4, 4 / 3]) {
+        const { slots, titleY } = carouselLayout({ width, height }, { count: 20, focused: 0, pictureAspect });
+        expect(slots.map((s) => s.index)).toEqual([0, 1, 2, 3, 4]);
+        for (const { x, y, width: w, height: h, picture, pictureArea } of slots) {
+          expect(x + w).toBeLessThanOrEqual(width);
+          expect(y).toBeGreaterThan(titleY);
+          // Above the time line.
+          expect(y + h).toBeLessThan(height * 0.855);
+          for (const inner of [pictureArea!, picture!]) {
+            expect(inner.x).toBeGreaterThanOrEqual(x);
+            expect(inner.y).toBeGreaterThanOrEqual(y);
+            expect(inner.x + inner.width).toBeLessThanOrEqual(x + w);
+            expect(inner.y + inner.height).toBeLessThan(y + h);
+          }
+          expect(Math.abs(picture!.width / picture!.height - pictureAspect)).toBeLessThan(0.06);
+        }
+      }
+    }
+    const screen = { width: 1920, height: 1080 };
+    const text = carouselLayout(screen, { count: 20, focused: 19, pictureAspect: null });
+    expect(text.slots.map((s) => s.index)).toEqual([15, 16, 17, 18, 19]);
+    expect(text.slots.every((s) => s.picture === null)).toBe(true);
+    expect(carouselLayout(screen, { count: 0, focused: 0, pictureAspect: null }).slots).toEqual([]);
+  });
+
+  it("names the chapter pictures only while the carousel can be seen", () => {
+    const screen = { width: 1920, height: 1080 };
+    const hud = new PlayerHud();
+    const snap = snapshot();
+    hud.show("carousel");
+    hud.carouselOpen = true;
+    expect(hud.carouselPictures(screen, snap)).toEqual([]);
+    hud.pictureAspect = 16 / 9;
+    // A little into the chapter; the next episode has no picture.
+    expect(hud.carouselPictures(screen, snap).map((p) => [p.slot, p.positionSec])).toEqual([
+      [0, 10],
+      [1, 55],
+      [2, 2690],
+    ]);
+    // Subtitles and cards do not overlap.
+    const { titleY } = carouselLayout(screen, { count: 4, focused: 0, pictureAspect: 16 / 9 });
+    expect((hud.subtitlePosPct(screen) / 100) * screen.height).toBeLessThan(titleY);
+    hud.panelOpen = "settings";
+    expect(hud.carouselPictures(screen, snap)).toEqual([]);
+    hud.hide();
+    expect(hud.carouselPictures(screen, snap)).toEqual([]);
+  });
+
+  it("does not switch through the settings while right is held down", () => {
+    const hud = new PlayerHud();
+    hud.show("panel");
+    hud.panelOpen = "settings";
+    expect(hud.handleKey("right", snapshot())).toMatchObject({ type: "set_quality" });
+    expect(hud.handleKey("right", snapshot(), true)).toEqual({ type: "none" });
   });
 
   it("formats times cleanly", () => {

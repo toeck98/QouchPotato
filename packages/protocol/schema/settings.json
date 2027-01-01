@@ -461,6 +461,48 @@
       ],
       "type": "object"
     },
+    "player": {
+      "additionalProperties": false,
+      "properties": {
+        "audio_passthrough": {
+          "additionalProperties": false,
+          "properties": {
+            "ac3": {
+              "default": true,
+              "type": "boolean"
+            },
+            "dts": {
+              "default": true,
+              "type": "boolean"
+            },
+            "dts_hd": {
+              "default": true,
+              "type": "boolean"
+            },
+            "eac3": {
+              "default": true,
+              "type": "boolean"
+            },
+            "truehd": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ac3",
+            "eac3",
+            "dts",
+            "dts_hd",
+            "truehd"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "audio_passthrough"
+      ],
+      "type": "object"
+    },
     "schema_version": {
       "const": 1,
       "default": 1,
@@ -891,6 +933,7 @@
     "music",
     "twitch",
     "trailers",
+    "player",
     "pairing",
     "setup",
     "experimental",

@@ -241,7 +241,7 @@ player:
     vo: "gpu-next"
     target_colorspace_hint: true # HDR-Metadaten an das Display weiterreichen
     audio_exclusive: true # WASAPI Exclusive (nötig für TrueHD/Atmos)
-    audio_spdif: "ac3,eac3,dts,dts-hd,truehd" # Bitstreaming; "" = alles dekodieren
+    audio_spdif: "ac3,eac3,dts,dts-hd,truehd" # Bitstreaming; "" = alles dekodieren; einzeln abschaltbar im Launcher
     audio_device: "auto" # auto = TV/HDMI-Ausgang | mpv-Gerätename (wasapi/{…})
     paused_timeout_min: 20 # OLED-Schutz: Pause länger als das beendet die Wiedergabe
     refresh_matching: false # reserviert, noch ohne Funktion

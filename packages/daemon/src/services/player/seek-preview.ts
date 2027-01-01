@@ -1,4 +1,5 @@
 import { type FanSlot, trickplayFanLayout } from "./player-hud.js";
+import { SeekAccelerator } from "./seek-accelerator.js";
 
 /**
  * Seek preview in mpv: left / right move a target time while the film goes on, OK jumps there, back gives up. The
@@ -49,7 +50,7 @@ const END_MARGIN_S = 5;
 const section = (keys: readonly (readonly [string, string])[]): string =>
   keys.map(([key, action]) => `${key} repeatable script-message ${SEEK_MESSAGE} ${action}\n`).join("");
 
-/** While a preview source is there: these open the preview. */
+/** While a preview source is there: these open the preview. Held down they take bigger steps. */
 const ARROW_BINDINGS = section([
   ["LEFT", "back"],
   ["RIGHT", "forward"],
@@ -65,9 +66,8 @@ const OPEN_BINDINGS = [
   ),
 ].join("");
 
-const STEPS: Readonly<Record<string, number>> = {
-  back: -SEEK_STEP_S,
-  forward: SEEK_STEP_S,
+/** `back` and `forward` are up to the {@link SeekAccelerator}. */
+const LONG_STEPS: Readonly<Record<string, number>> = {
   "back-long": -SEEK_LONG_STEP_S,
   "forward-long": SEEK_LONG_STEP_S,
 };
@@ -158,10 +158,12 @@ export interface SeekPreviewOptions {
   status: () => { positionSec: number; durationSec: number };
   setTimeout: (callback: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
+  now?: () => number;
   log?: { warn(message: string): void };
 }
 
 export class SeekPreview {
+  private readonly accelerator: SeekAccelerator;
   private target: number | null = null;
   private timer: unknown = null;
   private screen: PreviewSize = { width: 1920, height: 1080 };
@@ -173,7 +175,9 @@ export class SeekPreview {
   private failures = 0;
   private broken = false;
 
-  constructor(private readonly options: SeekPreviewOptions) {}
+  constructor(private readonly options: SeekPreviewOptions) {
+    this.accelerator = new SeekAccelerator(options.now);
+  }
 
   get isOpen(): boolean {
     return this.target !== null;
@@ -197,9 +201,11 @@ export class SeekPreview {
   /** A key of the remote. */
   async handle(action: unknown): Promise<void> {
     if (this.broken || typeof action !== "string") return;
-    const step = Object.hasOwn(STEPS, action) ? STEPS[action] : undefined;
     try {
-      if (step !== undefined) await this.move(step);
+      if (action === "back" || action === "forward") {
+        const step = this.accelerator.next(action);
+        if (step !== 0) await this.move(step);
+      } else if (Object.hasOwn(LONG_STEPS, action)) await this.move(LONG_STEPS[action]!);
       else if (action === "confirm") await this.confirm();
       else if (action === "cancel") await this.close();
     } catch (e) {
@@ -236,6 +242,7 @@ export class SeekPreview {
     this.timer = null;
     this.target = null;
     this.shown = null;
+    this.accelerator.reset();
     this.generation++;
   }
 
