@@ -127,8 +127,8 @@ export function ExperimentalSettings({
         <div>
           <h3 className="text-[1.5rem] font-bold">YouTube-Erweiterung (Opt-in)</h3>
           <p className="text-[1.15rem] leading-snug text-slate-400">
-            Lädt die Edge-Erweiterung (youtube-bridge) im YouTube-Kiosk (Kiosk-CSS, Pausieren per Home-Taste und
-            Beenden per Zurück). Standardmäßig aus, da der neue Standard-User-Agent die Darstellung bereits löst.{" "}
+            Lädt die Edge-Erweiterung (youtube-bridge) im YouTube-Kiosk (Kiosk-CSS, Pausieren per Home-Taste und Beenden
+            per Zurück). Standardmäßig aus, da der neue Standard-User-Agent die Darstellung bereits löst.{" "}
             {youtubeRunning
               ? "YouTube läuft gerade – die Änderung gilt beim nächsten Start von YouTube."
               : "Gilt beim nächsten Start von YouTube."}

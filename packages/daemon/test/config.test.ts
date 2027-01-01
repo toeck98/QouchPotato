@@ -33,7 +33,7 @@ describe("Config loader", () => {
     expect(cfg.server.port).toBe(8080);
     expect(cfg.apps.youtube.executable).toContain("msedge.exe");
     expect(cfg.apps.youtube.url).toBe("https://www.youtube.com/tv");
-    expect(cfg.apps.youtube.user_agent).toContain("Tizen");
+    expect(cfg.apps.youtube.user_agent).toContain("Cobalt");
     expect(cfg.apps.youtube.flags).toContain("--kiosk");
     expect(cfg.apps.jellyfin.executable).toContain("JellyfinMediaPlayer.exe");
     expect(cfg.apps.jellyfin.args).toEqual(["--tv", "--fullscreen"]);
