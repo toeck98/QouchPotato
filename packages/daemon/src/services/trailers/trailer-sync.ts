@@ -25,6 +25,7 @@ import type { TrailerPipeline } from "./trailer-pipeline.js";
 import { planTrailers, type TrailerPriority, type WantedTrailer } from "./trailer-plan.js";
 import { type TrailerResolver, type TrailerTitle, titleOf } from "./trailer-resolver.js";
 import type { TrailerStore } from "./trailer-store.js";
+import type { MediaJob } from "./trailer-media.js";
 import { TRAILER_LANES, TrailerError, type TrailerErrorCode, type TrailerLaneId } from "./trailer-types.js";
 
 /**
@@ -53,6 +54,9 @@ export const TRAILER_SYNC_TIMINGS = {
 
 const RESOLVE_AGAIN_MS = 7 * DAY_MS;
 const RESOLVE_INCOMPLETE_MS = HOUR_MS;
+/** A search that found nothing, or whose videos all stopped working. */
+const SEARCH_AGAIN_MS = 3 * DAY_MS;
+const SEARCH_FAILED_MS = HOUR_MS;
 const TOOLS_RETRY_MS = 30 * MINUTE_MS;
 /** Size of a trailer that was never loaded. */
 const EXPECTED_BYTES = 300 * MB;
@@ -75,6 +79,18 @@ const BLOCK_MS: Partial<Record<TrailerErrorCode, number>> = {
 /** The card somebody looks at does not wait for the normal pace of YouTube; kept small because of bot checks. */
 const YOUTUBE_URGENT = { minGapMs: 5000, perHour: 10 };
 
+/** Searches on YouTube: far fewer than downloads, most titles are found without. */
+const SEARCH_LIMITS: LaneLimits = {
+  minGapMs: 15_000,
+  maxGapMs: 45_000,
+  perHour: 40,
+  perDay: 200,
+  threshold: 2,
+  openMs: 6 * HOUR_MS,
+  maxOpenMs: 48 * HOUR_MS,
+  urgent: YOUTUBE_URGENT,
+};
+
 const UNLIMITED = { perHour: 1000, perDay: 10_000 };
 const LIMITS: Record<"jellyfin" | "steam", LaneLimits> = {
   jellyfin: { minGapMs: 0, maxGapMs: 0, ...UNLIMITED, threshold: 3, openMs: 15 * MINUTE_MS, maxOpenMs: 6 * HOUR_MS },
@@ -96,6 +112,11 @@ export interface TrailerSyncOptions {
     setTrailers(value: TrailerSyncState): unknown;
   };
   resolver: Pick<TrailerResolver, "resolve" | "prepare">;
+  /**
+   * Searches YouTube for a film or show without a working trailer and returns ids, best first. Rejects with a
+   * {@link TrailerError}; absent: no search.
+   */
+  search?: ((title: TrailerTitle, job: Pick<MediaJob, "signal" | "onContact">) => Promise<string[]>) | null;
   pipeline: Pick<TrailerPipeline, "load" | "keyOf" | "codecs">;
   store: TrailerStore;
   index: TrailerIndex;
@@ -178,6 +199,12 @@ const notRetryable = (reason: string): DownloadError => new DownloadError("not_r
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** Result of a look at only some of the services: what the others found before stays, in its order. */
+function keepKnown(before: readonly StoredCandidate[], now: readonly StoredCandidate[]): StoredCandidate[] {
+  const same = (a: StoredCandidate) => (b: StoredCandidate) => a.lane === b.lane && a.ref === b.ref;
+  return [...before.map((c) => now.find(same(c)) ?? c), ...now.filter((c) => !before.some(same(c)))];
+}
+
 /** Failures that say something about this computer or the source, not about one video. */
 const REPORTED: ReadonlySet<TrailerErrorCode> = new Set([
   "BOT_CHECK",
@@ -192,6 +219,11 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   private readonly timings: typeof TRAILER_SYNC_TIMINGS;
   private readonly now: () => number;
   private readonly lanes: Record<TrailerLaneId, TrailerLane>;
+  private readonly searchLane: TrailerLane;
+  /** The running search. */
+  private searching: AbortController | null = null;
+  /** After a network failure: the next title would fail the same way. */
+  private searchRestUntil = 0;
   private readonly jobs = new Map<TrailerLaneId, AbortController>();
   /** What the running job of a source loads. */
   private readonly loading = new Map<TrailerLaneId, WantedTrailer>();
@@ -251,6 +283,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       steam: lane(LIMITS.steam),
       youtube: new TrailerLane(() => this.youtubeLimits(), this.now, options.random),
     };
+    this.searchLane = lane(SEARCH_LIMITS);
   }
 
   /** The pace of the settings, never above a ceiling of the config. */
@@ -282,6 +315,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     await this.options.index.open();
     if (this.stopped.signal.aborted) return;
     for (const id of TRAILER_LANES) this.lanes[id].restore(this.options.store.laneState(id));
+    this.searchLane.restore(this.options.store.laneState("search"));
     this.opened = true;
     this.options.log?.info(`[trailers] ${ready} in the cache (${missing} missing, ${removed} leftovers removed)`);
     this.publish();
@@ -295,6 +329,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     for (const timer of [this.syncTimer, this.pumpTimer, this.publishTimer]) if (timer) clearTimeout(timer);
     this.toolsAbort?.abort();
     for (const job of this.jobs.values()) job.abort();
+    this.searching?.abort();
     await Promise.allSettled(this.running);
     if (!this.opened) return;
     await this.options.store.flush();
@@ -340,7 +375,15 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
 
   /** Everything is known about the title and nothing of it can be loaded. */
   private hopeless(id: string, entry: TitleEntry): boolean {
-    return (entry.resolve_at > this.now() || this.choice(id) !== null) && !this.missing(id, entry);
+    if (this.missing(id, entry) || this.searchDue(id, entry)) return false;
+    return entry.resolve_at > this.now() || this.choice(id) !== null;
+  }
+
+  /** The services know no video that works: YouTube itself has not been searched yet, or not for a while. */
+  private searchDue(id: string, entry: TitleEntry): boolean {
+    if (!this.options.search || entry.provider !== "jellyfin") return false;
+    if (entry.resolve_at === 0 || entry.search_at > this.now() || this.choice(id) !== null) return false;
+    return this.usable(id, entry).length === 0;
   }
 
   /** Loads the trailer of a title next. `itemId`: the card that waits for it. */
@@ -383,7 +426,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
         this.lanes[lane].reset();
         this.saveLane(lane);
       }
-    } else if (!entry.key) entry.resolve_at = 0;
+    } else if (!entry.key) Object.assign(entry, { resolve_at: 0, search_at: 0 });
     this.options.index.changed();
     this.prefer(id);
   }
@@ -517,7 +560,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       if (next && this.fileOf(next)) continue;
       const known = this.errors.get(id);
       // As in the queue: something went wrong, or everything was looked at and nothing is left.
-      if (!known && (next || entry.resolve_at === 0)) continue;
+      if (!known && (next || entry.resolve_at === 0 || this.searchDue(id, entry))) continue;
       const candidates = this.candidates(id, entry);
       failed.push({
         key: id,
@@ -552,6 +595,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
         failures: 0,
         retry_at: 0,
         resolve_at: entry.candidates.length > 0 ? entry.resolve_at : 0,
+        search_at: 0,
       });
       this.errors.delete(id);
       this.updateKey(id, entry);
@@ -587,6 +631,8 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   ytDlpUpdated(): void {
     this.lanes.youtube.reset();
     this.saveLane("youtube");
+    this.searchLane.reset();
+    this.saveSearchLane();
     this.pump();
   }
 
@@ -603,7 +649,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
             ? "scanning"
             : this.jobs.size > 0
               ? "downloading"
-              : this.resolving
+              : this.resolving || this.searching
                 ? "resolving"
                 : "idle",
       paused_reasons: this.enabled ? reasons : [],
@@ -644,12 +690,13 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       if (!entry || entry.key || running.has(id) || this.choice(id)?.length === 0) continue;
       const next = this.missing(id, entry);
       const error = this.errors.get(id) ?? null;
-      if (!next && entry.resolve_at !== 0) {
+      const search = this.searchDue(id, entry);
+      if (!next && entry.resolve_at !== 0 && !search) {
         const code = error ?? (this.candidates(id, entry).length === 0 ? "NOT_FOUND" : "FAILED");
         items.push(this.queueItem(wanted, { status: "failed", error: code }));
         continue;
       }
-      const source = next?.lane ?? null;
+      const source = next?.lane ?? (search ? "youtube" : null);
       const wait = this.waitOf(wanted, entry, source, reasons);
       const status = wait.wait ? "waiting" : "queued";
       items.push(this.queueItem(wanted, { status, source, error, ...wait }));
@@ -782,6 +829,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       } else {
         this.wanted.clear();
         for (const job of this.jobs.values()) job.abort();
+        this.searching?.abort();
       }
       await this.sweep();
     } catch (e) {
@@ -849,7 +897,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
   }
 
   private candidates(id: string, entry: TitleEntry): StoredCandidate[] {
-    return this.choice(id) ?? entry.candidates;
+    return this.choice(id) ?? [...entry.candidates, ...entry.searched];
   }
 
   private usable(id: string, entry: TitleEntry): StoredCandidate[] {
@@ -968,10 +1016,14 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
 
   private abortPaused(): void {
     const reasons = this.reasons();
-    if (reasons.includes("vpn")) this.jobs.get("youtube")?.abort();
+    if (reasons.includes("vpn")) {
+      this.jobs.get("youtube")?.abort();
+      this.searching?.abort();
+    }
     // Another app alone ("app") only keeps new jobs from starting: what is running is loaded to the end.
     if (!reasons.some((r) => r === "gaming" || r === "foreground_media" || r === "manual")) return;
     for (const job of this.jobs.values()) job.abort();
+    this.searching?.abort();
     this.toolsAbort?.abort();
   }
 
@@ -998,9 +1050,9 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
         return;
       }
       if (this.pumpTimer) clearTimeout(this.pumpTimer);
-      const waits = TRAILER_LANES.flatMap((l) => [this.lanes[l].readyIn(), this.lanes[l].urgentReadyIn()]).filter(
-        (ms) => ms > 0,
-      );
+      const waits = [...Object.values(this.lanes), this.searchLane]
+        .flatMap((lane) => [lane.readyIn(), lane.urgentReadyIn()])
+        .filter((ms) => ms > 0);
       this.pumpTimer = setTimeout(() => this.pump(), Math.min(this.timings.pollMs, ...waits) + 10).unref();
     };
     this.track(this.startWork().finally(done));
@@ -1014,6 +1066,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     if (!this.resolving) this.track(this.resolveAll());
     if (this.now() >= this.toolsDueAt && !this.toolsAbort) this.track(this.updateTools());
     if (!this.toolsReady) return;
+    if (!reasons.includes("vpn")) this.startSearch();
     for (const lane of TRAILER_LANES) {
       if (this.jobs.has(lane) || (lane === "youtube" && reasons.includes("vpn"))) continue;
       // Ahead of the normal pace only the title somebody looks at.
@@ -1060,8 +1113,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     let again = RESOLVE_INCOMPLETE_MS;
     try {
       const { candidates, complete } = await this.options.resolver.resolve(title);
-      // Better the old result than none because a service is down.
-      if (complete || candidates.length > 0) entry.candidates = candidates;
+      entry.candidates = complete ? candidates : keepKnown(entry.candidates, candidates);
       if (complete) again = RESOLVE_AGAIN_MS;
     } catch (e) {
       this.options.log?.warn(`[trailers] looking for a trailer failed: ${errMsg(e)}`);
@@ -1069,6 +1121,65 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     entry.resolve_at = this.now() + again;
     this.updateKey(title.id, entry);
     this.options.index.changed();
+  }
+
+  /** Starts the next search on YouTube, if a title needs one and the limits allow it. */
+  private startSearch(): void {
+    const { search, index, idle } = this.options;
+    // While YouTube rejects downloads it is left alone.
+    if (!search || this.searching || this.lanes.youtube.status().state === "open") return;
+    if (this.searchRestUntil > this.now()) return;
+    const ahead = this.searchLane.readyIn() > 0;
+    if (ahead && this.searchLane.urgentReadyIn() > 0) return;
+    for (const { title, priority } of this.byImportance()) {
+      if (ahead && title.id !== this.current) continue;
+      if (priority === 4 && !idle()) return;
+      const entry = index.titles.get(title.id);
+      if (!entry || !this.searchDue(title.id, entry)) continue;
+      this.track(this.search(search, title, entry));
+      return;
+    }
+  }
+
+  private async search(
+    search: NonNullable<TrailerSyncOptions["search"]>,
+    title: TrailerTitle,
+    entry: TitleEntry,
+  ): Promise<void> {
+    const { log } = this.options;
+    const abort = new AbortController();
+    this.searching = abort;
+    this.searchLane.started();
+    this.saveSearchLane();
+    let code: TrailerErrorCode | null = null;
+    let contacted = false;
+    const onContact = (): void => {
+      contacted = true;
+    };
+    try {
+      const found = await search(title, { signal: abort.signal, onContact });
+      entry.searched = found.map((ref) => ({ lane: "youtube", ref }));
+      entry.search_at = this.now() + SEARCH_AGAIN_MS;
+      // An earlier failure was about a video that is no longer used.
+      if (this.usable(title.id, entry).length > 0) this.errors.delete(title.id);
+    } catch (e) {
+      code = e instanceof TrailerError ? e.code : "FAILED";
+      if (code !== "ABORTED") {
+        entry.search_at = this.now() + SEARCH_FAILED_MS;
+        if (code === "NETWORK") this.searchRestUntil = this.now() + NETWORK_REST_MS;
+        log?.warn(`[trailers] searching YouTube failed (${code}): ${errMsg(e)}`);
+      }
+    } finally {
+      this.searching = null;
+    }
+    if (!contacted) this.searchLane.refund();
+    if (this.searchLane.finished(code)) {
+      log?.warn(`[trailers] searching YouTube is paused until ${this.searchLane.status().until} (${code})`);
+    }
+    this.saveSearchLane();
+    this.updateKey(title.id, entry);
+    this.options.index.changed();
+    this.pump();
   }
 
   private async updateTools(): Promise<void> {
@@ -1090,6 +1201,10 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
         if (this.lanes[lane].status().reason !== "TOOL_MISSING") continue;
         this.lanes[lane].reset();
         this.saveLane(lane);
+      }
+      if (this.searchLane.status().reason === "TOOL_MISSING") {
+        this.searchLane.reset();
+        this.saveSearchLane();
       }
     }
     // Without a complete set the lanes find out themselves what still works.
@@ -1234,6 +1349,10 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
     this.options.store.setLaneState(lane, this.lanes[lane].snapshot());
   }
 
+  private saveSearchLane(): void {
+    this.options.store.setLaneState("search", this.searchLane.snapshot());
+  }
+
   // ---- status ------------------------------------------------------------------
 
   private counts(): { entries: number; ready: number; queued: number; failed: number } {
@@ -1243,7 +1362,7 @@ export class TrailerSync extends EventEmitter<TrailerSyncEvents> {
       const entry = this.options.index.titles.get(id);
       if (!entry) continue;
       if (entry.key) counts.ready += 1;
-      else if (entry.resolve_at === 0 || this.missing(id, entry)) counts.queued += 1;
+      else if (entry.resolve_at === 0 || this.missing(id, entry) || this.searchDue(id, entry)) counts.queued += 1;
       else counts.failed += 1;
     }
     return counts;

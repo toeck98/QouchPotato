@@ -189,7 +189,7 @@ Abschnitte von `config/default.yaml`; jeder Wert ist dort erklärt:
 | `jellyfin`  | Server, Player (`auto`/`jmp_remote`/`qp_mpv`), Reihen des Dashboards, Standardkonto                                              |
 | `player`    | `mpv`: Pfad, Grafikkarte, Ton-Durchleitung, Pausen-Grenze                                                                        |
 | `audio`     | `tv_output`: welcher Ausgang vor App-Starts zum Standardgerät wird                                                               |
-| `metadata`  | Trailer-Suche: TMDB, KinoCheck, IGDB                                                                                             |
+| `metadata`  | Trailer-Suche: TMDB, KinoCheck, Cinemeta, IGDB                                                                                   |
 | `trailers`  | Quellen, Cache-Größe, Werkzeuge                                                                                                  |
 | `ui`        | Startwerte der Oberflächen                                                                                                       |
 | `updates`   | `policy` (`enabled`/`check_only`/`disabled`), `repo`                                                                             |
@@ -215,8 +215,10 @@ media:
 Die native Windows-Version lädt Trailer für die Karten des Dashboards im Hintergrund in `cache/trailers/` (Standard:
 höchstens 50 GB, 100 GB bleiben auf dem Laufwerk frei). Sie pausiert bei Spielen, Wiedergabe und anderen Apps.
 
-- **Quellen:** Trailer-Dateien aus Jellyfin, der Steam-Store und YouTube. Ohne Schlüssel kennt QouchPotato nur die
-  YouTube-Links, die Jellyfin selbst mitliefert; mehr finden TMDB, KinoCheck und IGDB (`metadata:`).
+- **Quellen:** Trailer-Dateien aus Jellyfin, der Steam-Store und YouTube. Welches Video zu einem Titel gehört, wissen
+  Jellyfin selbst, KinoCheck und Cinemeta ohne Schlüssel; mit Schlüssel helfen TMDB und IGDB (`metadata:`). Hat keiner
+  einen funktionierenden Trailer, sucht `yt-dlp` Filme und Serien mit Name und Jahr direkt bei YouTube
+  (`trailers.youtube.search: false` verhindert das).
 - **YouTube:** Das Herunterladen widerspricht den Nutzungsbedingungen von YouTube. `trailers.youtube.enabled: false`
   schaltet nur diese Quelle ab, `trailers.enabled: false` alle.
 - **Tempo und Auflösung:** Unter „Einstellungen → Trailer“ stehen die Stufen Schonend (60 pro Stunde, 300 pro Tag),
@@ -351,7 +353,7 @@ Aktionen und MQTT: [`docs/user/home-assistant.md`](docs/user/home-assistant.md).
 - **HTTPS ist optional**, mit eigenen Zertifikatsdateien oder über einen Reverse-Proxy: [`docs/user/https.md`](docs/user/https.md).
 - **Authentifizierung ist immer aktiv** (siehe Migrationshinweis unten). `/health` und die UIs bleiben ohne Token erreichbar.
 - **Härtung:** Same-Origin-CORS, `Host`-Allowlist gegen DNS-Rebinding, Rate-Limits auf Power/Input/Bluetooth (HTTP 429), WebSocket-Limits (64 KiB pro Nachricht, 30-s-Heartbeat, max. `max_ws_per_ip` Verbindungen pro IP), Security-Header und eine Content-Security-Policy für die UIs.
-- **Trailer-Suche:** KinoCheck ist eingeschaltet (abschaltbar unter „Einstellungen → Trailer“ oder mit `metadata.kinocheck.enabled: false`), TMDB und IGDB erst, wenn du sie unter `metadata:` einschaltest. Die Dienste erfahren, welche Titel gesucht werden (IDs, bei Spielen ohne Steam-Seite der Name). This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **Trailer-Suche:** KinoCheck ist eingeschaltet (abschaltbar unter „Einstellungen → Trailer“ oder mit `metadata.kinocheck.enabled: false`), Cinemeta (Stremio) ebenfalls (`metadata.cinemeta.enabled: false`), TMDB und IGDB erst, wenn du sie unter `metadata:` einschaltest. Die Dienste erfahren, welche Titel gesucht werden (IDs, bei Spielen ohne Steam-Seite der Name). Bei Filmen und Serien ohne Trailer gehen Name, Jahr und Staffel als Suche an YouTube (abschaltbar mit `trailers.youtube.search: false`). This product uses the TMDB API but is not endorsed or certified by TMDB.
 - **Keine Secrets im Repo** – Token, API-Keys, Passwörter und VPN-Profile nur per Umgebungsvariable oder lokaler Override-Datei.
 - **Keine GPL-Binaries** (`ffmpeg`, `mpv`) im Release-Bundle; siehe [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - Sicherheitslücken bitte privat melden: [`SECURITY.md`](SECURITY.md).

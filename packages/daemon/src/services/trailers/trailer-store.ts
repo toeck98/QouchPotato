@@ -45,6 +45,10 @@ async function sha256Of(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
+/** Everything with limits that survive a restart: the sources and the search on YouTube. */
+const LANE_STATES = [...TRAILER_LANES, "search"] as const;
+export type LaneStateId = (typeof LANE_STATES)[number];
+
 export interface TrailerStoreOptions {
   dir: string;
   /** Describes a finished file again when the manifest is lost; `null` = not usable. */
@@ -55,7 +59,7 @@ export interface TrailerStoreOptions {
 
 export class TrailerStore {
   private readonly files = new Map<string, TrailerFile>();
-  private lanes: Partial<Record<TrailerLaneId, LaneState>> = {};
+  private lanes: Partial<Record<LaneStateId, LaneState>> = {};
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
   private writing: Promise<void> = Promise.resolve();
@@ -88,7 +92,7 @@ export class TrailerStore {
       if (entry && stat?.isFile() && stat.size === entry.bytes) this.files.set(key, entry);
       else missing += 1;
     }
-    for (const lane of TRAILER_LANES) {
+    for (const lane of LANE_STATES) {
       const state = laneStateSchema.safeParse(manifest?.lanes[lane]).data;
       if (state) this.lanes[lane] = state;
     }
@@ -173,11 +177,11 @@ export class TrailerStore {
     this.changed();
   }
 
-  laneState(lane: TrailerLaneId): LaneState | undefined {
+  laneState(lane: LaneStateId): LaneState | undefined {
     return this.lanes[lane];
   }
 
-  setLaneState(lane: TrailerLaneId, state: LaneState): void {
+  setLaneState(lane: LaneStateId, state: LaneState): void {
     this.lanes[lane] = state;
     this.changed();
   }

@@ -256,13 +256,14 @@ audio:
   tv_full_volume: true # Windows auf 100 %; die Lautstärke regelt der TV oder die Soundbar
 
 # ---------------------------------------------------------------------------
-# Trailer-Suche im Internet (standardmäßig nur KinoCheck). Übertragen werden nur die IDs der Titel, bei Spielen
-# ohne Steam-Seite der Name. Schlüssel gehören nie in diese Datei, nur in Umgebungsvariablen:
+# Trailer-Suche im Internet (standardmäßig nur KinoCheck und Cinemeta, beide ohne Schlüssel). Übertragen werden nur
+# die IDs der Titel, bei Spielen ohne Steam-Seite der Name. Schlüssel gehören nie in diese Datei, nur in Umgebungsvariablen:
 # QOUCHPOTATO_TMDB_READ_ACCESS_TOKEN, QOUCHPOTATO_KINOCHECK_API_KEY (optional), QOUCHPOTATO_IGDB_CLIENT_SECRET
 # ---------------------------------------------------------------------------
 metadata:
   tmdb: { enabled: false } # Filme und Serien; eigenes „API Read Access Token“ von themoviedb.org
   kinocheck: { enabled: true } # deutsche Trailer; funktioniert auch ohne Schlüssel (kleines Kontingent)
+  cinemeta: { enabled: true } # Filme und Serien, auch ältere; öffentlicher Katalog von Stremio, ohne Schlüssel
   igdb: { enabled: false, client_id: "" } # Spiele; eigene Twitch-Anwendung vom Typ „Vertraulich“
 
 # ---------------------------------------------------------------------------
@@ -280,6 +281,7 @@ trailers:
   reject_longer_than_s: 600 # längere Videos werden übersprungen, nicht gekürzt
   youtube:
     enabled: true
+    search: true # letzte Möglichkeit: Filme und Serien ohne Trailer mit Name und Jahr bei YouTube suchen
     rate_limit_mbit: 50
     min_interval_s: 10 # Abstand zwischen zwei Downloads, zufällig zwischen min und max
     max_interval_s: 30

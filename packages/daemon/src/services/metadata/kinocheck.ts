@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { JsonClient } from "./json-client.js";
 import { CredentialsRejectedError } from "./json-client.js";
-import type { TmdbRef } from "./tmdb.js";
 import { isYoutubeId, type YoutubeCandidate } from "./trailer-candidates.js";
 
 /** German and English trailers from KinoCheck (https://api.kinocheck.com). Works without a key, with a small quota. */
@@ -21,15 +20,24 @@ const titleSchema = z.object({
   videos: z.array(z.unknown()).nullish().catch(null),
 });
 
+export interface KinoCheckRef {
+  type: "movie" | "tv";
+  /** TMDB id (number) or IMDb id (`tt…`). */
+  id: number | string;
+}
+
 export class KinoCheckClient {
   constructor(
     private readonly http: JsonClient,
     private readonly key: () => Promise<string | null>,
   ) {}
 
-  /** `ref.season` is ignored: KinoCheck only knows whole shows. */
-  async trailers(ref: TmdbRef, language: string): Promise<YoutubeCandidate[]> {
-    const query = new URLSearchParams({ tmdb_id: String(ref.id), language });
+  /** KinoCheck only knows whole shows, no seasons. */
+  async trailers(ref: KinoCheckRef, language: string): Promise<YoutubeCandidate[]> {
+    const query = new URLSearchParams({
+      [typeof ref.id === "number" ? "tmdb_id" : "imdb_id"]: String(ref.id),
+      language,
+    });
     const key = await this.key();
     const url = `${API}/${ref.type === "movie" ? "movies" : "shows"}?${query}`;
     let body: unknown;

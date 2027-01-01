@@ -19,6 +19,8 @@ export interface JsonClientOptions {
   gapMs: number;
   /** Pause after HTTP 429 without a usable `Retry-After`. */
   limitPauseMs: number;
+  /** `missing`: the service answers with a redirect for what it does not know. It is never followed. */
+  redirects?: "error" | "missing";
   now?: () => number;
   log?: { warn(message: string): void };
 }
@@ -77,13 +79,14 @@ export class JsonClient {
         headers: { Accept: "application/json", ...init.headers },
         ...(init.body === undefined ? {} : { body: init.body }),
         // A redirect must not carry a key to another host.
-        redirect: "error",
+        redirect: this.options.redirects === "missing" ? "manual" : "error",
         signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
       });
       if (response.ok) return JSON.parse(await readLimited(response, MAX_JSON_BYTES));
       await response.body?.cancel().catch(() => {});
       const { status } = response;
       if (status === 404) return null;
+      if (this.options.redirects === "missing" && status >= 300 && status < 400) return null;
       if (status === 401 || status === 403) throw new CredentialsRejectedError(`HTTP ${status}`);
       failure =
         status === 429

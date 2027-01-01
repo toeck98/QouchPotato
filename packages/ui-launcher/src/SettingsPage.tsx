@@ -356,7 +356,7 @@ function TrailerSettings({
 function DataSources() {
   return (
     <section aria-label="Datenquellen" className="px-[1.8rem] py-[0.6rem] text-[1.2rem] text-slate-400">
-      <p>Trailer-Suche: KinoCheck; TMDB und IGDB, wenn eingeschaltet.</p>
+      <p>Trailer-Suche: KinoCheck, Cinemeta und YouTube; TMDB und IGDB, wenn eingeschaltet.</p>
       <p lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
     </section>
   );

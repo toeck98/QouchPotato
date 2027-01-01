@@ -197,6 +197,67 @@ describe("films and shows", () => {
     expect(new Headers(t.calls[0]!.init.headers).has("x-api-key")).toBe(false);
   });
 
+  it("asks KinoCheck by IMDb id when nobody knows the TMDB id", async () => {
+    const t = setup(
+      { "api.kinocheck.com": () => json({ trailer: kinocheckVideo("kc") }) },
+      { config: metadataSchema.parse({}), secret: async () => null },
+    );
+    expect(idsOf(await t.service.videoTrailers({ kind: "movie", imdb: "tt0133093" }))).toEqual(["kc"]);
+    expect(t.calls.map(({ url }) => url.search)).toEqual(["?imdb_id=tt0133093&language=de"]);
+  });
+
+  it("finds trailers of older titles at Cinemeta, without any key", async () => {
+    const t = setup(
+      {
+        "api.kinocheck.com": () => json({ tmdb_id: 603, trailer: null, videos: [] }),
+        "v3-cinemeta.strem.io": (url) =>
+          json({
+            meta: {
+              id: url.pathname.includes("/movie/") ? "tt0133093" : "tt0000009",
+              trailers: [
+                { source: yt("teaser"), type: "Teaser" },
+                { source: yt("clip"), type: "Clip" },
+                { source: "--exec=calc", type: "Trailer" },
+                { source: yt("cm"), type: "Trailer" },
+              ],
+            },
+          }),
+      },
+      { config: metadataSchema.parse({}), secret: async () => null },
+    );
+    const remote_trailers = [{ url: `https://youtu.be/${yt("remote")}` }];
+    const result = await t.service.videoTrailers({ kind: "movie", tmdb: 603, imdb: "tt0133093", remote_trailers });
+    expect(idsOf(result)).toEqual(["remote", "cm", "teaser"]);
+    expect(result.complete).toBe(true);
+    expect(t.paths()).toEqual(["/movies", "/meta/movie/tt0133093.json"]);
+    // An answer about another title is not used.
+    expect(idsOf(await t.service.videoTrailers({ kind: "tv", imdb: "tt0903747" }))).toEqual([]);
+    expect(t.paths().at(-1)).toBe("/meta/series/tt0903747.json");
+  });
+
+  it("does not bother Cinemeta when there is a German trailer or it is switched off", async () => {
+    const handlers = { "api.kinocheck.com": () => json({ trailer: kinocheckVideo("kc") }) };
+    const t = setup(handlers, { config: metadataSchema.parse({}) });
+    await t.service.videoTrailers({ kind: "movie", tmdb: 1, imdb: "tt0133093" });
+    const config = metadataSchema.parse({ kinocheck: { enabled: false }, cinemeta: { enabled: false } });
+    const off = setup({}, { config });
+    await off.service.videoTrailers({ kind: "movie", tmdb: 1, imdb: "tt0133093" });
+    expect([...t.paths(), ...off.paths()]).toEqual(["/movies"]);
+  });
+
+  it("takes the redirect of Cinemeta as unknown title, not as a failure", async () => {
+    const t = setup(
+      { "v3-cinemeta.strem.io": () => new Response("", { status: 307, headers: { location: "https://x.example" } }) },
+      { config: metadataSchema.parse({ kinocheck: { enabled: false } }) },
+    );
+    const ask = () => t.service.videoTrailers({ kind: "movie", imdb: "tt9999999" });
+    expect(await ask()).toEqual({ candidates: [], complete: true });
+    await ask();
+    expect(t.calls).toHaveLength(2);
+    expect(t.calls[0]!.init.redirect).toBe("manual");
+    expect(t.warnings()).toEqual([]);
+  });
+
   it("has KinoCheck on by default, and the switch of the settings turns it off", async () => {
     expect(metadataSchema.parse({})).toMatchObject({ kinocheck: { enabled: true }, tmdb: { enabled: false } });
     let on = false;
@@ -403,10 +464,11 @@ describe("failures", () => {
 });
 
 describe("configuration", () => {
-  it("has only KinoCheck on by default and has no place for keys", () => {
+  it("has only the services without a key on by default and has no place for keys", () => {
     const defaults = {
       tmdb: { enabled: false },
       kinocheck: { enabled: true },
+      cinemeta: { enabled: true },
       igdb: { enabled: false, client_id: "" },
     };
     const config = loadConfig();
