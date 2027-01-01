@@ -8,16 +8,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { pairingStartResponseSchema } from "@qouchpotato/protocol";
 import {
   DaemonApiServer,
   DEVICES_FILE_NAME,
   DeviceStore,
   FileSecretStore,
+  LanFirewallError,
   MemorySecretStore,
   PairingService,
   ROUTE_PERMISSIONS,
   routePermission,
   StateStore,
+  UPDATE_SOURCE_HEADER,
   createDaemon,
   hashDeviceToken,
   loadConfig,
@@ -125,6 +128,18 @@ describe("pairing flow", () => {
     const expires = Date.parse(body.expires_at);
     expect(expires).toBeGreaterThanOrEqual(before + 300_000);
     expect(expires).toBeLessThanOrEqual(Date.now() + 300_000);
+  });
+
+  it("start tells where phones reach the remote; null if only this PC can", async () => {
+    const urls = ["http://192.168.1.20:8080/remote", "http://htpc.local:8080/remote"];
+    const start = async (remoteUrls: string[]) => {
+      const { api } = makeApi({ extra: { remoteUrls: () => remoteUrls } });
+      const res = await api.app.inject({ method: "POST", url: "/api/v1/pairing/start", headers: AUTH });
+      await api.stop();
+      return pairingStartResponseSchema.parse(res.json());
+    };
+    expect(await start(urls)).toMatchObject({ remote_url: urls[0], remote_urls: urls });
+    expect(await start([])).toMatchObject({ remote_url: null, remote_urls: [] });
   });
 
   it("requires the master token for start; complete needs no token", async () => {
@@ -318,6 +333,85 @@ describe("pairing flow", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Firewall
+// ---------------------------------------------------------------------------
+
+describe("/api/v1/pairing/firewall", () => {
+  const url = "/api/v1/pairing/firewall";
+  const setup = () => {
+    const firewall = {
+      status: vi.fn(async () => ({ status: "missing" as const, method: "broker" as const })),
+      allow: vi.fn(async () => ({ status: "active" as const, method: "broker" as const })),
+    };
+    return { ...makeApi({ extra: { firewall } }), firewall };
+  };
+
+  it("reports the status and opens the firewall from the TV", async () => {
+    const { api, firewall } = setup();
+    const status = await api.app.inject({ method: "GET", url, headers: AUTH });
+    expect(status.json()).toEqual({ ok: true, status: "missing", method: "broker" });
+    expect(firewall.allow).not.toHaveBeenCalled();
+    const allowed = await api.app.inject({ method: "POST", url, headers: AUTH });
+    expect(allowed.json()).toEqual({ ok: true, status: "active", method: "broker" });
+  });
+
+  it("takes no parameters and no requests from elsewhere", async () => {
+    const { api, firewall } = setup();
+    const post = async (options: object) => (await api.app.inject({ method: "POST", url, ...options })).statusCode;
+    expect(await post({ headers: AUTH, payload: { port: 22 } })).toBe(400);
+    expect(await post({ headers: AUTH, remoteAddress: "192.168.1.50" })).toBe(403);
+    expect(await post({ headers: { ...AUTH, [UPDATE_SOURCE_HEADER]: "remote" } })).toBe(403);
+    expect(await post({})).toBe(401);
+    expect(firewall.allow).not.toHaveBeenCalled();
+  });
+
+  it("explains a failure", async () => {
+    const { api, firewall } = setup();
+    firewall.allow.mockRejectedValueOnce(new LanFirewallError("firewall_declined", "abgelehnt"));
+    const res = await api.app.inject({ method: "POST", url, headers: AUTH });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "firewall_declined", message: "abgelehnt" });
+  });
+
+  it.each([
+    ["0.0.0.0", "active"],
+    ["127.0.0.1", "unsupported"],
+  ])("createDaemon wires LAN address and firewall (simulate, bound to %s)", async (host, status) => {
+    const base = loadConfig();
+    const daemon = createDaemon({
+      config: { ...base, server: { ...base.server, host, port: 8181, auth_token: MASTER } },
+      simulate: true,
+      autoLaunch: false,
+      staticUi: {},
+      dataDir: path.join(dir, "data"),
+      env: {},
+      secretStore: new MemorySecretStore(),
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    try {
+      const call = async (method: "GET" | "POST", route: string) =>
+        (await daemon.api.app.inject({ method, url: route, headers: AUTH })).json();
+      const { remote_url, remote_urls } = await call("POST", "/api/v1/pairing/start");
+      if (host === "127.0.0.1") expect([remote_url, remote_urls]).toEqual([null, []]);
+      else {
+        // Depends on the computer: an address, or at least its name.
+        expect(remote_url).toMatch(/^http:\/\/[^/]+:8181\/remote$/);
+        expect(remote_url).not.toMatch(/127\.0\.0\.1|localhost/);
+      }
+      expect(await call("GET", url)).toMatchObject({ status });
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("is unsupported without a firewall", async () => {
+    const { api } = makeApi();
+    const res = await api.app.inject({ method: "GET", url, headers: AUTH });
+    expect(res.json()).toEqual({ ok: true, status: "unsupported", method: null });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Roles
 // ---------------------------------------------------------------------------
 
@@ -326,6 +420,8 @@ describe("role enforcement", () => {
     ["POST", "/api/v1/pairing/start", undefined],
     ["GET", "/api/v1/pairing/devices", undefined],
     ["DELETE", "/api/v1/pairing/devices/some-id", undefined],
+    ["GET", "/api/v1/pairing/firewall", undefined],
+    ["POST", "/api/v1/pairing/firewall", undefined],
     ["PATCH", "/api/v1/settings", { ui: { language: "en" } }],
   ] as const;
 

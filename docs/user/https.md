@@ -36,7 +36,8 @@ server:
   im Log. Mit `reload: off` werden die Dateien nur beim Start gelesen.
 - **Ablauf:** Ab 21 Tagen vorher warnt der Daemon täglich im Log. Home Assistant zeigt den Sensor „Ablauf des
   Zertifikats“; er erscheint innerhalb von fünf Minuten, nachdem HTTPS eingeschaltet wurde.
-- **Firewall:** Windows muss den Port im privaten Netz durchlassen. Einmalig in einer PowerShell als Administrator:
+- **Firewall:** Windows muss den Port im privaten Netz durchlassen. „Handy koppeln“ im Launcher bietet das an, sobald HTTPS
+  eingeschaltet ist. Oder einmalig in einer PowerShell als Administrator:
 
   ```powershell
   New-NetFirewallRule -DisplayName "QouchPotato HTTPS" -Direction Inbound -Protocol TCP -LocalPort 8443 `
@@ -44,7 +45,7 @@ server:
   ```
 
 Danach auf dem Handy `https://qp.home.example.de:8443/remote/` öffnen, mit dem Code vom TV koppeln („Handy koppeln“) und
-zum Startbildschirm hinzufügen. Der QR-Code am TV führt weiterhin zur HTTP-Adresse. In Home Assistant lässt sich der
+zum Startbildschirm hinzufügen. Der QR-Code am TV führt zu dieser Adresse, wenn `hostnames` gesetzt ist. In Home Assistant lässt sich der
 Eintrag über _Neu konfigurieren_ auf den Namen, Port 8443 und TLS umstellen.
 
 ### Variante B: vorhandener Reverse-Proxy
@@ -98,7 +99,8 @@ You need a certificate for **your own domain**, issued through Let's Encrypt's *
 Caddy, …; no open ports), and a local DNS entry that points the name to the HTPC.
 
 - **Certificate files (built in):** set `server.tls.enabled`, `cert_file` (`fullchain.pem`), `key_file` and `hostnames` as
-  shown above, and allow TCP port 8443 in the Windows firewall. The files are read every 30 seconds, and a renewed
+  shown above, and allow TCP port 8443 in the Windows firewall (“Handy koppeln” offers to). The QR code on the TV then
+  uses the first of the `hostnames`. The files are read every 30 seconds, and a renewed
   certificate is used without a restart. Broken files never replace a working certificate; the log says why. Warnings
   start 21 days before expiry, and Home Assistant gets a “Certificate expiry” sensor.
 - **Existing reverse proxy:** add the name to `server.allowed_hosts` and the proxy's address to `server.trusted_proxies`.

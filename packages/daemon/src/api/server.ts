@@ -161,6 +161,7 @@ import {
 import { AppLaunchError, type AppLaunchParams, type AppLaunchResult } from "../services/app-manager.js";
 import { type AppInstaller, AppInstallError } from "../services/app-installer.js";
 import { DownloadError, DownloadRegistry } from "../services/downloads.js";
+import { type LanFirewall, LanFirewallError, NoLanFirewall } from "../services/lan-firewall.js";
 import type { MpvProvider } from "../services/mpv-provider.js";
 import { HTML_OVERLAY_CSP, HTML_OVERLAY_PAGE, HTML_OVERLAY_ROUTE } from "../services/player/html-overlay.js";
 import {
@@ -496,6 +497,10 @@ export interface DaemonApiDeps {
   integrations?: IntegrationsInfo;
   /** `capabilities.network.wol_mac` for a client connected to `localAddress` (absent: not reported). */
   wolMac?: (localAddress?: string) => string | null;
+  /** Mobile remote as the LAN reaches it, best URL first, for `POST /api/v1/pairing/start` (absent: not reported). */
+  remoteUrls?: () => string[];
+  /** `/api/v1/pairing/firewall` (absent: `unsupported`). */
+  firewall?: LanFirewall;
 }
 
 export type ApiCache = Pick<CacheService, "overview" | "items" | "action" | "clear">;
@@ -2491,7 +2496,29 @@ export class DaemonApiServer {
 
   private registerPairingRoutes(app: FastifyInstance, limited: (group: "pairing") => RouteShorthandOptions): void {
     // One active code at a time: a new start invalidates the previous code.
-    app.post("/api/v1/pairing/start", async () => ({ ok: true, ...this.pairing.start() }));
+    app.post("/api/v1/pairing/start", async () => {
+      const urls = this.deps.remoteUrls?.();
+      return {
+        ok: true,
+        ...this.pairing.start(),
+        ...(urls ? { remote_url: urls[0] ?? null, remote_urls: urls } : {}),
+      };
+    });
+
+    const firewall = this.deps.firewall ?? new NoLanFirewall();
+    app.get("/api/v1/pairing/firewall", async () => ({ ok: true, ...(await firewall.status()) }));
+
+    // Changes Windows, so like installing apps only from the TV and without any parameters.
+    app.post("/api/v1/pairing/firewall", async (req) => {
+      requireEmptyBody(req.body);
+      this.requireLauncher(req, "The firewall can only be opened from the launcher on the TV");
+      try {
+        return { ok: true, ...(await firewall.allow()) };
+      } catch (e) {
+        if (e instanceof LanFirewallError) throw new ApiError(409, e.code, e.message);
+        throw e;
+      }
+    });
 
     // Public (the 6-digit code is the credential) but rate limited per IP; the role can never be `master`.
     app.post(PAIRING_COMPLETE_PATH, { ...limited("pairing"), bodyLimit: PAIRING_BODY_LIMIT }, async (req, reply) => {

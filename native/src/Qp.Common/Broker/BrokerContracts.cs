@@ -16,6 +16,7 @@ public enum BrokerCommandKind
     VpnDisconnect,
     VpnStatus,
     FirewallStatus,
+    FirewallAllowLan,
     ServiceStatus,
     UpdateApply,
 }
@@ -27,11 +28,12 @@ public static class BrokerCommands
     public const string VpnDisconnect = "vpn_disconnect";
     public const string VpnStatus = "vpn_status";
     public const string FirewallStatus = "firewall_status";
+    public const string FirewallAllowLan = "firewall_allow_lan";
     public const string ServiceStatus = "service_status";
     public const string UpdateApply = "update_apply";
 
     public static IReadOnlyList<string> All { get; } =
-        [VpnConnect, VpnDisconnect, VpnStatus, FirewallStatus, ServiceStatus, UpdateApply];
+        [VpnConnect, VpnDisconnect, VpnStatus, FirewallStatus, FirewallAllowLan, ServiceStatus, UpdateApply];
 
     public static bool TryParse(string? wire, out BrokerCommandKind kind)
     {
@@ -48,6 +50,9 @@ public static class BrokerCommands
                 return true;
             case FirewallStatus:
                 kind = BrokerCommandKind.FirewallStatus;
+                return true;
+            case FirewallAllowLan:
+                kind = BrokerCommandKind.FirewallAllowLan;
                 return true;
             case ServiceStatus:
                 kind = BrokerCommandKind.ServiceStatus;
@@ -67,6 +72,7 @@ public static class BrokerCommands
         BrokerCommandKind.VpnDisconnect => VpnDisconnect,
         BrokerCommandKind.VpnStatus => VpnStatus,
         BrokerCommandKind.FirewallStatus => FirewallStatus,
+        BrokerCommandKind.FirewallAllowLan => FirewallAllowLan,
         BrokerCommandKind.ServiceStatus => ServiceStatus,
         BrokerCommandKind.UpdateApply => UpdateApply,
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
@@ -96,6 +102,15 @@ public sealed class BrokerRequest
 
     /// <summary><c>update_apply</c> only: PID of the daemon the updater waits for (it is never terminated).</summary>
     public long? Pid { get; set; }
+
+    /// <summary>
+    /// <c>firewall_allow_lan</c> (required) and <c>firewall_status</c> (default 8080): TCP port of the daemon.
+    /// Names, program, profiles and remote addresses of the rules are fixed in the broker.
+    /// </summary>
+    public long? Port { get; set; }
+
+    /// <summary><c>firewall_*</c> only: TCP port of the HTTPS listener, if it is enabled.</summary>
+    public long? TlsPort { get; set; }
 }
 
 /// <summary>Result of <c>update_apply</c>: the updater was copied into protected staging and started detached.</summary>
@@ -119,14 +134,25 @@ public sealed class BrokerVpnStatus
     public string? Profile { get; set; }
 }
 
-/// <summary>Result of <c>firewall_status</c>: which rules of the installer are active.</summary>
+/// <summary>TCP ports of the daemon for the <c>firewall_*</c> commands, already validated.</summary>
+public sealed record BrokerFirewallPorts(int Port, int? TlsPort = null)
+{
+    public const int DefaultPort = 8080;
+
+    public IReadOnlyList<int> Tcp { get; } = TlsPort is { } tls && tls != Port ? [Port, tls] : [Port];
+}
+
+/// <summary>Result of <c>firewall_status</c> and <c>firewall_allow_lan</c>: what other devices in the LAN can reach.</summary>
 public sealed class BrokerFirewallStatus
 {
-    /// <summary>TCP 8080: phone and Home Assistant.</summary>
+    /// <summary>All TCP ports of the daemon: phone and Home Assistant.</summary>
     public bool Api { get; set; }
 
     /// <summary>UDP 5353: Home Assistant finds the appliance by itself.</summary>
     public bool Discovery { get; set; }
+
+    /// <summary>A block rule for the daemon is active; it wins over every allow rule.</summary>
+    public bool Blocked { get; set; }
 }
 
 public sealed class BrokerResponse
@@ -161,7 +187,8 @@ public sealed record ValidatedBrokerCommand(
     BrokerCommandKind Kind,
     string? Profile = null,
     string? Version = null,
-    int? Pid = null);
+    int? Pid = null,
+    BrokerFirewallPorts? Ports = null);
 
 public sealed class BrokerValidationOptions
 {
@@ -224,6 +251,12 @@ public static partial class BrokerRequestValidator
             return BrokerValidationResult.Fail(RpcErrorCodes.MethodNotFound, "Unknown or missing broker command.");
         }
 
+        if ((request.Port is not null || request.TlsPort is not null)
+            && kind is not (BrokerCommandKind.FirewallStatus or BrokerCommandKind.FirewallAllowLan))
+        {
+            return UnexpectedFields(kind);
+        }
+
         switch (kind)
         {
             case BrokerCommandKind.VpnConnect:
@@ -261,6 +294,22 @@ public static partial class BrokerRequestValidator
 
                 return new BrokerValidationResult(
                     new ValidatedBrokerCommand(id, kind, Version: request.Version, Pid: (int)pid),
+                    null);
+
+            case BrokerCommandKind.FirewallStatus or BrokerCommandKind.FirewallAllowLan:
+                if (request.Profile is not null || request.Version is not null || request.Pid is not null)
+                {
+                    return UnexpectedFields(kind);
+                }
+
+                var port = request.Port ?? (kind is BrokerCommandKind.FirewallStatus ? BrokerFirewallPorts.DefaultPort : null);
+                if (port is not (>= 1 and <= 65535) || request.TlsPort is not (null or (>= 1 and <= 65535)))
+                {
+                    return BrokerValidationResult.Fail(RpcErrorCodes.InvalidParams, "port and tlsPort must be between 1 and 65535.");
+                }
+
+                return new BrokerValidationResult(
+                    new ValidatedBrokerCommand(id, kind, Ports: new BrokerFirewallPorts((int)port, (int?)request.TlsPort)),
                     null);
 
             default:

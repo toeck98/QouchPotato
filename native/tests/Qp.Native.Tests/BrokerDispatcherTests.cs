@@ -273,9 +273,9 @@ public sealed class BrokerDispatcherTests : IDisposable
     {
         var properties = typeof(BrokerRequest).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
 
-        Assert.Equal(new[] { "Command", "Id", "Pid", "Profile", "Version" }, properties);
-        Assert.Equal(6, BrokerCommands.All.Count);
-        Assert.Equal(6, Enum.GetValues<BrokerCommandKind>().Length);
+        Assert.Equal(new[] { "Command", "Id", "Pid", "Port", "Profile", "TlsPort", "Version" }, properties);
+        Assert.Equal(7, BrokerCommands.All.Count);
+        Assert.Equal(7, Enum.GetValues<BrokerCommandKind>().Length);
     }
 
     private static JsonElement Parse(string line)

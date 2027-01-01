@@ -111,7 +111,7 @@ Aufbau, Pakete, Datenflüsse und Sicherheitsgrenzen: [`docs/architecture.md`](do
 
 1. `QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden und starten.
    Node.js ist enthalten.
-2. „Nur für mich“ (ohne Adminrechte) oder „Für alle Benutzer“ (mit Dienst für VPN und Firewall-Regel) wählen. Bei
+2. „Nur für mich“ (ohne Adminrechte) oder „Für alle Benutzer“ (mit Dienst für VPN, Firewall-Regel auf Wunsch) wählen. Bei
    „Für alle Benutzer“ lässt sich auf Wunsch auch die automatische Windows-Anmeldung einrichten.
 3. Am TV öffnet sich der Launcher. Dort „Handy koppeln“ wählen und die Einrichtung in den Einstellungen fortsetzen.
 
@@ -416,8 +416,8 @@ MQTT auto-discovery.
 **Quick start**
 
 - _Windows:_ run `QouchPotato-Setup-X.Y.Z-x64.exe` from the releases (bundles Node.js 24). "Just me"
-  (`/CURRENTUSER`, default) needs no admin rights; "All users" (`/ALLUSERS`) adds the `QouchPotatoBroker` service, a
-  LAN-only firewall rule and restrictive ACLs on `%ProgramData%\QouchPotato`. Uninstalling keeps the data directory
+  (`/CURRENTUSER`, default) needs no admin rights; "All users" (`/ALLUSERS`) adds the `QouchPotatoBroker` service, an
+  optional LAN-only firewall rule (off by default) and restrictive ACLs on `%ProgramData%\QouchPotato`. Uninstalling keeps the data directory
   unless `/PURGEDATA` is passed; `node.exe packages\daemon\dist\main.js repair` fixes a damaged data directory.
   Alternatively unpack the portable `QouchPotato-X.Y.Z-win-x64.zip` and run `deploy\windows\setup-appliance.ps1`
   as Administrator (`-WhatIf` first).

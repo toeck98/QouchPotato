@@ -118,14 +118,14 @@ Den Ton erzeugt Pear Desktop, der Daemon steuert die App über ihre lokale API. 
 
 ## Windows-Programme
 
-| Programm            | Läuft als                        | Aufgabe                                                                                     |
-| ------------------- | -------------------------------- | ------------------------------------------------------------------------------------------- |
-| `qp-winhelper`      | angemeldeter Benutzer            | Leerlauf, Mediensitzungen (SMTC), Tonausgänge, Bildschirme, laufendes Steam-Spiel, Prozesse |
-| `QouchPotatoBroker` | Dienst mit Systemrechten         | VPN verbinden/trennen, Firewall- und Dienststatus, Update starten                           |
-| `qp-updater`        | vom Daemon oder Broker gestartet | Installer laden, prüfen, ausführen; bei Fehlern zurück zur letzten Version                  |
+| Programm            | Läuft als                        | Aufgabe                                                                                      |
+| ------------------- | -------------------------------- | -------------------------------------------------------------------------------------------- |
+| `qp-winhelper`      | angemeldeter Benutzer            | Leerlauf, Mediensitzungen (SMTC), Tonausgänge, Bildschirme, laufendes Steam-Spiel, Prozesse  |
+| `QouchPotatoBroker` | Dienst mit Systemrechten         | VPN verbinden/trennen, Firewall-Status und -Freigabe (nur LAN), Dienststatus, Update starten |
+| `qp-updater`        | vom Daemon oder Broker gestartet | Installer laden, prüfen, ausführen; bei Fehlern zurück zur letzten Version                   |
 
 Der Daemon selbst hat **nie** Administratorrechte. Den Broker gibt es nur bei der Installation für alle Benutzer. Er kennt
-genau sechs feste Befehle und nimmt weder Programme noch Befehlszeilen entgegen. Was auf einem Rechner wirklich geht,
+genau sieben feste Befehle und nimmt weder Programme noch Befehlszeilen entgegen. Was auf einem Rechner wirklich geht,
 ermittelt `CapabilityProbe`; Launcher und Handy zeigen es unter „System“ mit Begründung an.
 
 ## Sicherheit

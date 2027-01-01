@@ -271,6 +271,19 @@ Sekunde. Entfernte Aufträge werden nicht gemeldet, dafür die Liste neu lesen.
 | POST    | `/api/v1/pairing/start`       | Code erzeugen                                   |   –   |  –  |
 | GET     | `/api/v1/pairing/devices`     | Gekoppelte Geräte                               |   –   |  –  |
 | DELETE  | `/api/v1/pairing/devices/:id` | Gerät entfernen, sein Token ist sofort ungültig |   –   |  –  |
+| GET     | `/api/v1/pairing/firewall`    | Lässt die Windows-Firewall andere Geräte zu?    |   –   |  –  |
+| POST    | `/api/v1/pairing/firewall`    | Firewall für das eigene Netz öffnen             |   –   |  –  |
+
+`pairing/start` nennt neben dem Code, wo Handys die Fernbedienung erreichen: `remote_url`, z. B.
+`http://192.168.1.20:8080/remote`, und mit `remote_urls` alle Kandidaten, der beste zuerst (HTTPS mit den Namen aus
+`server.tls.hostnames`, Netzwerkadressen ohne VPN- und virtuelle Adapter, Rechnername). `remote_url` ist `null`, wenn
+der Daemon nur auf dem PC selbst lauscht.
+
+`pairing/firewall` antwortet mit `status` (`active`, `missing`, `unknown`, `unsupported`) und `method`: `broker` (Dienst
+der Installation für alle Benutzer) oder `uac` (Windows fragt am TV nach Adminrechten). `POST` nimmt keine Parameter und
+geht nur vom Launcher am TV (sonst `403 forbidden`). Die Regeln gelten nur für QouchPotato, die eingestellten Ports,
+private Netzwerke und das lokale Subnetz. Fehler: `409` mit `firewall_declined` (Abfrage abgelehnt), `firewall_blocked`
+(eine andere Regel blockiert), `firewall_failed` oder `firewall_unsupported`.
 
 ## WebSocket
 

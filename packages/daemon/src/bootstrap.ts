@@ -58,6 +58,7 @@ import {
 import { SETTINGS_FILE_NAME, SettingsStore } from "./core/settings-store.js";
 import type { LauncherScreen, WindowPresence } from "./core/splash-signal.js";
 import { UpdateScreen, updateScreenDir } from "./core/update-screen.js";
+import { lanRemoteUrls } from "./core/lan-url.js";
 import { resolveWolMac } from "./core/wol-mac.js";
 import {
   ACTION_LAUNCH_JELLYFIN,
@@ -127,13 +128,19 @@ import {
   type MediaTelemetryAdapter,
 } from "./services/media-bridge.js";
 import { TlsListener } from "./services/tls-listener.js";
-import { CiaoMdnsAdvertiser, NoopMdnsAdvertiser, type MdnsAdvertiser } from "./services/mdns-advertiser.js";
+import {
+  CiaoMdnsAdvertiser,
+  isLoopbackBind,
+  NoopMdnsAdvertiser,
+  type MdnsAdvertiser,
+} from "./services/mdns-advertiser.js";
 import { createTrailerIntegration, type TrailerIntegration } from "./services/trailers/trailer-integration.js";
 import { UPDATE_FILES, UpdateService, type UpdateServiceOptions } from "./services/update-service.js";
 import { ProcessToolRunner, type ToolRunner } from "./platform/tool-runner.js";
 import { connectIpcSocket, pickTvDisplay, PlayerHost, type PlayerHostOptions } from "./services/player-host.js";
 import { sweepTrickplay } from "./services/player/trickplay.js";
 import { WingetAppInstaller } from "./services/app-installer.js";
+import { BrokerLanFirewall, ElevatedLanFirewall, type LanFirewall, NoLanFirewall } from "./services/lan-firewall.js";
 import { DownloadRegistry } from "./services/downloads.js";
 import { trackUpdateDownload } from "./services/update-download.js";
 import { MpvProvider } from "./services/mpv-provider.js";
@@ -1302,7 +1309,19 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   // The kiosk launcher URL's host (e.g. a custom host name) must pass the API's Host allow-list.
   const launcherHost = hostOf(config.apps.launcher.url);
   const tlsConfig = config.server.tls;
-  const api = new DaemonApiServer(
+  const httpPort = (): number => api.address?.port ?? config.server.port;
+  const firewallOptions = {
+    ports: () => ({ port: httpPort(), ...(tlsConfig.enabled ? { tlsPort: tlsConfig.port } : {}) }),
+    log,
+  };
+  const firewall: LanFirewall = isLoopbackBind(config.server.host)
+    ? new NoLanFirewall()
+    : broker
+      ? new BrokerLanFirewall(broker, firewallOptions)
+      : native
+        ? new ElevatedLanFirewall(firewallOptions)
+        : new NoLanFirewall();
+  const api: DaemonApiServer = new DaemonApiServer(
     {
       server: {
         ...config.server,
@@ -1361,6 +1380,15 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
       ambient,
       integrations: { mqtt_discovery: config.mqtt.enabled },
       wolMac: (localAddress) => resolveWolMac({ configured: config.network.wol_mac, localAddress }),
+      remoteUrls: () => {
+        const https = tls?.status();
+        return lanRemoteUrls({
+          host: config.server.host,
+          port: httpPort(),
+          tls: https?.listening ? { port: https.port, hostnames: tlsConfig.hostnames } : null,
+        });
+      },
+      firewall,
     },
   );
   apiRef = api;

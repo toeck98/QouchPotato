@@ -9,22 +9,31 @@
 `QouchPotato-Setup-X.Y.Z-x64.exe` von den [Releases](https://github.com/toeck98/QouchPotato/releases) laden. Der Installer
 bringt Node.js mit und fragt nach der Art:
 
-|                     | Nur für mich                          | Für alle Benutzer                          |
-| ------------------- | ------------------------------------- | ------------------------------------------ |
-| Adminrechte         | nein                                  | ja, bei Installation und Deinstallation    |
-| Programm            | `%LOCALAPPDATA%\Programs\QouchPotato` | `%ProgramFiles%\QouchPotato`               |
-| Daten               | `%LOCALAPPDATA%\QouchPotato`          | `%ProgramData%\QouchPotato`                |
-| Start               | bei deiner Anmeldung                  | bei jeder Anmeldung                        |
-| Handy und HA im LAN | Windows-Firewall selbst freigeben     | Regeln werden angelegt (nur Privat/Domäne) |
-| VPN über WireGuard  | nein, nur über die NordVPN-App        | ja, über den Dienst `QouchPotatoBroker`    |
-| Schalter            | `/CURRENTUSER`                        | `/ALLUSERS`                                |
+|                     | Nur für mich                          | Für alle Benutzer                       |
+| ------------------- | ------------------------------------- | --------------------------------------- |
+| Adminrechte         | nein                                  | ja, bei Installation und Deinstallation |
+| Programm            | `%LOCALAPPDATA%\Programs\QouchPotato` | `%ProgramFiles%\QouchPotato`            |
+| Daten               | `%LOCALAPPDATA%\QouchPotato`          | `%ProgramData%\QouchPotato`             |
+| Start               | bei deiner Anmeldung                  | bei jeder Anmeldung                     |
+| Handy und HA im LAN | Freigabe beim ersten „Handy koppeln“  | ebenso, oder Haken im Installer         |
+| VPN über WireGuard  | nein, nur über die NordVPN-App        | ja, über den Dienst `QouchPotatoBroker` |
+| Schalter            | `/CURRENTUSER`                        | `/ALLUSERS`                             |
 
 **Empfehlung:** „Für alle Benutzer“ für einen PC, der nur am Fernseher hängt. „Nur für mich“ zum Ausprobieren.
 
 Der Daemon läuft in beiden Fällen ohne Adminrechte. Was auf deinem PC funktioniert und was fehlt, steht im Launcher unter
 „System → Funktionen“.
 
-**Firewall bei „Nur für mich“:** einmalig in einer PowerShell als Administrator:
+**Firewall:** Damit Handy und Home Assistant den PC erreichen, braucht QouchPotato eine Regel in der Windows-Firewall. Sie
+gilt nur für QouchPotato, nur für Geräte im selben Netz und nicht in öffentlichen Netzwerken; das Heimnetz muss in Windows
+also als „Privat“ eingestellt sein. Der Installer legt sie nur an, wenn du bei „Für alle Benutzer“ den Haken dafür setzt
+(unbeaufsichtigt: `/MERGETASKS=firewall`). Fehlt sie, bietet „Handy koppeln“ im Launcher an, sie anzulegen. Bei „Nur für
+mich“ fragt Windows dabei nach Adminrechten, am besten mit Maus oder Tastatur in Reichweite.
+
+Meldet sich beim ersten Start Windows selbst mit „Zugriff zulassen?“ für Node.js, kannst du abbrechen: Die Sperre, die
+Windows dann anlegt, hebt „Handy koppeln“ mit auf.
+
+Wer die Regeln lieber selbst anlegt, einmalig in einer PowerShell als Administrator:
 
 ```powershell
 New-NetFirewallRule -DisplayName "QouchPotato" -Direction Inbound -Protocol TCP -LocalPort 8080 `
@@ -166,7 +175,8 @@ Dienst gibt es dabei nicht, neue Versionen entpackst du selbst.
   ```
 
 - **Entfernen:** über die Windows-Einstellungen. Programm, Dienst, Firewall-Regel und Aufgaben verschwinden, **deine Daten
-  bleiben**. Mit `unins000.exe /PURGEDATA` werden auch sie gelöscht.
+  bleiben**. Mit `unins000.exe /PURGEDATA` werden auch sie gelöscht. Bei „Nur für mich“ fragt Windows für die
+  Firewall-Regel nach Adminrechten; ein unbeaufsichtigtes Entfernen lässt sie deshalb stehen.
 - **Installationsart wechseln:** erst deinstallieren, dann in der anderen Art installieren. Die Daten liegen je nach Art an
   einem anderen Ort und ziehen nicht mit um.
 
@@ -177,18 +187,22 @@ Dienst gibt es dabei nicht, neue Versionen entpackst du selbst.
 Download `QouchPotato-Setup-X.Y.Z-x64.exe` from the [releases](https://github.com/toeck98/QouchPotato/releases); Node.js is
 included.
 
-|                   | Just me                                    | All users                                                 |
-| ----------------- | ------------------------------------------ | --------------------------------------------------------- |
-| Admin rights      | no                                         | yes, for installing and uninstalling                      |
-| Program           | `%LOCALAPPDATA%\Programs\QouchPotato`      | `%ProgramFiles%\QouchPotato`                              |
-| Data              | `%LOCALAPPDATA%\QouchPotato`               | `%ProgramData%\QouchPotato`                               |
-| Phone and HA      | open TCP 8080 (and UDP 5353 for discovery) | firewall rules are created (private/domain networks only) |
-| VPN via WireGuard | no, NordVPN app only                       | yes, through the `QouchPotatoBroker` service              |
-| Switch            | `/CURRENTUSER`                             | `/ALLUSERS`                                               |
+|                   | Just me                               | All users                                    |
+| ----------------- | ------------------------------------- | -------------------------------------------- |
+| Admin rights      | no                                    | yes, for installing and uninstalling         |
+| Program           | `%LOCALAPPDATA%\Programs\QouchPotato` | `%ProgramFiles%\QouchPotato`                 |
+| Data              | `%LOCALAPPDATA%\QouchPotato`          | `%ProgramData%\QouchPotato`                  |
+| Phone and HA      | allowed on first “Handy koppeln”      | the same, or a checkbox in the installer     |
+| VPN via WireGuard | no, NordVPN app only                  | yes, through the `QouchPotatoBroker` service |
+| Switch            | `/CURRENTUSER`                        | `/ALLUSERS`                                  |
 
 Choose "All users" for a PC that only drives the TV. The daemon itself never runs with admin rights; the launcher lists what
 works on your PC under "System → Funktionen".
 
+- **Windows firewall:** phones and Home Assistant need a rule for TCP 8080 (and UDP 5353 for discovery). The installer only
+  creates it if you tick the box ("All users", unattended: `/MERGETASKS=firewall`). Otherwise "Handy koppeln" in the
+  launcher offers to create it; with "Just me" Windows asks for admin rights. It covers QouchPotato only, the local subnet
+  only and never public networks, so your home network has to be set to "Private" in Windows.
 - **Verify the download:** `SHA256SUMS.txt` (signed in `SHA256SUMS.sig`, see [Updates](updates.md)) and
   `gh attestation verify <file> --repo toeck98/QouchPotato`. The installer currently has no Authenticode signature, so
   Windows SmartScreen shows a warning.

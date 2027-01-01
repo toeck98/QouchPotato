@@ -3,10 +3,13 @@
 ; One installer, two modes (Inno Setup "dual mode"):
 ;   * system mode (IsAdminInstallMode, /ALLUSERS or "Install for all users"):
 ;       {autopf} = Program Files, data in %ProgramData%\QouchPotato (restrictive ACLs),
-;       QouchPotatoBroker Windows service, LAN firewall rule (private/domain), scheduled tasks
-;       \QouchPotato\Daemon (any interactive user, NOT elevated) and \QouchPotato\Updater
+;       QouchPotatoBroker Windows service, scheduled tasks \QouchPotato\Daemon (any interactive user, NOT elevated)
+;       and \QouchPotato\Updater; on request (task "firewall", off by default) a LAN firewall rule (private/domain)
 ;   * user mode (default, /CURRENTUSER): {autopf} = %LOCALAPPDATA%\Programs, data in %LOCALAPPDATA%\QouchPotato,
 ;       no admin rights, no service, no firewall change; per-user task \QouchPotato\Daemon (best effort)
+;
+; Without the firewall rule the launcher offers to create it when a phone is paired (broker, or a UAC prompt in user
+; mode). It always has the same names, so the uninstaller removes it no matter who created it.
 ;
 ; Automatic Windows sign-in (AutoLogon): offered on two wizard pages of an interactive system-mode setup only, off
 ; by default and never remembered. A silent run (self-update) neither shows the pages nor touches Winlogon. The
@@ -99,6 +102,10 @@ english.StartMenuIcon=Create a Start menu shortcut
 german.StartMenuIcon=Startmenü-Verknüpfung erstellen
 english.StartDaemon=Start the QouchPotato daemon now
 german.StartDaemon=QouchPotato-Daemon jetzt starten
+english.NetworkGroup=Home network:
+german.NetworkGroup=Heimnetz:
+english.FirewallTask=Allow phones and Home Assistant through the Windows firewall (private networks only)
+german.FirewallTask=Handys und Home Assistant in der Windows-Firewall zulassen (nur private Netzwerke)
 english.InvalidDataDir=/DATADIR must be an absolute path (got "%1").
 german.InvalidDataDir=/DATADIR muss ein absoluter Pfad sein (angegeben: "%1").
 english.TaskWarning=The QouchPotato autostart task could not be registered (exit code %1).%n%nThe daemon can still be started manually: "%2".
@@ -140,6 +147,7 @@ german.AutoLogonWarning=Die automatische Anmeldung konnte nicht eingerichtet wer
 ; Setup remembers the choice for upgrades (incl. silent self-updates); installs from before get the defaults.
 Name: "startmenu"; Description: "{cm:StartMenuIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "firewall"; Description: "{cm:FirewallTask}"; GroupDescription: "{cm:NetworkGroup}"; Flags: unchecked; Check: IsAdminInstallMode
 
 [InstallDelete]
 ; Clean upgrades: no stale modules / bundles from an older version.
@@ -561,10 +569,42 @@ begin
   RunHidden(SysExe('netsh.exe'), 'advfirewall firewall delete rule name="' + DiscoveryRule + '"', Code);
 end;
 
+function FirewallRuleExists(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := RunHidden(SysExe('netsh.exe'), 'advfirewall firewall show rule name="' + FirewallRule + '"', Code) and
+    (Code = 0);
+end;
+
+{ User mode: the launcher may have created the rules with a UAC prompt, so removing them needs one as well. A silent
+  uninstall cannot ask; the rules of a system-wide installation next to this one are not ours. }
+procedure RemoveUserModeFirewallRule();
+var
+  Code: Integer;
+  NetshDelete, Mode: String;
+begin
+  if RegQueryStringValue(HKEY_LOCAL_MACHINE, StateKey, 'Mode', Mode) or not FirewallRuleExists() then
+    Exit;
+  if UninstallSilent then
+  begin
+    Log('WARNING: the firewall rules stay, removing them needs administrator rights: ' + FirewallRule + ', ' + DiscoveryRule);
+    Exit;
+  end;
+  { One command line for both rules, i.e. one prompt. Fixed text only. }
+  NetshDelete := SysExe('netsh.exe') + ' advfirewall firewall delete rule name=';
+  if not ShellExec('runas', SysExe('cmd.exe'), '/c ' + NetshDelete + '"' + FirewallRule + '" & ' + NetshDelete + '"' + DiscoveryRule + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log(Format('WARNING: the firewall rules were not removed (error %d)', [Code]));
+end;
+
 procedure AddFirewallRule();
 var
   Code: Integer;
 begin
+  { The broker may have created it for other ports; self-updates run with the remembered choice and must keep that. }
+  if FirewallRuleExists() then
+    Exit;
   RemoveFirewallRule();
   if not (RunHidden(SysExe('netsh.exe'), 'advfirewall firewall add rule name="' + FirewallRule + '"' +
     ' dir=in action=allow protocol=TCP localport=' + DaemonPort + ' profile=private,domain remoteip=localsubnet' +
@@ -841,7 +881,9 @@ begin
     if IsAdminInstallMode then
     begin
       InstallBrokerService();
-      AddFirewallRule();
+      { Not selected: rules from an earlier version or from the launcher stay as they are. }
+      if WizardIsTaskSelected('firewall') then
+        AddFirewallRule();
     end;
     RegisterTasks();
     CopyLastGoodInstaller();
@@ -871,7 +913,9 @@ begin
       if BrokerServiceExists() then
         RunHidden(SysExe('sc.exe'), 'delete ' + BrokerService, Code);
       RemoveFirewallRule();
-    end;
+    end
+    else
+      RemoveUserModeFirewallRule();
   end
   else if CurUninstallStep = usPostUninstall then
   begin

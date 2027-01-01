@@ -14,8 +14,9 @@
       6. unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART: app dir cleaned, scheduled task removed,
          data dir (incl. secrets) NOT deleted
       7. the temp dir is removed (unless -KeepTemp)
-    -TestSystemMode (elevated only): the same with /ALLUSERS plus service, firewall, tasks and ACL checks; the
-    uninstall runs with /PURGEDATA and verifies that the data dir is deleted.
+    -TestSystemMode (elevated only): the same with /ALLUSERS plus service, tasks and ACL checks; no firewall rule by
+    default, a second setup with /MERGETASKS="firewall" adds it. The uninstall runs with /PURGEDATA and verifies that
+    the data dir is deleted and the firewall rules are gone.
 
 .PARAMETER InstallerPath
     Default: <OutputRoot>\dist\QouchPotato-Setup-<Version>-x64.exe
@@ -205,8 +206,8 @@ try {
         $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
         Check ($null -ne $svc) ('service {0} registered' -f $ServiceName)
         if ($svc) { Check ($svc.Status -eq 'Running') ('service {0} running (status {1})' -f $ServiceName, $svc.Status) }
-        Check ($null -ne (Get-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue)) 'firewall rule added'
-        Check ($null -ne (Get-NetFirewallRule -DisplayName $DiscoveryRule -ErrorAction SilentlyContinue)) 'discovery firewall rule added'
+        Check ($null -eq (Get-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue)) 'no firewall rule by default (opt-in)'
+        Check ($null -eq (Get-NetFirewallRule -DisplayName $DiscoveryRule -ErrorAction SilentlyContinue)) 'no discovery firewall rule by default (opt-in)'
         Check ($null -ne (Get-QpTask 'Updater')) 'scheduled task \QouchPotato\Updater registered'
         foreach ($d in @('secrets', 'updates', 'vpn')) {
             $acl = Get-Acl -LiteralPath (Join-Path $dataDir $d)
@@ -237,6 +238,21 @@ try {
     Check (@($summary2.createdDirs | Where-Object { $_ -like '*trailers' }).Count -eq 1) 'repair recreated cache\trailers'
     Check (@(Get-ChildItem -LiteralPath (Join-Path $dataDir 'state') -Filter 'settings.json.bak-*').Count -eq 1) 'repair moved the corrupt settings.json aside'
     Check (Test-Path -LiteralPath $secretMarker) 'repair left secrets\ untouched'
+
+    # --- firewall (opt-in) ----------------------------------------------------------------------------------
+    if ($system) {
+        # Installing again with the task selected, so that the uninstaller has rules to remove.
+        $p = Start-Process -FilePath $InstallerPath -ArgumentList ($installArgs + ' /MERGETASKS="firewall"') -Wait -PassThru
+        Check ($p.ExitCode -eq 0) ('setup with the firewall task exits 0 (got {0})' -f $p.ExitCode)
+        foreach ($name in @($FirewallRule, $DiscoveryRule)) {
+            $rule = @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)
+            Check ($rule.Count -eq 1) ('firewall rule added with the task: {0}' -f $name)
+            if ($rule.Count -eq 1) {
+                Check ([string]$rule[0].Profile -eq 'Domain, Private') ('{0}: private and domain networks only (got {1})' -f $name, $rule[0].Profile)
+                Check (($rule[0] | Get-NetFirewallAddressFilter).RemoteAddress -eq 'LocalSubnet') ('{0}: local subnet only' -f $name)
+            }
+        }
+    }
 
     # --- uninstall ----------------------------------------------------------------------------------------
     $uninstaller = Join-Path $appDir 'unins000.exe'
