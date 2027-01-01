@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { hasTrackChoice, type PlayerTrack, type TrackSelection } from "@qouchpotato/protocol";
+import { hasTrackChoice, type PlayerSettings, type PlayerTrack, type TrackSelection } from "@qouchpotato/protocol";
 import type { MpvConfig } from "../config/index.js";
 import type {
   WinHelperAudioEndpoint,
@@ -16,9 +16,13 @@ import type { ActivityTracker } from "./activity-tracker.js";
 import { ChildProcessRunner, type ManagedProcess, type ProcessRunner } from "./app-manager.js";
 import type { MediaTelemetryAdapter, MediaTelemetrySnapshot, MediaTransportCommand } from "./media-bridge.js";
 import type { MpvProvider } from "./mpv-provider.js";
+import { audioSpdif } from "./player/audio-passthrough.js";
+import { ChapterPictures } from "./player/chapter-pictures.js";
 import {
   HUD_AUTO_HIDE_MS,
   HUD_FEEDBACK_MS,
+  HUD_NOTICE_MS,
+  HUD_QUALITY_OPTIONS,
   type HudAccent,
   type HudAction,
   type HudAspect,
@@ -28,6 +32,7 @@ import {
   type HudSnapshot,
   PlayerHud,
 } from "./player/player-hud.js";
+import { SEEK_HOLD_GAP_MS, SEEK_REPEAT_INTERVAL_MS, SeekAccelerator } from "./player/seek-accelerator.js";
 import { SEEK_MESSAGE, SEEK_SECTION, SeekPreview, type SeekPreviewSource } from "./player/seek-preview.js";
 import { TrackMenu } from "./track-menu.js";
 import { pickTvAudioEndpoint, TV_NAME } from "./tv-audio-output.js";
@@ -60,6 +65,8 @@ export interface MpvEvent {
   name?: string;
   data?: unknown;
   reason?: string;
+  /** `end-file` with `reason: "error"`: one of mpv's fixed error texts. */
+  file_error?: unknown;
   /** Words of a `client-message` (`script-message`). */
   args?: unknown[];
 }
@@ -205,11 +212,20 @@ export function matchMpvAudioDevice(list: unknown, endpoint: WinHelperAudioEndpo
 /** mpv command line. Never carries URLs, headers or tokens. */
 export function buildMpvArgs(
   config: MpvConfig,
-  options: { ipcPath: string; platform: NodeJS.Platform; d3d11Adapter?: string | null },
+  options: {
+    ipcPath: string;
+    platform: NodeJS.Platform;
+    d3d11Adapter?: string | null;
+    /** Instead of `config.audio_spdif`; empty = decode everything. */
+    audioSpdif?: string;
+  },
 ): string[] {
   const windows = options.platform === "win32";
+  const spdif = options.audioSpdif ?? config.audio_spdif;
   return [
     "--fs",
+    // The mouse pointer disappears after a second without movement.
+    "--cursor-autohide=1000",
     "--osc=no",
     "--idle=yes",
     "--keep-open=no",
@@ -223,7 +239,7 @@ export function buildMpvArgs(
     ...(windows && options.d3d11Adapter ? [`--d3d11-adapter=${options.d3d11Adapter}`] : []),
     ...(config.target_colorspace_hint ? ["--target-colorspace-hint=yes"] : []),
     ...(config.audio_exclusive ? ["--audio-exclusive=yes"] : []),
-    ...(config.audio_spdif ? [`--audio-spdif=${config.audio_spdif}`] : []),
+    ...(spdif ? [`--audio-spdif=${spdif}`] : []),
     ...(config.audio_device !== "auto" ? [`--audio-device=${config.audio_device}`] : []),
     ...config.extra_args,
   ];
@@ -254,6 +270,8 @@ export interface PlayerEndInfo {
   reason: PlayerEndReason;
   positionSec: number;
   durationSec: number;
+  /** What mpv says about a file it could not play (`reason: "error"`). */
+  error?: string;
 }
 
 export interface PlayerStatus {
@@ -265,6 +283,8 @@ export interface PlayerStatus {
 /** Callbacks of one playback. */
 export interface PlayerListener {
   onStatus?(status: PlayerStatus, cause: "pause" | "resume" | "seek"): void;
+  /** mpv has opened the stream and plays it. {@link PlayerHost.play} resolves before that is known. */
+  onLoaded?(): void;
   onEnded?(info: PlayerEndInfo): void;
   /** A key of {@link PlayRequest.keys} was pressed. */
   onKey?(action: string): void;
@@ -287,6 +307,8 @@ export interface PlayRequest {
   externalSubtitles?: readonly { url: string; title: string | null; lang: string | null; select?: boolean }[];
   /** Enables the 10-foot ASS HUD overlay inside mpv (Option C). */
   hud?: boolean;
+  /** Message for the viewer, shown in the HUD once the picture is there. */
+  notice?: string | null;
   episodeBadge?: string | null;
   chapters?: readonly HudChapter[];
   intro?: HudSegment | null;
@@ -311,6 +333,8 @@ export type { PlayerTrack, TrackSelection };
 
 export interface PlayerHostOptions {
   config: MpvConfig;
+  /** Which audio formats the viewer wants passed through; asked at every start. */
+  audioPassthrough?: () => PlayerSettings["audio_passthrough"];
   /** `<dataDir>/state`: home of the IPC socket on POSIX. */
   stateDir: string;
   platform?: NodeJS.Platform;
@@ -366,6 +390,15 @@ interface Session {
   menuTimer: unknown;
   /** Set once there are pictures to show while seeking. */
   preview: SeekPreview | null;
+  /** Pictures on the chapter cards, from the same source as `preview`. */
+  chapterPictures: ChapterPictures | null;
+  /** Left / right held down without a preview. */
+  accelerator: SeekAccelerator;
+  /** The last key for the HUD: when it came, and when it last did something. */
+  hudKey: { key: HudKey; at: number; handledAt: number } | null;
+  /** `--audio-spdif` of this playback. */
+  audioSpdif: string;
+  endError: string | null;
   /** 10-foot ASS HUD (enabled when `request.hud === true`). */
   hud: PlayerHud | null;
   hudTimer: unknown;
@@ -412,8 +445,8 @@ const HUD_OSD_ID = 2;
 const HUD_BINDINGS = [
   ["UP", "up"],
   ["DOWN", "down"],
-  ["LEFT", "left"],
-  ["RIGHT", "right"],
+  ["LEFT repeatable", "left"],
+  ["RIGHT repeatable", "right"],
   ["ENTER", "ok"],
   ["SPACE", "play_pause"],
   ["ESC", "back"],
@@ -657,6 +690,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       status: () => this.statusOf(s),
       setTimeout: this.setTimer,
       clearTimeout: this.clearTimer,
+      now: this.now,
       ...(this.options.log ? { log: this.options.log } : {}),
     });
     s.preview = preview;
@@ -668,6 +702,25 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       preview.dispose();
       return false;
     }
+    if (s.hud && !s.ending) {
+      s.chapterPictures = new ChapterPictures({
+        source,
+        command: (command) => s.client?.command(command) ?? Promise.reject(new Error("mpv connection is closed")),
+        ...(this.options.log ? { log: this.options.log } : {}),
+      });
+      s.hud.pictureAspect = source.aspect;
+      // The carousel may be open already, still without pictures.
+      if (s.hud.carouselOpen) await this.renderHud(s);
+    }
+    return true;
+  }
+
+  /** Tells the viewer something in the HUD. `false`: the playback `request` started is over (or has no HUD). */
+  showNotice(request: PlayRequest, message: string): boolean {
+    const s = this.current();
+    if (!s?.hud || s.request !== request) return false;
+    this.showHudFeedback(s, message, HUD_NOTICE_MS);
+    void this.renderHud(s);
     return true;
   }
 
@@ -775,7 +828,13 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
 
   private spawn(executable: string, request: PlayRequest, ipcPath: string, adapter: string | null): Session {
     const { config } = this.options;
-    const args = buildMpvArgs(config, { ipcPath, platform: this.platform, d3d11Adapter: adapter });
+    const spdif = audioSpdif(config.audio_spdif, this.options.audioPassthrough?.());
+    const args = buildMpvArgs(config, {
+      ipcPath,
+      platform: this.platform,
+      d3d11Adapter: adapter,
+      audioSpdif: spdif,
+    });
     let proc: ManagedProcess;
     try {
       proc = this.spawner.spawn(executable, args);
@@ -809,6 +868,11 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       menu: new TrackMenu(),
       menuTimer: null,
       preview: null,
+      chapterPictures: null,
+      accelerator: new SeekAccelerator(this.now),
+      hudKey: null,
+      audioSpdif: spdif,
+      endError: null,
       hud: request.hud ? new PlayerHud() : null,
       hudTimer: null,
       hudFeedbackTimer: null,
@@ -988,8 +1052,15 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     const client = session.client;
     if (!hud || !client || typeof rawKey !== "string") return;
     const key = rawKey as HudKey;
+    const now = this.now();
+    const last = session.hudKey;
+    const repeated = (key === "left" || key === "right") && last?.key === key && now - last.at < SEEK_HOLD_GAP_MS;
+    // mpv repeats 40 times a second: nobody could stop at the button they want. Seeking has a pace of its own.
+    const tooSoon = repeated && !hud.seeksWithArrows && now - last.handledAt < SEEK_REPEAT_INTERVAL_MS;
+    session.hudKey = { key, at: now, handledAt: tooSoon ? last.handledAt : now };
+    if (tooSoon) return;
     const snap = this.hudSnapshot(session);
-    const action = hud.handleKey(key, snap);
+    const action = hud.handleKey(key, snap, repeated);
     await this.applyHudAction(session, action);
     this.scheduleHudHide(session);
     await this.renderHud(session);
@@ -1008,7 +1079,8 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         if (session.preview) {
           await session.preview.handle(action.direction);
         } else {
-          const delta = action.direction === "forward" ? 10 : -10;
+          const delta = session.accelerator.next(action.direction);
+          if (delta === 0) break;
           await client.command(["seek", delta, "relative"]);
           this.showHudFeedback(session, `${delta > 0 ? "+" : ""}${delta}s`);
         }
@@ -1042,16 +1114,20 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         session.subtitleDelayMs = action.delayMs;
         await client.command(["set_property", "sub-delay", action.delayMs / 1000]);
         break;
-      case "set_quality":
-        session.qualityId = action.qualityId;
-        session.request.onQualityChange?.(action.qualityId, session.positionSec);
+      case "set_quality": {
+        // `session.qualityId` stays what is playing: the new quality comes with a new playback, or not at all.
+        if (!session.request.onQualityChange || action.qualityId === session.qualityId) break;
+        const label = HUD_QUALITY_OPTIONS.find((q) => q.id === action.qualityId)?.label ?? action.qualityId;
+        this.showHudFeedback(session, `Wechsle zu ${label} …`, HUD_NOTICE_MS);
+        session.request.onQualityChange(action.qualityId, session.positionSec);
         break;
+      }
       case "set_speed":
         session.speed = action.speed;
         await client.command(["set_property", "speed", action.speed]);
         // Bitstreamed audio (Atmos/DTS) cannot be time-stretched: fall back to PCM while speed !== 1.
         await client
-          .command(["set_property", "audio-spdif", action.speed === 1 ? this.options.config.audio_spdif : ""])
+          .command(["set_property", "audio-spdif", action.speed === 1 ? session.audioSpdif : ""])
           .catch(() => undefined);
         break;
       case "set_aspect":
@@ -1073,7 +1149,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     }
   }
 
-  private showHudFeedback(session: Session, text: string): void {
+  private showHudFeedback(session: Session, text: string, durationMs = HUD_FEEDBACK_MS): void {
     if (!session.hud) return;
     session.hud.feedbackText = text;
     this.clearTimer(session.hudFeedbackTimer);
@@ -1081,7 +1157,7 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
       if (!session.hud || session.ending) return;
       session.hud.feedbackText = null;
       void this.renderHud(session);
-    }, HUD_FEEDBACK_MS);
+    }, durationMs);
   }
 
   private scheduleHudHide(session: Session): void {
@@ -1107,9 +1183,13 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     if (size && typeof size.w === "number" && typeof size.h === "number" && size.w >= 320 && size.h >= 180) {
       session.hudScreen = { width: size.w, height: size.h };
     }
-    const data = hud.render(session.hudScreen, this.hudSnapshot(session));
+    if (session.ending) return;
+    const snap = this.hudSnapshot(session);
+    const data = hud.render(session.hudScreen, snap);
+    // Not awaited: a picture may have to be downloaded first. Removes them as well, once the carousel is closed.
+    void session.chapterPictures?.update(hud.carouselPictures(session.hudScreen, snap));
     const { width: res_x, height: res_y } = session.hudScreen;
-    await client.command(["set_property", "sub-pos", hud.subtitlePosPct()]).catch(() => undefined);
+    await client.command(["set_property", "sub-pos", hud.subtitlePosPct(session.hudScreen)]).catch(() => undefined);
     if (!data) {
       await client.command({ name: "osd-overlay", id: HUD_OSD_ID, format: "none", data: "" }).catch(() => undefined);
       return;
@@ -1201,6 +1281,11 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
         void session.preview?.close();
         break;
       case "file-loaded":
+        this.guard(() => session.request.listener?.onLoaded?.());
+        if (session.request.notice) {
+          this.showHudFeedback(session, session.request.notice, HUD_NOTICE_MS);
+          void this.renderHud(session);
+        }
         void this.addSubtitles(session).then(() => {
           session.loaded = true;
           return this.hintTracks(session);
@@ -1229,6 +1314,10 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
                 ? "stopped"
                 : null;
         if (!reason) break;
+        if (reason === "error") {
+          session.endError = text(event.file_error) ?? "unknown error";
+          this.options.log?.warn(`[player] mpv could not play the stream: ${session.endError}`);
+        }
         if (session.started) void this.end(session, reason);
         else session.earlyEnd = reason;
         break;
@@ -1333,9 +1422,15 @@ export class PlayerHost extends EventEmitter<PlayerHostEvents> implements MediaT
     this.clearTimer(session.hudTimer);
     this.clearTimer(session.hudFeedbackTimer);
     session.preview?.dispose();
+    void session.chapterPictures?.clear();
     // The last observed position, also at `eof`: a stream that broke off ends the same way, and reporting the
     // full duration would mark the item as watched.
-    const info: PlayerEndInfo = { reason, positionSec: session.positionSec, durationSec: session.durationSec };
+    const info: PlayerEndInfo = {
+      reason,
+      positionSec: session.positionSec,
+      durationSec: session.durationSec,
+      ...(reason === "error" && session.endError ? { error: session.endError } : {}),
+    };
     if (this.session === session) {
       this.session = null;
       this.options.activity?.setInhibitor("foreground_media", false);

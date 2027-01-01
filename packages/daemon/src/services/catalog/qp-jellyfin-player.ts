@@ -11,7 +11,7 @@ import { CatalogError } from "./catalog-service.js";
 import type { JellyfinAccountManager, JellyfinCredentials } from "./jellyfin-account-manager.js";
 import { type JellyfinClient, type JellyfinItem, type JellyfinPlaybackEvent, serverOrigin } from "./jellyfin-client.js";
 import { JELLYFIN_IMAGE_PROVIDER, type JellyfinPlayRequest } from "./jellyfin-provider.js";
-import { mpvTracks, type TrackChoice } from "./jellyfin-tracks.js";
+import { mpvTracks, resolveTracks, type TrackChoice } from "./jellyfin-tracks.js";
 
 /**
  * Plays a Jellyfin item in the built-in mpv player and reports the progress under the token of exactly the account
@@ -78,11 +78,24 @@ interface Playback {
   trickplay: TrickplayLoader | null;
   /** `POST /Sessions/Playing` was queued; progress may follow. */
   reporting: boolean;
+  /** mpv could open the stream. */
+  loaded: boolean;
+  /** Quality to return to if this one cannot be played; `null`: not started by a change of quality. */
+  fallbackQualityId: string | null;
   ended: boolean;
   timer: unknown;
   /** Reports are sent one after the other (start → progress → stopped). */
   reports: Promise<void>;
 }
+
+interface StartOptions {
+  qualityId?: string;
+  fallbackQualityId?: string;
+  /** Shown to the viewer once the picture is there. */
+  notice?: string;
+}
+
+const qualityLabel = (id: string): string => HUD_QUALITY_OPTIONS.find((q) => q.id === id)?.label ?? id;
 
 /** A series card plays its next (or first) episode. */
 export async function resolvePlayableItem(
@@ -141,25 +154,32 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
   }
 
   play(request: JellyfinPlayRequest, qualityId = "direct"): Promise<CatalogPlayResult> {
-    const result = this.queue.then(
-      () => this.start(request, qualityId),
-      () => this.start(request, qualityId),
-    );
-    this.queue = result.catch(() => undefined);
-    return result;
+    return this.enqueue(() => this.start(request, { qualityId }));
   }
 
-  /** Restarts the current item at `positionSec` using either Direct Play or Jellyfin HLS transcoding. */
+  /**
+   * Restarts the current item at `positionSec` using either Direct Play or Jellyfin HLS transcoding. If that does not
+   * work, the viewer is told so and the playback goes on in the quality it had: here if nothing was started, in
+   * {@link finish} if mpv cannot play the new stream.
+   */
   async switchQuality(qualityId: string, positionSec?: number): Promise<CatalogPlayResult | null> {
     const active = this.current;
     if (!active || active.qualityId === qualityId) return null;
     const pos = positionSec ?? this.options.host.status()?.positionSec ?? 0;
-    const nextRequest: JellyfinPlayRequest = {
-      ...active.request,
-      resume: true,
-      positionTicks: ticks(pos),
-    };
-    return this.play(nextRequest, qualityId);
+    return this.enqueue(async () => {
+      // Ended or replaced while this was waiting.
+      if (this.current !== active) return null;
+      const request = this.requestAt(active, pos);
+      try {
+        return await this.start(request, { qualityId, fallbackQualityId: active.qualityId });
+      } catch (e) {
+        this.warn(`[player] switching to ${qualityId} failed: ${errMsg(e)}`);
+        const notice = this.switchFailed(qualityId, active.qualityId);
+        if (active.playRequest && this.options.host.showNotice(active.playRequest, notice)) return null;
+        // The old playback had already made way.
+        return this.start(request, { qualityId: active.qualityId, notice });
+      }
+    });
   }
 
   /** Jumps behind the intro if the position is inside it. */
@@ -185,7 +205,23 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
 
   // ---- internals -------------------------------------------------------------
 
-  private async start(request: JellyfinPlayRequest, qualityId = "direct"): Promise<CatalogPlayResult> {
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task, task);
+    this.queue = result.catch(() => undefined);
+    return result;
+  }
+
+  /** What `playback` plays, from `positionSec` on. A series card would be resolved anew, maybe to another episode. */
+  private requestAt(playback: Playback, positionSec: number): JellyfinPlayRequest {
+    return { ...playback.request, itemId: playback.item.Id, resume: true, positionTicks: ticks(positionSec) };
+  }
+
+  private switchFailed(qualityId: string, fallbackQualityId: string): string {
+    return `${qualityLabel(qualityId)} nicht möglich – weiter mit ${qualityLabel(fallbackQualityId)}`;
+  }
+
+  private async start(request: JellyfinPlayRequest, startOptions: StartOptions = {}): Promise<CatalogPlayResult> {
+    const { qualityId = "direct", fallbackQualityId = null, notice = null } = startOptions;
     if (this.disposed) throw new CatalogError("provider_unavailable", "The player is shut down");
     const { accounts, client, host, apps, onLeave = "stop" } = this.options;
 
@@ -228,6 +264,8 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       outro: null,
       trickplay: null,
       reporting: false,
+      loaded: false,
+      fallbackQualityId,
       ended: false,
       timer: null,
       reports: Promise.resolve(),
@@ -240,11 +278,14 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
     const chapters = (item.Chapters ?? [])
       .filter((c): c is { Name?: string; StartPositionTicks: number } => typeof c.StartPositionTicks === "number")
       .map((c, idx) => ({ title: c.Name ?? `Kapitel ${idx + 1}`, startSec: c.StartPositionTicks / TICKS_PER_SECOND }));
-    const selection = mpvTracks(base, item, mediaSourceId, trackChoiceFor(request, item));
+    const choice = trackChoiceFor(request, item);
+    const selection = mpvTracks(base, item, mediaSourceId, choice);
+    const { audioIndex } = resolveTracks(item, choice);
     const url = isTranscode
       ? client.transcodeStreamUrl(item.Id, mediaSourceId, playSessionId, deviceId, {
           maxStreamingBitrate: quality.maxStreamingBitrate!,
           maxHeight: quality.maxHeight!,
+          ...(audioIndex !== undefined ? { audioStreamIndex: audioIndex } : {}),
         })
       : `${base}/Videos/${encodeURIComponent(item.Id)}/stream?static=true&mediaSourceId=${encodeURIComponent(mediaSourceId)}`;
     const playRequest: PlayRequest = {
@@ -257,9 +298,12 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
       itemId: `jf:${item.Id}`,
       artworkUrl: this.artworkUrl(item),
       accountId: account.id,
-      tracks: selection.tracks,
+      // A transcoded stream has one audio track (chosen in the URL) and no subtitles: the ids of the file are wrong
+      // there, and mpv would play it without sound.
+      tracks: isTranscode ? { subtitle: "no" } : selection.tracks,
       externalSubtitles: selection.externalSubtitles,
       hud: true,
+      notice,
       episodeBadge,
       chapters,
       hasNextEpisode: episode && Boolean(this.options.nextEpisode),
@@ -273,8 +317,16 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
             .catch(() => undefined);
         }
       },
-      onQualityChange: (nextQualityId, posSec) => void this.switchQuality(nextQualityId, posSec),
+      onQualityChange: (nextQualityId, posSec) => {
+        // Nobody waits for it: a rejection left alone would end the daemon.
+        this.switchQuality(nextQualityId, posSec).catch((e: unknown) =>
+          this.warn(`[player] the playback could not go on after switching the quality: ${errMsg(e)}`),
+        );
+      },
       listener: {
+        onLoaded: () => {
+          playback.loaded = true;
+        },
         onStatus: (status) => {
           if (playback.reporting && !playback.ended) this.report(playback, "progress", status);
         },
@@ -442,9 +494,19 @@ export class QpJellyfinPlayer extends EventEmitter<QpJellyfinPlayerEvents> {
           .nextEpisode({ itemId: playback.item.Id, seriesId: playback.item.SeriesId ?? null, accountId })
           .catch(() => null);
       }
+      // mpv accepts any URL and reports only later that the server sent nothing playable.
+      const fallback = info.reason === "error" && !playback.loaded ? playback.fallbackQualityId : null;
       try {
         // A replaced playback holds a stale claim: releasing it does nothing.
-        if (next) await this.play(next);
+        if (fallback !== null) {
+          const request = this.requestAt(playback, info.positionSec);
+          const notice = this.switchFailed(playback.qualityId, fallback);
+          await this.enqueue(async () => {
+            // Unless the viewer started something else or left the player meanwhile.
+            if (this.current || (playback.claim && !playback.claim.active)) return;
+            await this.start(request, { qualityId: fallback, notice });
+          });
+        } else if (next) await this.play(next);
         else await playback.claim?.release();
       } catch (e) {
         this.warn(`[player] returning from the playback failed: ${errMsg(e)}`);

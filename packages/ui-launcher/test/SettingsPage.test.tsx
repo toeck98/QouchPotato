@@ -173,6 +173,39 @@ describe("SettingsPage", () => {
     );
   });
 
+  it("switches the passthrough of single audio formats", async () => {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    const all = { ac3: true, eac3: true, dts: true, dts_hd: true, truehd: true };
+    routes.settings = { ...routes.settings, player: { audio_passthrough: all } } as typeof routes.settings;
+    await renderPage("player");
+    expect(screen.getByRole("button", { name: "Wiedergabe & Ton" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("region", { name: "Audio-Durchleitung" })).toHaveTextContent(/als PCM aus/);
+    const toggle = async (title: string, name: "An" | "Aus") => {
+      fireEvent.click(within(screen.getByRole("region", { name: title })).getByRole("button", { name }));
+      await settle();
+    };
+    const isOn = (title: string) =>
+      within(screen.getByRole("region", { name: title }))
+        .getByRole("button", { name: "An" })
+        .getAttribute("aria-pressed") === "true";
+
+    await toggle("Dolby TrueHD", "Aus");
+    expect(isOn("Dolby TrueHD")).toBe(false);
+    expect(isOn("Dolby Digital")).toBe(true);
+    // DTS-HD depends on DTS.
+    await toggle("DTS", "Aus");
+    expect(isOn("DTS-HD & DTS:X")).toBe(false);
+    await toggle("DTS-HD & DTS:X", "An");
+    expect(isOn("DTS")).toBe(true);
+    expect(routes.patches).toEqual(
+      [
+        { ...all, truehd: false },
+        { ...all, truehd: false, dts: false },
+        { ...all, truehd: false },
+      ].map((audio_passthrough) => ({ player: { audio_passthrough } })),
+    );
+  });
+
   it("says that Steam needs no setup", async () => {
     installCatalogRoutes(installDaemonFakes());
     await renderPage("steam");
