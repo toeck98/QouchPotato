@@ -146,6 +146,8 @@ Gilt für den eingebauten mpv-Player.
   die Jellyfin-App auf dem LG-TV verwenden.
 - **Dolby Atmos:** wird unverändert weitergereicht (Bitstreaming). TrueHD Atmos braucht HDMI direkt zum AV-Receiver oder
   eARC, E-AC3 Atmos geht auch über ARC. In Windows muss für den Ausgang der Exklusivmodus erlaubt sein.
+- **Kein Ton bei einem Format (oft DTS):** Im Launcher unter „Einstellungen“ → „Wiedergabe & Ton“ die Durchleitung dieses
+  Formats ausschalten. Es wird dann als PCM ausgegeben.
 
 `config\mpv.conf` gilt nur für Jellyfin Media Player. Den eingebauten Player stellst du unter `player.mpv` in der
 Konfiguration ein.

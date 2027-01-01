@@ -537,7 +537,14 @@ export class JellyfinClient {
     mediaSourceId: string,
     playSessionId: string,
     deviceId: string,
-    profile: { maxStreamingBitrate: number; maxHeight: number; videoCodec?: string; audioCodec?: string },
+    profile: {
+      maxStreamingBitrate: number;
+      maxHeight: number;
+      videoCodec?: string;
+      audioCodec?: string;
+      /** The one audio stream of the result; absent: the server decides. */
+      audioStreamIndex?: number;
+    },
   ): string {
     const url = new URL(`${this.baseUrl()}/Videos/${enc(itemId)}/master.m3u8`);
     url.searchParams.set("mediaSourceId", mediaSourceId);
@@ -549,6 +556,9 @@ export class JellyfinClient {
     url.searchParams.set("videoBitRate", String(profile.maxStreamingBitrate));
     url.searchParams.set("maxHeight", String(profile.maxHeight));
     url.searchParams.set("audioBitRate", "256000");
+    if (profile.audioStreamIndex !== undefined) {
+      url.searchParams.set("audioStreamIndex", String(profile.audioStreamIndex));
+    }
     url.searchParams.set("segmentContainer", "ts");
     url.searchParams.set("minSegments", "1");
     return url.toString();

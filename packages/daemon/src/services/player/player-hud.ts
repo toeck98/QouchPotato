@@ -62,6 +62,8 @@ export const HUD_SUBTITLE_OFFSET_STEP_MS = 50;
 export const HUD_SUBTITLE_OFFSET_MAX_MS = 10_000;
 export const HUD_AUTO_HIDE_MS = 4_000;
 export const HUD_FEEDBACK_MS = 720;
+/** Whole sentences stay long enough to be read. */
+export const HUD_NOTICE_MS = 6_000;
 
 export const HUD_CONTROLS = [
   { id: "play_pause", label: "Play/Pause" },
@@ -378,7 +380,88 @@ export function trickplayFanLayout(
   return slots;
 }
 
+export interface HudRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CarouselSlot extends HudRect {
+  /** Position on the screen, from 0. */
+  slot: number;
+  /** Which card is shown there. */
+  index: number;
+  /** Area of the picture inside the card, and the picture in it (its own shape, centred). */
+  pictureArea: HudRect | null;
+  picture: HudRect | null;
+}
+
+export interface CarouselLayout {
+  /** Top edge of the heading above the cards. */
+  titleY: number;
+  slots: CarouselSlot[];
+}
+
+/** A chapter picture to put on the screen (window pixels). */
+export interface CarouselPicture extends HudRect {
+  slot: number;
+  positionSec: number;
+}
+
+const CAROUSEL_MAX_SLOTS = 6;
+/** The picture at the very start of a chapter often still shows the one before, or black. */
+const CHAPTER_PICTURE_OFFSET_S = 10;
+
+const hudSafeX = (screen: HudScreen): number => Math.round(screen.width * 0.042);
+const hudBarY = (screen: HudScreen): number => Math.round(screen.height * 0.855);
+
+/**
+ * Where the cards of the chapter carousel are. Both the HUD (ASS) and the chapter pictures (bitmaps on top of it) are
+ * placed with it. `pictureAspect` (width / height) `null`: no pictures, low cards with text only.
+ */
+export function carouselLayout(
+  screen: HudScreen,
+  cards: { count: number; focused: number; pictureAspect: number | null },
+): CarouselLayout {
+  const { width: W, height: H } = screen;
+  const { count, focused, pictureAspect } = cards;
+  const safeX = hudSafeX(screen);
+  const width = Math.round(W * 0.145);
+  const gap = Math.round(W * 0.011);
+  const inset = Math.max(2, Math.round(H * 0.006));
+  const area =
+    pictureAspect === null ? null : { width: width - 2 * inset, height: Math.round(((width - 2 * inset) * 9) / 16) };
+  const height = area ? inset + area.height + Math.round(H * 0.052) : Math.round(H * 0.105);
+  const y = hudBarY(screen) - height - Math.round(H * 0.048);
+  const first = Math.max(0, Math.min(focused - 2, count - 5));
+
+  const even = (n: number): number => Math.max(2, Math.floor(n / 2) * 2);
+  const slots: CarouselSlot[] = [];
+  for (let slot = 0; slot < CAROUSEL_MAX_SLOTS && first + slot < count; slot += 1) {
+    const x = safeX + slot * (width + gap);
+    if (x + width > W - safeX) break;
+    let pictureArea: HudRect | null = null;
+    let picture: HudRect | null = null;
+    if (area && pictureAspect !== null) {
+      pictureArea = { x: x + inset, y: y + inset, ...area };
+      const pw = even(Math.min(area.width, area.height * pictureAspect));
+      const ph = even(Math.min(area.height, area.width / pictureAspect));
+      picture = {
+        x: pictureArea.x + Math.round((area.width - pw) / 2),
+        y: pictureArea.y + Math.round((area.height - ph) / 2),
+        width: pw,
+        height: ph,
+      };
+    }
+    slots.push({ slot, index: first + slot, x, y, width, height, pictureArea, picture });
+  }
+  return { titleY: y - Math.round(H * 0.03), slots };
+}
+
 export class PlayerHud {
+  /** Shape of the chapter pictures; `null` as long as there are none. */
+  pictureAspect: number | null = null;
   visible = false;
   focusZone: HudFocusZone = "controls";
   controlIndex = 0;
@@ -406,8 +489,38 @@ export class PlayerHud {
   }
 
   /** Subtitle vertical position (%) moves up when the carousel is open. */
-  subtitlePosPct(): number {
-    return this.visible && this.carouselOpen ? 68 : 90;
+  subtitlePosPct(screen: HudScreen = { width: 1920, height: 1080 }): number {
+    if (!this.visible || !this.carouselOpen) return 90;
+    if (this.pictureAspect === null) return 68;
+    const { titleY } = carouselLayout(screen, { count: 0, focused: 0, pictureAspect: this.pictureAspect });
+    return Math.max(0, Math.floor((titleY / screen.height) * 100) - 1);
+  }
+
+  /** The chapters, then the next episode. */
+  private carouselCards(snap: HudSnapshot): HudChapter[] {
+    return [
+      ...snap.chapters,
+      ...(snap.hasNextEpisode
+        ? [{ title: snap.nextEpisodeTitle ?? "Nächste Episode", startSec: 0, isNext: true }]
+        : []),
+    ];
+  }
+
+  private carousel(screen: HudScreen, count: number): CarouselLayout {
+    return carouselLayout(screen, { count, focused: this.carouselIndex, pictureAspect: this.pictureAspect });
+  }
+
+  /** The chapter pictures that belong on the screen now; none while a panel lies on top of the cards. */
+  carouselPictures(screen: HudScreen, snap: HudSnapshot): CarouselPicture[] {
+    if (!this.visible || !this.carouselOpen || this.panelOpen) return [];
+    const cards = this.carouselCards(snap);
+    return this.carousel(screen, cards.length).slots.flatMap(({ slot, index, picture }) => {
+      const card = cards[index];
+      if (!card || card.isNext || !picture) return [];
+      const next = snap.chapters[index + 1]?.startSec ?? snap.durationSec;
+      const inside = card.startSec + CHAPTER_PICTURE_OFFSET_S;
+      return [{ slot, positionSec: next > card.startSec ? Math.min(inside, next) : inside, ...picture }];
+    });
   }
 
   show(zone: HudFocusZone = "controls"): void {
@@ -492,7 +605,13 @@ export class PlayerHud {
     return [];
   }
 
-  handleKey(key: HudKey, snap: HudSnapshot): HudAction {
+  /** Left and right move along the film now (and not between controls or cards). */
+  get seeksWithArrows(): boolean {
+    return !this.visible || this.focusZone === "timeline";
+  }
+
+  /** `repeated`: the key is being held down. */
+  handleKey(key: HudKey, snap: HudSnapshot, repeated = false): HudAction {
     if (key === "play_pause") {
       this.visible = true;
       return { type: "play_pause" };
@@ -571,7 +690,8 @@ export class PlayerHud {
         this.focusZone = "controls";
         return { type: "none" };
       }
-      if (key === "ok" || key === "right") {
+      // Held down, "right" would switch through the qualities, each of them a new playback.
+      if (key === "ok" || (key === "right" && !repeated)) {
         return this.activatePanelItem(item.id, snap);
       }
       return { type: "none" };
@@ -737,8 +857,11 @@ export class PlayerHud {
   render(screen: HudScreen, snap: HudSnapshot): string {
     const events: string[] = [];
     const { width: W, height: H } = screen;
-    const safeX = Math.round(W * 0.042);
+    const safeX = hudSafeX(screen);
     const safeY = Math.round(H * 0.038);
+    const cards = this.carouselCards(snap);
+    const carousel = this.carousel(screen, cards.length);
+    const pictures = this.pictureAspect !== null;
     const accent = ACCENT_ASS[snap.accent];
     const borderPx = Math.max(1, Math.round(H / 720));
     /** Pixels of a 1080p screen, so that shadows and ticks look the same in 4K. */
@@ -763,7 +886,8 @@ export class PlayerHud {
       const pw = Math.round(W * 0.175);
       const px = W - safeX - pw;
       // Above the cards of an open carousel, which reach below the pill.
-      const py = Math.round(H * (!this.visible ? 0.86 : this.carouselOpen ? 0.6 : 0.72));
+      const aboveCards = pictures ? carousel.titleY - ph - Math.round(H * 0.012) : Math.round(H * 0.6);
+      const py = this.visible && this.carouselOpen ? aboveCards : Math.round(H * (this.visible ? 0.72 : 0.86));
       const focused = this.visible && this.focusZone === "context";
       events.push(drawRounded(px + dp(2), py + dp(4), pw, ph, ph / 2, "&H000000&", "&H80&"));
       events.push(
@@ -788,7 +912,8 @@ export class PlayerHud {
 
     // Center feedback toast (rounded pill card with subtle border).
     if (this.feedbackText) {
-      const fw = Math.round(W * 0.19);
+      // Messages are longer than "+10s".
+      const fw = Math.round(Math.min(W * 0.92, Math.max(W * 0.19, this.feedbackText.length * H * 0.0155 + H * 0.06)));
       const fh = Math.round(H * 0.09);
       const fx = Math.round((W - fw) / 2);
       const fy = Math.round((H - fh) / 2);
@@ -801,7 +926,11 @@ export class PlayerHud {
 
     // Smooth 24-band ease-out gradient scrims (top & bottom).
     const topH = Math.round(H * 0.22);
-    const botH = Math.round(H * (this.carouselOpen ? 0.42 : 0.3));
+    const botH = !this.carouselOpen
+      ? Math.round(H * 0.3)
+      : pictures
+        ? H - carousel.titleY + Math.round(H * 0.08)
+        : Math.round(H * 0.42);
     // Whole pixels and shared edges: translucent bands that overlap would show as dark lines.
     const band = (y: number, h: number, alpha: string): string =>
       `{\\an7\\pos(0,${y})\\bord0\\shad0\\1c&H000000&\\1a${alpha}\\p1}m 0 0 l ${W} 0 ${W} ${h} 0 ${h}{\\p0}`;
@@ -851,7 +980,7 @@ export class PlayerHud {
     }
 
     // Rounded timeline bar with chapter ticks and circular thumb.
-    const barY = Math.round(H * 0.855);
+    const barY = hudBarY(screen);
     const barW = W - 2 * safeX;
     const barFocused = this.focusZone === "timeline";
     const barH = Math.max(4, Math.round(H * (barFocused ? 0.0085 : 0.0048)));
@@ -1010,33 +1139,12 @@ export class PlayerHud {
 
     // Chapter carousel with rounded 16:9 cards.
     if (this.carouselOpen) {
-      const cards: HudChapter[] = [
-        ...snap.chapters,
-        ...(snap.hasNextEpisode
-          ? [{ title: snap.nextEpisodeTitle ?? "Nächste Episode", startSec: 0, isNext: true }]
-          : []),
-      ];
-      const cw = Math.round(W * 0.145);
-      const chH = Math.round(H * 0.105);
-      const cGap = Math.round(W * 0.011);
       const cardR = Math.round(H * 0.014);
-      const cy = barY - chH - Math.round(H * 0.048);
-      const startIdx = Math.max(0, Math.min(this.carouselIndex - 2, Math.max(0, cards.length - 5)));
       events.push(
-        label(
-          7,
-          safeX,
-          cy - Math.round(H * 0.03),
-          Math.round(H * 0.016),
-          TEXT_SECONDARY,
-          "KAPITEL & ALS NÄCHSTES",
-          true,
-        ),
+        label(7, safeX, carousel.titleY, Math.round(H * 0.016), TEXT_SECONDARY, "KAPITEL & ALS NÄCHSTES", true),
       );
-      cards.slice(startIdx, startIdx + 6).forEach((card, offset) => {
-        const idx = startIdx + offset;
-        const x = safeX + offset * (cw + cGap);
-        if (x + cw > W - safeX) return;
+      carousel.slots.forEach(({ index: idx, x, y: cy, width: cw, height: chH, pictureArea }) => {
+        const card = cards[idx]!;
         const focused = this.focusZone === "carousel" && this.carouselIndex === idx;
         if (focused) events.push(drawRounded(x, cy + dp(6), cw, chH, cardR, "&H000000&", "&H70&"));
         events.push(
@@ -1053,12 +1161,21 @@ export class PlayerHud {
             focused ? "&H10&" : "&HD6&",
           ),
         );
+        if (pictureArea) {
+          // The bitmap of a chapter covers this; the next episode has none.
+          const { x: ax, y: ay, width: aw, height: ah } = pictureArea;
+          events.push(drawRounded(ax, ay, aw, ah, 0, "&H0C0A0A&", "&H10&"));
+          const icon = card.isNext ? "next" : "chapters";
+          events.push(drawIcon(icon, ax + aw / 2, ay + ah / 2, Math.round(ah * 0.3), TEXT_SECONDARY));
+        }
+        // Below the picture, if there is one.
+        const captionY = pictureArea ? pictureArea.y + pictureArea.height : null;
         const tagText = card.isNext ? "ALS NÄCHSTES" : formatHudTime(card.startSec);
         events.push(
           label(
             7,
             x + Math.round(cw * 0.07),
-            cy + Math.round(chH * 0.18),
+            captionY === null ? cy + Math.round(chH * 0.18) : captionY + Math.round(H * 0.006),
             Math.round(H * 0.015),
             focused ? FOCUS_TEXT : accent,
             tagText,
@@ -1069,7 +1186,7 @@ export class PlayerHud {
           label(
             7,
             x + Math.round(cw * 0.07),
-            cy + Math.round(chH * 0.5),
+            captionY === null ? cy + Math.round(chH * 0.5) : captionY + Math.round(H * 0.024),
             Math.round(H * 0.018),
             focused ? FOCUS_TEXT : TEXT_PRIMARY,
             card.title.slice(0, 22),
