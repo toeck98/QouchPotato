@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,9 +19,23 @@ const ALIVE_MS = 3000;
 /** How long the extension has to confirm the pause. */
 const PAUSE_TIMEOUT_MS = 3000;
 
+export interface YoutubeBridgeFeatures {
+  backExit: boolean;
+  pauseOnHome: boolean;
+  kioskCss: boolean;
+}
+
+export const DEFAULT_YOUTUBE_BRIDGE_FEATURES: Readonly<YoutubeBridgeFeatures> = {
+  backExit: true,
+  pauseOnHome: true,
+  kioskCss: true,
+};
+
 export interface YoutubeBridgeState {
   seq: number;
   foreground: boolean;
+  backExit: boolean;
+  pauseOnHome: boolean;
 }
 
 export interface YoutubeBridgeOptions {
@@ -38,6 +52,7 @@ export class YoutubeBridge {
   private token: string | null = null;
   private seq = 0;
   private foreground = true;
+  private features: YoutubeBridgeFeatures = { ...DEFAULT_YOUTUBE_BRIDGE_FEATURES };
   /** The extension has confirmed a state since the last YouTube start. */
   private confirmed = false;
   private lastSeen = 0;
@@ -52,18 +67,36 @@ export class YoutubeBridge {
    * Copies the extension to `dir` with a new token for the YouTube start that follows. `null`: not possible, YouTube
    * then starts without it.
    */
-  prepare(dir: string): string | null {
+  prepare(dir: string, features?: Partial<YoutubeBridgeFeatures>): string | null {
     this.revoke();
+    const resolved: YoutubeBridgeFeatures = { ...DEFAULT_YOUTUBE_BRIDGE_FEATURES, ...features };
+    // Nothing active: no need to load an empty extension.
+    if (!resolved.backExit && !resolved.pauseOnHome && !resolved.kioskCss) return null;
     // `--load-extension` takes a comma-separated list.
     if (dir.includes(",")) return null;
     try {
       const assets = this.options.assetsDir ?? YOUTUBE_BRIDGE_ASSETS;
       mkdirSync(dir, { recursive: true });
-      for (const file of readdirSync(assets)) copyFileSync(path.join(assets, file), path.join(dir, file));
+      for (const file of readdirSync(assets)) {
+        if (file === "kiosk.css" && !resolved.kioskCss) {
+          rmSync(path.join(dir, file), { force: true });
+          continue;
+        }
+        if (file === "manifest.json" && !resolved.kioskCss) {
+          const manifest = JSON.parse(readFileSync(path.join(assets, file), "utf8")) as {
+            content_scripts?: { css?: string[] }[];
+          };
+          for (const script of manifest.content_scripts ?? []) delete script.css;
+          writeFileSync(path.join(dir, file), JSON.stringify(manifest, null, 2));
+          continue;
+        }
+        copyFileSync(path.join(assets, file), path.join(dir, file));
+      }
       const token = randomBytes(32).toString("base64url");
       const config = { base: `http://127.0.0.1:${this.options.port()}`, token };
       writeFileSync(path.join(dir, "config.json"), JSON.stringify(config), { mode: 0o600 });
       this.token = token;
+      this.features = resolved;
       return dir;
     } catch (err) {
       this.options.onError?.(err instanceof Error ? err : new Error(String(err)));
@@ -110,7 +143,12 @@ export class YoutubeBridge {
         this.held.add(release);
       });
     }
-    return { seq: this.seq, foreground: this.foreground };
+    return {
+      seq: this.seq,
+      foreground: this.foreground,
+      backExit: this.features.backExit,
+      pauseOnHome: this.features.pauseOnHome,
+    };
   }
 
   /** Pauses YouTube. `true` once the extension confirmed it. */

@@ -66,11 +66,11 @@ apps:
     # Edge/Chromium im Kiosk-Modus mit Smart-TV User-Agent
     executable: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
     url: "https://www.youtube.com/tv"
-    user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36"
+    user_agent: "Mozilla/5.0 (PS4; Leanback Shell) Cobalt/26.lts.0-qa; compatible;"
     flags:
       - "--kiosk"
       - "--app=https://www.youtube.com/tv"
-      - "--user-agent=Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36"
+      - "--user-agent=Mozilla/5.0 (PS4; Leanback Shell) Cobalt/26.lts.0-qa; compatible;"
       - "--enable-features=msPlayReady,HardwareMediaKeyHandling,MediaFoundationD3D11VideoCapture"
       - "--autoplay-policy=no-user-gesture-required"
       - "--no-first-run"
