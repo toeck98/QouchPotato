@@ -299,6 +299,35 @@ export const experimentalSettingsSchema = z
   })
   .strict();
 
+/** Licensed audio formats the built-in player can hand to the TV / receiver undecoded (bitstreaming). */
+export const AUDIO_PASSTHROUGH_FORMATS = ["ac3", "eac3", "dts", "dts_hd", "truehd"] as const;
+export type AudioPassthroughFormat = (typeof AUDIO_PASSTHROUGH_FORMATS)[number];
+
+/** The built-in player (mpv); applies to the next playback. */
+export const playerSettingsSchema = z
+  .object({
+    /**
+     * `false`: the format is decoded and output as PCM. Limits `player.mpv.audio_spdif` of the configuration, it
+     * never adds to it. Without `dts` there is no `dts_hd` either; without `dts_hd` its DTS core is passed through.
+     */
+    audio_passthrough: z
+      .object({
+        /** Dolby Digital. */
+        ac3: z.boolean().default(true),
+        /** Dolby Digital Plus, also with Atmos. */
+        eac3: z.boolean().default(true),
+        dts: z.boolean().default(true),
+        /** DTS-HD Master Audio / High Resolution, DTS:X. */
+        dts_hd: z.boolean().default(true),
+        /** Dolby TrueHD, also with Atmos. */
+        truehd: z.boolean().default(true),
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict();
+export type PlayerSettings = z.output<typeof playerSettingsSchema>;
+
 export const settingsSchema = z
   .object({
     schema_version: z.literal(SETTINGS_SCHEMA_VERSION).default(SETTINGS_SCHEMA_VERSION),
@@ -310,6 +339,7 @@ export const settingsSchema = z
     music: musicSettingsSchema.prefault({}),
     twitch: twitchSettingsSchema.prefault({}),
     trailers: trailerSettingsSchema.prefault({}),
+    player: playerSettingsSchema.prefault({}),
     pairing: pairingSettingsSchema.prefault({}),
     setup: setupSettingsSchema.prefault({}),
     experimental: experimentalSettingsSchema.prefault({}),

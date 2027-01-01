@@ -12,6 +12,7 @@ import {
   Music,
   Radio,
   Settings2,
+  Volume2,
 } from "lucide-react";
 import {
   controlTrailers,
@@ -37,6 +38,7 @@ import { ExperimentalSettings } from "./ExperimentalSettings";
 import { JellyfinSettings } from "./JellyfinSettings";
 import { MusicSettings } from "./MusicSettings";
 import { PhotoSettings } from "./PhotoSettings";
+import { PlayerSettings } from "./PlayerSettings";
 import { Choice, ON_OFF, SettingRow, SettingsMissing, Stepper } from "./settings-ui";
 import { TwitchSettings } from "./TwitchSettings";
 import { SystemContent } from "./SystemPage";
@@ -44,6 +46,7 @@ import { SystemContent } from "./SystemPage";
 export type SettingsTab =
   | "display"
   | "system"
+  | "player"
   | "jellyfin"
   | "steam"
   | "trailers"
@@ -57,6 +60,7 @@ export type SettingsTab =
 const TABS: readonly { id: SettingsTab; label: string; icon: typeof Settings2 }[] = [
   { id: "display", label: "Anzeige & OLED-Schutz", icon: MonitorCog },
   { id: "system", label: "System & Funktionen", icon: Settings2 },
+  { id: "player", label: "Wiedergabe & Ton", icon: Volume2 },
   { id: "jellyfin", label: "Jellyfin", icon: Clapperboard },
   { id: "steam", label: "Steam", icon: Gamepad2 },
   { id: "trailers", label: "Trailer", icon: Film },
@@ -427,6 +431,7 @@ export function SettingsPage({
                 <DataSources />
               </>
             )}
+            {tab === "player" && <PlayerSettings store={store} />}
             {tab === "trailers" && <TrailerSettings client={client} store={store} state={trailerState} />}
             {tab === "cache" && (
               <CacheSettings client={client} store={store} onOpen={(view) => onOpenCache?.(view)} covered={cacheOpen} />

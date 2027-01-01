@@ -950,6 +950,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
   });
   const player = new PlayerHost({
     config: config.player.mpv,
+    audioPassthrough: () => settings.get().player.audio_passthrough,
     stateDir: installContext.dirs.state,
     winHelper,
     activity,

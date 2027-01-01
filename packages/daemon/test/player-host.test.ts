@@ -291,6 +291,7 @@ describe("config player.mpv", () => {
   it("builds Linux arguments without Windows-only options", () => {
     const args = buildMpvArgs(mpvConfig(), { ipcPath: "/s", platform: "linux", d3d11Adapter: "X" });
     expect(args).toContain("--ytdl=no");
+    expect(args).toContain("--cursor-autohide=1000");
     expect(args.some((a) => a.startsWith("--gpu-api") || a.startsWith("--d3d11-adapter"))).toBe(false);
   });
 });
@@ -554,6 +555,51 @@ describe("PlayerHost", () => {
     expect(player.active).toBe(false);
   });
 
+  const spdifArg = (instance: MockMpvInstance) => instance.args.find((a) => a.startsWith("--audio-spdif="));
+
+  it("passes through what the viewer allows, and PCM only while the speed is not 1", async () => {
+    let formats = { ac3: true, eac3: true, dts: true, dts_hd: false, truehd: false };
+    const player = host({ audioPassthrough: () => formats });
+    await player.play({ url: "http://jf/a", hud: true });
+    expect(spdifArg(mpv.last)).toBe("--audio-spdif=ac3,eac3,dts");
+    const spdif = () =>
+      mpv.last.commands.filter((c) => c[0] === "set_property" && c[1] === "audio-spdif").map((c) => c[2]);
+    await player.dispatchOverlayAction({ type: "set_speed", speed: 1.5 });
+    expect(spdif()).toEqual([""]);
+    await player.dispatchOverlayAction({ type: "set_speed", speed: 1 });
+    expect(spdif()).toEqual(["", "ac3,eac3,dts"]);
+
+    // Asked again at every start; nothing allowed: no option at all.
+    formats = { ac3: false, eac3: false, dts: false, dts_hd: false, truehd: false };
+    await player.play({ url: "http://jf/b", hud: true });
+    expect(spdifArg(mpv.last)).toBeUndefined();
+    await player.dispose();
+  });
+
+  it("seeks in bigger steps while left or right is held down", async () => {
+    let now = 0;
+    const player = host({ now: () => now });
+    await player.play({ url: "http://jf/a", hud: true });
+    const section = mpv.last.commands.find((c) => c[0] === "define-section" && c[1] === "qp-hud")?.[2];
+    expect(section).toContain("LEFT repeatable script-message qp-hud left\n");
+    expect(section).toContain("RIGHT repeatable script-message qp-hud right\n");
+    expect(section).toContain("ENTER script-message qp-hud ok\n");
+    const seeks = () => mpv.last.commands.filter((c) => c[0] === "seek").map((c) => c[1]);
+    const press = async (key: string, afterMs: number) => {
+      now += afterMs;
+      const before = mpv.last.commands.length;
+      mpv.last.send({ event: "client-message", args: ["qp-hud", key] });
+      await waitFor(() => mpv.last.commands.length > before);
+      await new Promise((r) => setTimeout(r, 5));
+    };
+    for (let i = 0; i < 6; i++) await press("right", 200);
+    await press("right", 25);
+    await press("right", 1000);
+    await press("left", 200);
+    expect(seeks()).toEqual([10, 10, 10, 10, 10, 30, 10, -10]);
+    await player.dispose();
+  });
+
   it("reports a player that cannot start", async () => {
     mpv.failSpawn = true;
     const player = host();
@@ -605,6 +651,7 @@ class FakeJellyfin {
   streams: object[] = [];
   /** `true`: items have trickplay data. */
   trickplay = false;
+  chapters: object[] = [];
   /** The sheets are answered with 404. */
   noSheets = false;
 
@@ -637,6 +684,7 @@ class FakeJellyfin {
         RunTimeTicks: 36_000_000_000,
         MediaSources: [{ Id: `src${id}` }],
         MediaStreams: this.streams,
+        Chapters: this.chapters,
         UserData: { PlaybackPositionTicks: 600_000_000 },
         ...(this.trickplay ? { Trickplay: trickplayOf(`src${id}`) } : {}),
       };
@@ -910,6 +958,39 @@ describe("daemon playback", () => {
     expect(warnings.join("\n")).not.toContain(token);
   });
 
+  it("puts pictures on the chapter cards and removes them again", async () => {
+    fake.trickplay = true;
+    fake.chapters = [0, 600, 1200].map((sec, i) => ({ Name: `Teil ${i + 1}`, StartPositionTicks: sec * 10_000_000 }));
+    await startDaemon();
+    await play(await login("alice"));
+    await waitFor(() => has("enable-section", "qp-seek"));
+    const instance = mpv.last;
+    const onScreen = () => {
+      const ids = new Set<unknown>();
+      for (const [name, id] of instance.commands.filter(Array.isArray)) {
+        if (name === "overlay-add") ids.add(id);
+        else if (name === "overlay-remove") ids.delete(id);
+      }
+      return [...ids].sort();
+    };
+    const key = (name: string) => instance.send({ event: "client-message", args: ["qp-hud", name] });
+    key("up");
+    await waitFor(() => onScreen().length === 3);
+    expect(onScreen()).toEqual([20, 21, 22]);
+    // 320 × 180 out of the sheet, scaled into the card.
+    const add = instance.commands.find((c) => c[0] === "overlay-add" && c[1] === 21) as unknown[];
+    expect(add).toHaveLength(12);
+    expect(add.slice(6, 10)).toEqual(["bgra", 320, 180, 12_800]);
+    key("down");
+    await waitFor(() => onScreen().length === 0);
+
+    key("up");
+    await waitFor(() => onScreen().length === 3);
+    await call("POST", "/api/v1/media/transport", { action: "stop" });
+    await waitFor(() => instance.exited);
+    expect(onScreen()).toEqual([]);
+  });
+
   it.each([
     ["without trickplay data", () => {}],
     [
@@ -992,6 +1073,138 @@ describe("daemon playback", () => {
     expect(res.json()).toMatchObject({ error: "player_unavailable" });
     expect(state().active_app).toBe("launcher");
     expect(fake.reports()).toHaveLength(0);
+  });
+
+  describe("switching the quality", () => {
+    const hudKey = (key: string) => mpv.last.send({ event: "client-message", args: ["qp-hud", key] });
+    const hudText = (instance: MockMpvInstance): string =>
+      instance.commands
+        .map((c) => c as unknown as { name?: string; data?: string })
+        .filter((c) => c.name === "osd-overlay")
+        .map((c) => c.data ?? "")
+        .join("\n");
+    const loaded = () => new URL(mpv.last.commands.find((c) => c[0] === "loadfile")?.[1] as string);
+    const property = (name: string) =>
+      mpv.last.commands.find((c) => c[0] === "set_property" && c[1] === name)?.slice(1)[1];
+    const overlay = (qualityId: string) =>
+      call("POST", "/api/v1/player/overlay/action", { type: "set_quality", qualityId });
+    /** The film runs at 70 s. */
+    const running = async () => {
+      mpv.last.send({ event: "file-loaded" });
+      mpv.last.property("time-pos", 70);
+      await waitFor(() => daemon.player.status()?.positionSec === 70);
+    };
+
+    it("goes on at the same position with the transcoded stream", async () => {
+      fake.streams = [
+        { Type: "Audio", Index: 1 },
+        { Type: "Audio", Index: 2 },
+        { Type: "Subtitle", Index: 3 },
+      ];
+      await startDaemon();
+      const alice = await login("alice");
+      await call("POST", "/api/v1/catalog/play", {
+        id: "jf:e1",
+        profile: alice,
+        audio_track_index: 2,
+        subtitle_track_index: 3,
+      });
+      await running();
+      // Settings is the last control, the quality its first entry.
+      for (const key of ["down", "down", ...Array(8).fill("right"), "ok", "ok"]) {
+        hudKey(key);
+        // Faster than this, "right" counts as held down.
+        await new Promise((r) => setTimeout(r, key === "right" ? 170 : 10));
+      }
+      await waitFor(() => mpv.instances.length === 2 && mpv.last.log.includes("loadfile"));
+      expect(mpv.instances[0]?.exited).toBe(true);
+      const url = loaded();
+      expect(url.pathname).toBe("/Videos/e1/master.m3u8");
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        mediaSourceId: "srce1",
+        maxHeight: "2160",
+        // The server mixes one audio stream into the transcoded file: it has to be the one that was playing.
+        audioStreamIndex: "2",
+      });
+      expect(url.href).not.toContain(fake.tokens.get("alice") as string);
+      expect(property("start")).toBe("70");
+      // There is no second audio track and no embedded subtitle in that stream.
+      expect(property("aid")).toBeUndefined();
+      expect(property("sid")).toBe("no");
+      await waitFor(() => fake.reports().length === 2);
+      expect(fake.reports()[1]?.body).toMatchObject({ PlayMethod: "Transcode" });
+      expect(state().active_app).toBe("jellyfin");
+    });
+
+    it("returns to the quality that worked and says so if the stream cannot be played", async () => {
+      await startDaemon();
+      await play(await login("alice"));
+      await running();
+      await overlay("1080_20");
+      await waitFor(() => mpv.instances.length === 2 && daemon.player.active);
+      mpv.last.send({ event: "end-file", reason: "error", file_error: "loading failed" });
+
+      await waitFor(() => mpv.instances.length === 3 && daemon.player.active);
+      expect(loaded().searchParams.get("static")).toBe("true");
+      expect(property("start")).toBe("70");
+      mpv.last.send({ event: "file-loaded" });
+      await waitFor(() => hudText(mpv.last).includes("1080p · 20 Mbit/s nicht möglich"));
+      expect(state().active_app).toBe("jellyfin");
+      expect(warnings.join("\n")).toContain("loading failed");
+
+      // A failure of the original ends the playback: there is nothing left to go back to.
+      mpv.last.send({ event: "end-file", reason: "error" });
+      await waitFor(() => state().active_app === "launcher");
+      expect(mpv.instances).toHaveLength(3);
+    });
+
+    it("keeps playing and says so if the server does not answer", async () => {
+      await startDaemon();
+      await play(await login("alice"));
+      await running();
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        vi.spyOn(JellyfinClient.prototype, "getItemDetail").mockRejectedValueOnce(new Error("no answer"));
+        await overlay("720_8");
+        await waitFor(() => hudText(mpv.last).includes("720p · 8 Mbit/s nicht möglich"));
+        await new Promise((r) => setTimeout(r, 20));
+      } finally {
+        process.off("unhandledRejection", unhandled);
+        vi.restoreAllMocks();
+      }
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(mpv.instances).toHaveLength(1);
+      expect(daemon.player.active).toBe(true);
+      // The HUD still names what is playing.
+      expect(daemon.player.getOverlayState()).toMatchObject({ qualityId: "direct" });
+    });
+
+    it("stays with the episode a series card was resolved to", async () => {
+      await startDaemon();
+      const original = JellyfinClient.prototype.getItemDetail;
+      const series = { Id: "series", Type: "Series" };
+      try {
+        vi.spyOn(JellyfinClient.prototype, "getItemDetail").mockImplementation(function (
+          this: JellyfinClient,
+          ...args
+        ) {
+          return args[0] === "series" ? Promise.resolve(series) : original.apply(this, args);
+        });
+        const next = vi.spyOn(JellyfinClient.prototype, "getSeriesEpisode");
+        next.mockResolvedValue({ Id: "e1" } as never);
+        await play(await login("alice"), "jf:series");
+        await running();
+        // Meanwhile the server would suggest the following episode.
+        next.mockResolvedValue({ Id: "e2" } as never);
+        await overlay("720_8");
+        await waitFor(() => mpv.instances.length === 2 && mpv.last.log.includes("loadfile"));
+        expect(loaded().pathname).toBe("/Videos/e1/master.m3u8");
+        expect(property("start")).toBe("70");
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
   });
 
   it("passes validated launch parameters and keeps plain payloads valid", async () => {
