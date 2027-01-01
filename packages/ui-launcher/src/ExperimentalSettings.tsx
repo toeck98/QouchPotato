@@ -121,6 +121,78 @@ export function ExperimentalSettings({
         </Focusable>
       </SettingRow>
       <section
+        aria-label="YouTube-Erweiterung"
+        className="flex flex-col gap-[0.9rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10"
+      >
+        <div>
+          <h3 className="text-[1.5rem] font-bold">YouTube-Erweiterung (Opt-in)</h3>
+          <p className="text-[1.15rem] leading-snug text-slate-400">
+            Lädt die Edge-Erweiterung (youtube-bridge) im YouTube-Kiosk (Kiosk-CSS, Pausieren per Home-Taste und Beenden
+            per Zurück). Standardmäßig aus, da der neue Standard-User-Agent die Darstellung bereits löst.{" "}
+            {youtubeRunning
+              ? "YouTube läuft gerade – die Änderung gilt beim nächsten Start von YouTube."
+              : "Gilt beim nächsten Start von YouTube."}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-[0.8rem]">
+          <Choice
+            name="SET_YT_EXT"
+            value={experimental.youtube_extension_enabled ? "on" : "off"}
+            options={[
+              { id: "off", label: "Aus (Standard)" },
+              { id: "on", label: "Ein" },
+            ]}
+            onChange={(value) => save({ youtube_extension_enabled: value === "on" })}
+          />
+        </div>
+        {experimental.youtube_extension_enabled && (
+          <div className="mt-[0.4rem] flex flex-col gap-[0.7rem] border-t border-white/10 pt-[0.9rem]">
+            <SettingRow
+              title="Zurück beendet YouTube"
+              description="Zurück/Escape auf der Startseite von YouTube beendet die App."
+            >
+              <Choice
+                name="SET_YT_EXT_BACK"
+                value={experimental.youtube_extension_back_exit ? "on" : "off"}
+                options={[
+                  { id: "on", label: "Ein" },
+                  { id: "off", label: "Aus" },
+                ]}
+                onChange={(value) => save({ youtube_extension_back_exit: value === "on" })}
+              />
+            </SettingRow>
+            <SettingRow
+              title="Home pausiert YouTube"
+              description="Home lässt YouTube pausiert im Hintergrund statt es zu schließen."
+            >
+              <Choice
+                name="SET_YT_EXT_HOME"
+                value={experimental.youtube_extension_pause_on_home ? "on" : "off"}
+                options={[
+                  { id: "on", label: "Ein" },
+                  { id: "off", label: "Aus" },
+                ]}
+                onChange={(value) => save({ youtube_extension_pause_on_home: value === "on" })}
+              />
+            </SettingRow>
+            <SettingRow
+              title="Kiosk-CSS"
+              description="Blendet Scrollbars, Mauszeiger und Browser-Fokusrahmen im YouTube-Kiosk aus."
+            >
+              <Choice
+                name="SET_YT_EXT_CSS"
+                value={experimental.youtube_extension_kiosk_css ? "on" : "off"}
+                options={[
+                  { id: "on", label: "Ein" },
+                  { id: "off", label: "Aus" },
+                ]}
+                onChange={(value) => save({ youtube_extension_kiosk_css: value === "on" })}
+              />
+            </SettingRow>
+          </div>
+        )}
+      </section>
+      <section
         aria-label="HTML-Player-Overlay"
         className="flex flex-col gap-[0.9rem] rounded-[1.4rem] bg-white/5 px-[1.8rem] py-[1.1rem] ring-1 ring-white/10"
       >
