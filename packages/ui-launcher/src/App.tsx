@@ -637,7 +637,8 @@ export default function App() {
           />
         )}
 
-        {page.name === "home" && (
+        {/* Opt-in: everything in it is also in the quick settings or under „Einstellungen“. */}
+        {page.name === "home" && settings.settings?.experimental?.dashboard_bars === true && (
           <StatusStrip
             state={state}
             connected={connected}

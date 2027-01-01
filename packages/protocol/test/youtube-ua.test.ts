@@ -20,6 +20,7 @@ describe("experimental YouTube user agent", () => {
       youtube_extension_pause_on_home: true,
       youtube_extension_kiosk_css: true,
       player_html_overlay: false,
+      dashboard_bars: false,
     };
     expect(defaultSettings().experimental).toEqual(expected);
     expect(settingsSchema.parse({ ui: {} }).experimental).toEqual(expected);

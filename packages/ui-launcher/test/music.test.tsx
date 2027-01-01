@@ -123,8 +123,27 @@ describe("music page", () => {
     await press("Zufällige Reihenfolge");
     await press("Wiederholen: aus");
     expect(posts("/music/transport")).toEqual([{ command: "toggle" }, { command: "next" }]);
-    expect(posts("/music/volume")).toEqual([{ volume: 55, muted: false }]);
+    expect(posts("/music/volume")).toEqual([{ volume: 60, muted: false }]);
     expect(posts("/music/mode")).toEqual([{ shuffle: true }, { repeat: "all" }]);
+  });
+
+  it("has ten volume levels and silence, one press apart", async () => {
+    await open(music({ volume: 0 }));
+    const label = () => screen.getByLabelText("Lautstärke der Musik").textContent;
+    const labels = [label()];
+    const follow = async (name: string) => {
+      await press(name);
+      const { volume } = posts("/music/volume").at(-1) as { volume: number };
+      await push({ music: music({ volume }) });
+      labels.push(label());
+      return volume;
+    };
+    for (let level = 1; level <= 10; level++) expect(await follow("Musik lauter")).toBe(level * 10);
+    expect(labels).toEqual(["Stumm", ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((l) => `${l * 10} %`)]);
+    expect(await follow("Musik lauter")).toBe(100);
+    for (let level = 9; level >= 0; level--) expect(await follow("Musik leiser")).toBe(level * 10);
+    expect(label()).toBe("Stumm");
+    expect(await follow("Musik leiser")).toBe(0);
   });
 
   it("starts favourites and what was found", async () => {

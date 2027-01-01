@@ -59,11 +59,14 @@ describe("Remote: music", () => {
       const client = new DaemonClient({ baseUrl: "http://htpc.local:8080", token: null });
       render(<MusicView client={client} music={STATE} />);
       const slider = screen.getByLabelText("Lautstärke der Musik");
-      for (const value of [51, 60, 70]) fireEvent.change(slider, { target: { value: String(value) } });
+      // Ten levels, like at the TV.
+      expect([slider.getAttribute("min"), slider.getAttribute("max")]).toEqual(["0", "10"]);
+      expect(slider).toHaveValue("5");
+      for (const value of [4, 6, 7]) fireEvent.change(slider, { target: { value: String(value) } });
       expect(calls).toEqual([]);
       await act(() => vi.advanceTimersByTimeAsync(300));
-      expect(calls).toEqual([{ path: "volume", body: { volume: 70 } }]);
-      expect(slider).toHaveValue("70");
+      expect(calls).toEqual([{ path: "volume", body: { volume: 70, muted: false } }]);
+      expect(slider).toHaveValue("7");
     } finally {
       vi.useRealTimers();
     }

@@ -54,6 +54,7 @@ export interface MusicPlayback {
   artwork: string | null;
   positionSec: number;
   durationSec: number;
+  /** On the scale of `setVolume`: what was set comes back. */
   volume: number;
   muted: boolean;
   shuffle: boolean;

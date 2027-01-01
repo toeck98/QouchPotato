@@ -1,7 +1,17 @@
 import type { MusicState } from "@qouchpotato/protocol";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { currentSong, DaemonClient, musicNotice, musicPosition, useMusic } from "../src/index.js";
+import {
+  currentSong,
+  DaemonClient,
+  musicNotice,
+  musicPosition,
+  musicVolumeAt,
+  musicVolumeLabel,
+  musicVolumeLevel,
+  musicVolumeStep,
+  useMusic,
+} from "../src/index.js";
 
 const AT = "2026-12-24T10:00:00.000Z";
 const music = (patch: Partial<MusicState> = {}): MusicState => ({
@@ -40,6 +50,24 @@ describe("music state", () => {
     expect(musicNotice(music({ status: "offline" }))).toBeNull();
     expect(musicNotice(music({ status: "not_installed" }))?.text).toContain("Pear Desktop");
     expect(musicNotice(music({ status: "starting" }))?.action).toBeNull();
+  });
+
+  it("has ten volume levels above silence, and no level beyond them", () => {
+    for (let level = 0; level <= 10; level++) {
+      const now = music({ volume: level * 10 });
+      expect(musicVolumeLevel(now)).toBe(level);
+      expect(musicVolumeStep(now, 1).volume).toBe(Math.min(level + 1, 10) * 10);
+      expect(musicVolumeStep(now, -1).volume).toBe(Math.max(level - 1, 0) * 10);
+    }
+    expect([musicVolumeAt(-3).volume, musicVolumeAt(14).volume]).toEqual([0, 100]);
+  });
+
+  it("names the volume and ends a mute when it gets louder", () => {
+    expect(musicVolumeLabel(music())).toBe("50 %");
+    expect(musicVolumeLabel(music({ volume: 0 }))).toBe("Stumm");
+    expect(musicVolumeLabel(music({ muted: true }))).toBe("Stumm");
+    expect(musicVolumeStep(music({ muted: true }), 1).muted).toBe(false);
+    expect(musicVolumeStep(music({ muted: true }), -1).muted).toBeUndefined();
   });
 
   it("turns the current song into a favourite", () => {

@@ -173,6 +173,23 @@ describe("SettingsPage", () => {
     );
   });
 
+  it("shows the bars of „Start“ only if asked to", async () => {
+    const routes = installCatalogRoutes(installDaemonFakes());
+    await renderPage("experimental");
+    const row = within(screen.getByRole("region", { name: "Leisten auf der Startseite" }));
+    const option = (name: string) => row.getByRole("button", { name });
+    expect(option("Aus")).toHaveAttribute("aria-pressed", "true");
+    for (const name of ["An", "Aus"]) {
+      fireEvent.click(option(name));
+      await settle();
+      expect(option(name)).toHaveAttribute("aria-pressed", "true");
+    }
+    expect(routes.patches).toEqual([
+      { experimental: { dashboard_bars: true } },
+      { experimental: { dashboard_bars: false } },
+    ]);
+  });
+
   it("switches the passthrough of single audio formats", async () => {
     const routes = installCatalogRoutes(installDaemonFakes());
     const all = { ac3: true, eac3: true, dts: true, dts_hd: true, truehd: true };

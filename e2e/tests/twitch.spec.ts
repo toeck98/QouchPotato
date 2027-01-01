@@ -47,6 +47,27 @@ test("signs in, plays a channel, changes it and returns", async ({ page, tv, con
   await player.keyboard.press("ArrowUp");
   await expect(player.locator("#video")).toHaveText("brettbernd");
   await expect.poll(() => tv.daemon.state.getState().media.artist_or_series).toBe("BrettBernd · Brettspiele");
+
+  // The chat takes the focus, and the pointer of a mouse nobody uses rests above it: the keys still arrive.
+  const focused = () => player.evaluate<string>("document.activeElement.tagName");
+  await player.mouse.move(1800, 500);
+  await player.locator("#chat").focus();
+  await expect.poll(focused).toBe("BODY");
+  await player.keyboard.press("ArrowDown");
+  await expect(player.locator("#video")).toHaveText("pixelpia");
+  // The remote of the TV does not press keys at all.
+  tv.daemon.inputRouter.routeKey("UP");
+  await expect(player.locator("#video")).toHaveText("brettbernd");
+  // With a mouse in use the chat keeps the focus, to type.
+  await player.mouse.move(1700, 600);
+  await player.mouse.move(600, 600);
+  await player.mouse.move(1700, 600);
+  await player.locator("#chat").focus();
+  await player.waitForTimeout(1200);
+  expect(await focused()).toBe("IFRAME");
+  await player.mouse.move(600, 600);
+  await expect.poll(focused).toBe("BODY");
+
   await player.keyboard.press("Escape");
   await expect.poll(() => tv.daemon.state.getState().active_app).toBe("launcher");
   expect(tv.daemon.appManager.isRunning("twitch")).toBe(false);

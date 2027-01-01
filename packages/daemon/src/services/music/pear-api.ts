@@ -61,8 +61,12 @@ function prove(before: MusicPlayback, next: MusicPlayback, type: string): void {
   }
 }
 
-/** Applies a message of the WebSocket; `null` = nothing QouchPotato knows. */
-export function applyPearMessage(before: MusicPlayback, message: unknown): MusicPlayback | null {
+/** Applies a message of the WebSocket; `null` = nothing QouchPotato knows. `readVolume`: see `PearVolume`. */
+export function applyPearMessage(
+  before: MusicPlayback,
+  message: unknown,
+  readVolume: (reported: number) => number = (reported) => reported,
+): MusicPlayback | null {
   if (!isRecord(message)) return null;
   const { type, song, position, volume, muted, repeat, shuffle, isPlaying } = message;
   if (typeof type !== "string" || !/^PLAYER_INFO$|_CHANGED$/.test(type)) return null;
@@ -75,7 +79,7 @@ export function applyPearMessage(before: MusicPlayback, message: unknown): Music
   }
   if (typeof isPlaying === "boolean" && next.title !== null) next.state = isPlaying ? "playing" : "paused";
   if (typeof position === "number") next.positionSec = seconds(position);
-  if (typeof volume === "number") next.volume = Math.round(Math.min(100, Math.max(0, volume)));
+  if (typeof volume === "number") next.volume = readVolume(Math.round(Math.min(100, Math.max(0, volume))));
   if (typeof muted === "boolean") next.muted = muted;
   if (typeof shuffle === "boolean") next.shuffle = shuffle;
   if (typeof repeat === "string") next.repeat = REPEAT[repeat] ?? next.repeat;

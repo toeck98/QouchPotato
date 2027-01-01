@@ -20,7 +20,10 @@ export function makeRow(id: string, items: CatalogItem[], patch: Partial<Dashboa
   return { id, title: `Reihe ${id}`, layout: "poster", provider: "jellyfin", items, ...patch };
 }
 
-export function makeSettings(ui: Partial<Settings["ui"]> = {}): Settings {
+export function makeSettings(
+  ui: Partial<Settings["ui"]> = {},
+  experimental: Partial<Settings["experimental"]> = {},
+): Settings {
   return {
     updates: { auto_check: true, auto_install: false, idle_minutes: 30 },
     ui: {
@@ -42,6 +45,8 @@ export function makeSettings(ui: Partial<Settings["ui"]> = {}): Settings {
       youtube_extension_pause_on_home: true,
       youtube_extension_kiosk_css: true,
       player_html_overlay: false,
+      dashboard_bars: false,
+      ...experimental,
     },
   } as Settings;
 }
@@ -66,6 +71,9 @@ export interface CatalogRoutes {
   /** Section of every catalog request. */
   sectionCalls: string[];
 }
+
+/** „Start“ with the status bar and the colour key legend. */
+export const withBars = (): Settings => makeSettings({}, { dashboard_bars: true });
 
 /** Layers the catalog and settings routes over `installDaemonFakes` (everything else is delegated). */
 export function installCatalogRoutes(fakes: ReturnType<typeof installDaemonFakes>): CatalogRoutes {

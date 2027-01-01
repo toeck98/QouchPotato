@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { INFO_MS, startTwitchPage } from "../src/twitch-page";
+import { FOCUS_MS, INFO_MS, startTwitchPage } from "../src/twitch-page";
 
 const HTML = readFileSync(path.join(import.meta.dirname, "..", "twitch.html"), "utf8");
 const EVENTS = {
@@ -130,6 +130,69 @@ describe("Twitch page", () => {
     player.paused = true;
     press("Enter");
     expect(player.calls).toEqual(["pause", "play"]);
+  });
+
+  it("does what the daemon says for the OK key of the TV remote", () => {
+    show("anna");
+    const player = FakePlayer.last;
+    player.fire(EVENTS.READY);
+    tell({ type: "toggle" });
+    player.paused = true;
+    tell({ type: "toggle" });
+    expect(player.calls).toEqual(["pause", "play"]);
+  });
+
+  describe("focus", () => {
+    const pointer = (x: number): void =>
+      void document.dispatchEvent(new MouseEvent("pointerover", { screenX: x, screenY: 5 }));
+    /** The frame gets the focus, with the pointer above it. jsdom cannot take it away again: see whether it is asked to. */
+    const enter = (frame: HTMLIFrameElement) => {
+      const matches = frame.matches.bind(frame);
+      vi.spyOn(frame, "matches").mockImplementation((selector: string) => selector === ":hover" || matches(selector));
+      frame.focus();
+      expect(document.activeElement).toBe(frame);
+      return vi.spyOn(frame, "blur");
+    };
+    beforeEach(() => void vi.spyOn(window, "focus").mockImplementation(() => {}));
+    afterEach(() => void vi.restoreAllMocks());
+    const chat = (): HTMLIFrameElement => el("chat") as HTMLIFrameElement;
+    const video = (): HTMLIFrameElement => {
+      const frame = document.createElement("iframe");
+      el("video").append(frame);
+      return frame;
+    };
+
+    it("comes back from the player although the pointer of the mouse rests above it", async () => {
+      show("anna");
+      pointer(1);
+      const left = enter(video());
+      window.dispatchEvent(new Event("blur"));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(left).toHaveBeenCalledOnce();
+      expect(window.focus).toHaveBeenCalledOnce();
+    });
+
+    it("comes back from a frame that took it without an event", async () => {
+      show("anna");
+      pointer(1);
+      pointer(1);
+      const left = enter(chat());
+      await vi.advanceTimersByTimeAsync(FOCUS_MS);
+      expect(left).toHaveBeenCalled();
+    });
+
+    it("stays in the chat for whoever went there with the mouse", async () => {
+      show("anna");
+      pointer(1);
+      pointer(900);
+      const leftChat = enter(chat());
+      await vi.advanceTimersByTimeAsync(FOCUS_MS * 2);
+      expect(leftChat).not.toHaveBeenCalled();
+      // But never in the player.
+      const leftVideo = enter(video());
+      await vi.advanceTimersByTimeAsync(FOCUS_MS);
+      expect(leftVideo).toHaveBeenCalled();
+    });
   });
 
   it("says when a stream is over or does not start", () => {

@@ -12,7 +12,7 @@ import {
   youtubeUserAgentCustomSchema,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
-import { Choice, SettingRow, SettingsMissing, TextField } from "./settings-ui";
+import { Choice, ON_OFF, SettingRow, SettingsMissing, TextField } from "./settings-ui";
 
 const PRESET_OPTIONS = YOUTUBE_UA_PRESET_IDS.map((id) => ({ id, label: YOUTUBE_UA_PRESETS[id].label }));
 
@@ -219,6 +219,17 @@ export function ExperimentalSettings({
           /api/v1/player/overlay
         </output>
       </section>
+      <SettingRow
+        title="Leisten auf der Startseite"
+        description="Zeigt unten auf „Start“ die Statusleiste und die Belegung der Farbtasten. Ohne sie findest du alles in den Schnelleinstellungen und unter „System & Funktionen“."
+      >
+        <Choice
+          name="SET_DASHBOARD_BARS"
+          value={experimental.dashboard_bars ? "on" : "off"}
+          options={ON_OFF}
+          onChange={(value) => save({ dashboard_bars: value === "on" })}
+        />
+      </SettingRow>
     </>
   );
 }

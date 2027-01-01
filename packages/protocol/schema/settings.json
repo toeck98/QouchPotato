@@ -167,6 +167,10 @@
     "experimental": {
       "additionalProperties": false,
       "properties": {
+        "dashboard_bars": {
+          "default": false,
+          "type": "boolean"
+        },
         "player_html_overlay": {
           "default": false,
           "type": "boolean"
@@ -215,7 +219,8 @@
         "youtube_extension_back_exit",
         "youtube_extension_pause_on_home",
         "youtube_extension_kiosk_css",
-        "player_html_overlay"
+        "player_html_overlay",
+        "dashboard_bars"
       ],
       "type": "object"
     },

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../src/App";
 import type { SystemState } from "../src/types";
+import { withBars } from "./support/catalog";
 import { FakeWebSocket, flushAsync, installDaemonFakes, makeState } from "./support/daemon-fakes";
 import { mockLayout } from "./support/layout";
 
@@ -10,6 +11,7 @@ let restoreLayout: (() => void) | null = null;
 
 beforeEach(() => {
   fakes = installDaemonFakes();
+  fakes.settings = withBars();
 });
 afterEach(() => {
   restoreLayout?.();
@@ -62,6 +64,7 @@ describe("Launcher App: UI ready", () => {
 describe("Launcher App: status bar", () => {
   it("shows Offline until the WebSocket is open, then Live", async () => {
     render(<App />);
+    await flushAsync();
     const status = screen.getByTestId("connection-status"); // („Live“ is also a navigation entry)
     expect(status).toHaveTextContent(/^Offline$/);
     FakeWebSocket.last.serverOpen();

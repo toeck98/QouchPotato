@@ -57,6 +57,7 @@ export * from "./services/music/music-service.js";
 export * from "./services/music/pear-api.js";
 export * from "./services/music/pear-app.js";
 export * from "./services/music/pear-backend.js";
+export * from "./services/music/pear-volume.js";
 export * from "./services/music/simulated-music.js";
 export * from "./services/photos/immich-client.js";
 export * from "./services/catalog/twitch-provider.js";

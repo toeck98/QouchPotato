@@ -82,7 +82,7 @@ describe("OledProtection", () => {
 describe("Launcher shell", () => {
   it("applies the stored settings and shifts only static elements, never the backdrop or the rows", async () => {
     const routes = installCatalogRoutes(installDaemonFakes());
-    routes.settings = makeSettings({ safe_area_pct: 7, max_ui_luminance_pct: 65 });
+    routes.settings = makeSettings({ safe_area_pct: 7, max_ui_luminance_pct: 65 }, { dashboard_bars: true });
     routes.sections.home = [makeRow("a", [makeItem("1")])];
     render(<App />);
     await flushAsync();

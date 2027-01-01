@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { remoteQrUrl } from "../src/App";
 import { TOKEN_STORAGE_KEY, resolveApiToken, useDaemon } from "../src/useDaemon";
+import { withBars } from "./support/catalog";
 import { FakeWebSocket, flushAsync, installDaemonFakes } from "./support/daemon-fakes";
 
 /** Optional API token (URL → localStorage → REST/WS) and daemon → launcher UI commands. */
@@ -12,6 +13,7 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   fakes = installDaemonFakes();
+  fakes.settings = withBars();
 });
 afterEach(() => {
   localStorage.clear();
@@ -206,6 +208,7 @@ describe("Launcher App: blue key VPN overlay (UI_COMMAND)", () => {
 
   it("returns the focus to the VPN pill after the command closed the drawer", async () => {
     render(<App />);
+    await flushAsync();
     FakeWebSocket.last.serverOpen();
     toggle();
     await act(async () => {
@@ -235,6 +238,7 @@ describe("Launcher App: QR code for the mobile remote", () => {
   it("encodes the plain remote URL without a token", async () => {
     const qr = vi.spyOn(QRCode, "toDataURL");
     render(<App />);
+    await flushAsync();
     fireEvent.click(screen.getByRole("button", { name: "Handy koppeln" }));
     await waitFor(() => expect(qr).toHaveBeenCalled());
     expect(qr.mock.calls[0]![0]).toBe("http://htpc.local:8080/remote");
@@ -245,6 +249,7 @@ describe("Launcher App: QR code for the mobile remote", () => {
     const qr = vi.spyOn(QRCode, "toDataURL");
     window.history.replaceState(null, "", "/?token=tv-secret");
     const { container } = render(<App />);
+    await flushAsync();
     fireEvent.click(screen.getByRole("button", { name: "Handy koppeln" }));
     await waitFor(() => expect(qr).toHaveBeenCalled());
     expect(qr.mock.calls.map((c) => c[0])).toEqual(["http://htpc.local:8080/remote?token=tv-secret"]);

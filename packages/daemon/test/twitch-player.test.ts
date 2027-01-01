@@ -7,6 +7,7 @@ import {
   CecSimplinkService,
   DaemonApiServer,
   InputRouter,
+  type RemoteKey,
   SettingsStore,
   SimulatedInputInjector,
   SimulatedProcessRunner,
@@ -260,6 +261,36 @@ describe("TwitchPlayer", () => {
     });
     expect(res.json()).toMatchObject({ ok: true, twitch: { chat: true } });
     await vi.waitFor(async () => expect((await shown(messages)).chat).toBe(true));
+  });
+
+  it("takes the keys of the remote itself instead of pressing them for a window that may not hear them", async () => {
+    const injector = new SimulatedInputInjector();
+    const onAppKey = (k: RemoteKey): boolean => player.handleRemoteKey(k);
+    const router = new InputRouter({ injector, onAppKey });
+    const cec = new CecSimplinkService(defaultConfig(), { state, injector, onAppKey });
+    const press = (token: string) => (cec as unknown as { handleKey(token: string): void }).handleKey(token);
+    router.routeKey("UP");
+    expect(injector.virtualKeys).toHaveLength(1);
+    injector.reset();
+
+    await player.play("anna");
+    const messages = await page();
+    await shown(messages);
+    press("UP");
+    await vi.waitFor(async () => expect((await shown(messages)).login).toBe("ben"));
+    expect(router.routeKey("DOWN")).toEqual({ kind: "app" });
+    await vi.waitFor(async () => expect((await shown(messages)).login).toBe("anna"));
+    press("LEFT");
+    await vi.waitFor(async () => expect((await shown(messages)).chat).toBe(false));
+    press("SELECT");
+    await shown(messages, "toggle");
+    expect(injector.virtualKeys).toEqual([]);
+    // Not a key of Twitch.
+    router.routeKey("VOL_UP");
+    expect(injector.virtualKeys).toHaveLength(1);
+    press("AN_RETURN");
+    await vi.waitFor(() => expect(state.getState().active_app).toBe("launcher"));
+    expect(player.handleRemoteKey("UP")).toBe(false);
   });
 
   it("only listens to its own page", async () => {
