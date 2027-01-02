@@ -70,6 +70,12 @@ export function isLoopbackUrl(url: string): boolean {
   }
 }
 
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end -= 1;
+  return url.slice(0, end);
+}
+
 /**
  * Address of the mobile remote to show on the TV. The launcher usually runs on `http://127.0.0.1:8080/`, where only
  * the daemon knows how a phone gets here. Opened through any other host (LAN address, reverse proxy) that one works,
@@ -80,7 +86,7 @@ export function remoteUrlFor(
   session?: Pick<PairingStartResponse, "remote_url"> | null,
 ): string | null {
   if (session?.remote_url !== undefined && isLoopbackUrl(daemonUrl)) return session.remote_url;
-  return `${daemonUrl.replace(/\/+$/, "")}/remote`;
+  return `${stripTrailingSlashes(daemonUrl)}/remote`;
 }
 
 /** `GET /api/v1/pairing/firewall` (master token); `null` from daemons that do not know it. */
