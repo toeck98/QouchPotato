@@ -165,6 +165,21 @@ describe("NamedPipeBrokerClient: NDJSON round trips", () => {
     expect(broker.requests[0]).toEqual({ id: 1, command: "vpn_connect", profile: "nordlynx-germany" });
   });
 
+  it("the firewall commands send nothing but port numbers", async () => {
+    const broker = await startBroker((req) => ({ id: req["id"], ok: true, result: { api: true } }));
+    const c = client(broker.path);
+    await c.getFirewallStatus({ port: 8080 });
+    await expect(c.allowLanFirewall({ port: 8080, tlsPort: 8443 })).resolves.toEqual({ api: true });
+    expect(broker.requests).toEqual([
+      { id: 1, command: "firewall_status", port: 8080 },
+      { id: 2, command: "firewall_allow_lan", port: 8080, tlsPort: 8443 },
+    ]);
+    for (const bad of [{ port: 0 }, { port: 65_536 }, { port: 1.5 }, { port: 8080, tlsPort: -1 }]) {
+      expect((await rejection(c.allowLanFirewall(bad))).code).toBe("invalid_params");
+    }
+    expect(broker.requests).toHaveLength(2);
+  });
+
   it("requestUpdateApply sends only the target version and the daemon PID (no path, URL or executable)", async () => {
     const broker = await startBroker((req) => ({
       id: req["id"],

@@ -75,9 +75,11 @@ public static class BrokerProgram
         var dataDirectory = Path.GetDirectoryName(updateLayout.StagingRoot)!;
         var vpn = new WireGuardTunnelService(
             WireGuardTunnelOptions.ForDataDirectory(dataDirectory), new Win32TunnelPlatform(), Console.Error);
+        // The daemon runs in the shipped node.exe; only that program is opened for the LAN.
+        var firewall = new FirewallRuleService(
+            Path.Combine(updateLayout.AppDirectory, "node.exe"), new Win32FirewallPlatform(), Console.Error);
         var dispatcher = new BrokerCommandDispatcher(
-            new DefaultBrokerCommandHandler(
-                service ? "service" : "console", updates, vpn, () => FirewallRules.Evaluate(FirewallRules.ReadAll())),
+            new DefaultBrokerCommandHandler(service ? "service" : "console", updates, vpn, firewall),
             new BrokerValidationOptions { UpdateStagingRoot = updateLayout.StagingRoot },
             Console.Error);
         var host = new PipeBrokerHost(clientSid, dispatcher);

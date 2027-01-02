@@ -5,9 +5,13 @@ import {
   TOKEN_STORAGE_KEY,
   completePairing,
   defaultDeviceName,
+  allowLanFirewall,
+  fetchLanFirewall,
+  isLoopbackUrl,
   isPairingCode,
   listPairedDevices,
   pairingUrl,
+  remoteUrlFor,
   readPairCodeFromUrl,
   revokeDevice,
   scrubPairCodeFromUrl,
@@ -85,7 +89,43 @@ describe("pairing REST helpers", () => {
   });
 });
 
+describe("LAN firewall", () => {
+  it("reads the status; daemons that do not know it have none", async () => {
+    let body: unknown = { ok: true, status: "missing", method: "uac" };
+    const http = new DaemonHttp({ baseUrl: BASE, token: MASTER, fetch: fakeFetch(() => json(body)) });
+    await expect(fetchLanFirewall(http)).resolves.toEqual({ status: "missing", method: "uac" });
+    body = { ok: true };
+    await expect(fetchLanFirewall(http)).resolves.toBeNull();
+  });
+
+  it("asks for the rule without any parameters", async () => {
+    const fetch = fakeFetch(() => json({ ok: true, status: "active", method: "broker" }));
+    const http = new DaemonHttp({ baseUrl: BASE, token: MASTER, fetch });
+    await expect(allowLanFirewall(http)).resolves.toMatchObject({ status: "active" });
+    expect(fetch.mock.calls[0]?.[0]).toBe(`${BASE}/api/v1/pairing/firewall`);
+    expect(fetch.mock.calls[0]?.[1]).toMatchObject({ method: "POST", body: "{}" });
+  });
+});
+
 describe("pairing URL helpers", () => {
+  it.each(["http://127.0.0.1:8080", "http://localhost:8080", "http://[::1]:8080", "http://127.1.2.3"])(
+    "%s only works on the TV: the daemon's LAN address is used",
+    (url) => {
+      const remote_url = "http://192.168.1.20:8080/remote";
+      expect(isLoopbackUrl(url)).toBe(true);
+      expect(remoteUrlFor(url, { remote_url })).toBe(remote_url);
+      expect(remoteUrlFor(url, { remote_url: null })).toBeNull();
+      // Older daemon: nothing better known.
+      expect(remoteUrlFor(url, {})).toBe(`${url}/remote`);
+    },
+  );
+
+  it.each(["http://192.168.1.5:8080", "https://tv.example.org", BASE])("%s is kept", (url) => {
+    expect(isLoopbackUrl(url)).toBe(false);
+    expect(remoteUrlFor(url, { remote_url: "http://192.168.1.20:8080/remote" })).toBe(`${url}/remote`);
+    expect(remoteUrlFor(url, { remote_url: null })).toBe(`${url}/remote`);
+  });
+
   it("builds the QR URL with ?pair= and without any token", () => {
     expect(pairingUrl(`${BASE}/remote?token=leak`, "004711")).toBe(`${BASE}/remote?pair=004711`);
   });

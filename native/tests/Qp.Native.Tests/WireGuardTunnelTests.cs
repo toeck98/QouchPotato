@@ -116,40 +116,24 @@ public sealed class WireGuardTunnelTests : IDisposable
     {
         using var staging = new TempDir();
         var dispatcher = new BrokerCommandDispatcher(
-            new DefaultBrokerCommandHandler("test", vpn: _service, firewall: () => new BrokerFirewallStatus { Api = true }),
+            new DefaultBrokerCommandHandler("test", vpn: _service, firewall: new NoFirewall()),
             new BrokerValidationOptions { UpdateStagingRoot = staging.Path });
 
         Assert.Equal(
-            ["service_status", "vpn_connect", "vpn_disconnect", "vpn_status", "firewall_status"], await CommandsOf(dispatcher));
+            ["service_status", "vpn_connect", "vpn_disconnect", "vpn_status", "firewall_status", "firewall_allow_lan"], await CommandsOf(dispatcher));
         var status = await dispatcher.DispatchLineAsync("{\"id\":2,\"command\":\"vpn_connect\",\"profile\":\"nordlynx-germany\"}");
         Assert.True(status.Result!.Value.GetProperty("connected").GetBoolean());
         Assert.Equal("nordlynx-germany", status.Result!.Value.GetProperty("profile").GetString());
 
         File.Delete(_options.WireGuardExecutable);
 
-        Assert.Equal(["service_status", "firewall_status"], await CommandsOf(dispatcher));
+        Assert.Equal(["service_status", "firewall_status", "firewall_allow_lan"], await CommandsOf(dispatcher));
         var refused = await dispatcher.DispatchLineAsync("{\"id\":3,\"command\":\"vpn_status\"}");
         Assert.Equal(RpcErrorCodes.NotSupported, refused.Error?.Code);
     }
 
     [Fact]
-    public void Finds_the_active_firewall_rules_of_the_installer()
-    {
-        const string Rule = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=8080|Name=QouchPotato Daemon (TCP 8080)|";
-
-        var status = FirewallRules.Evaluate(
-        [
-            Rule,
-            "v2.33|Action=Allow|Active=FALSE|Dir=In|Protocol=17|LPort=5353|Name=QouchPotato mDNS (UDP 5353)|",
-        ]);
-
-        Assert.True(status.Api);
-        Assert.False(status.Discovery);
-        Assert.False(FirewallRules.Evaluate([Rule.Replace("Allow", "Block", StringComparison.Ordinal)]).Api);
-    }
-
-    [Fact]
-    public void Reads_services_and_rules_from_windows()
+    public void Reads_services_from_windows()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -160,7 +144,6 @@ public sealed class WireGuardTunnelTests : IDisposable
         Assert.True(Win32TunnelPlatform.IsRunning("EventLog"));
         Assert.False(Win32TunnelPlatform.IsRunning("QouchPotato-does-not-exist"));
         Assert.DoesNotContain(new Win32TunnelPlatform().ListTunnels(), t => t.Name.Length == 0);
-        Assert.NotEmpty(FirewallRules.ReadAll());
     }
 
     private string Profile(string name) => Path.Combine(_options.ProfileDirectory, name + ".conf");
@@ -169,6 +152,13 @@ public sealed class WireGuardTunnelTests : IDisposable
     {
         var response = await dispatcher.DispatchLineAsync("{\"id\":1,\"command\":\"service_status\"}");
         return [.. response.Result!.Value.GetProperty("commands").EnumerateArray().Select(c => c.GetString()!)];
+    }
+
+    private sealed class NoFirewall : IFirewallRuleService
+    {
+        public BrokerFirewallStatus Status(BrokerFirewallPorts ports) => new();
+
+        public BrokerFirewallStatus AllowLan(BrokerFirewallPorts ports) => new();
     }
 
     private sealed class FakePlatform : ITunnelPlatform

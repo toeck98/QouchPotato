@@ -126,6 +126,26 @@ It 'system mode: service, firewall (private/domain only), restrictive ACLs; unin
     }
     Assert-True (-not ($iss -match 'profile=(any|public)')) 'firewall rule must not cover the public profile'
 }
+It 'firewall rule is opt-in, LAN only and always removed on uninstall' {
+    Assert-True ($iss -match '(?m)^Name: "firewall";.*Flags: unchecked; Check: IsAdminInstallMode\s*$') 'firewall task must be unchecked and system mode only'
+    Assert-True ($iss -match "if WizardIsTaskSelected\('firewall'\) then\s+AddFirewallRule\(\);") 'the rule must depend on the task'
+    Assert-True ([regex]::Matches($iss, '(?m)^\s*AddFirewallRule\(\);').Count -eq 1) 'no other call may add the rule'
+    $adds = [regex]::Matches($iss, 'firewall add rule').Count
+    Assert-True ($adds -eq 2) 'exactly two rules (API, discovery)'
+    Assert-True ([regex]::Matches($iss, 'profile=private,domain remoteip=localsubnet').Count -eq $adds) 'every rule must be limited to the LAN'
+    Assert-True ($iss -match "'delete ' \+ BrokerService, Code\);\s+RemoveFirewallRule\(\);\s+end\s+else\s+RemoveUserModeFirewallRule\(\);") 'uninstall must remove the rules in both modes'
+}
+It 'launcher and broker create the same firewall rules the uninstaller removes, never for public networks' {
+    $root = (Resolve-Path -LiteralPath (Join-Path $WinDir '..\..')).Path
+    foreach ($file in @('packages\daemon\src\services\lan-firewall.ts', 'native\src\Qp.Broker\FirewallRules.cs')) {
+        $source = [System.IO.File]::ReadAllText((Join-Path $root $file))
+        foreach ($name in @('QouchPotato Daemon (TCP 8080)', 'QouchPotato mDNS (UDP 5353)')) {
+            Assert-True ($iss.Contains("'" + $name + "'") -and $source.Contains('"' + $name + '"')) ($file + ': other rule name than ' + $name)
+        }
+        Assert-True (-not ($source -match '(?i)-?profile[= ](any|public)')) ($file + ': must not cover the public profile')
+        Assert-True ($source -match '(?i)remoteip=localsubnet|-RemoteAddress LocalSubnet') ($file + ': must be limited to the local subnet')
+    }
+}
 It 'upgrades keep mode and data dir (self-update): previous install.json data_dir, no silent per-user shadow install' {
     foreach ($needle in @('PreviousInstallJsonDataDir()', "'SystemInstallExists'", 'WizardSilent and not IsAdminInstallMode', "'{param:DATADIR|}'")) {
         Assert-True ($iss.Contains($needle)) ('missing: ' + $needle)

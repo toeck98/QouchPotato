@@ -1,4 +1,5 @@
 import {
+  type LanFirewallStatus,
   PAIRING_CODE_PATTERN,
   type PairableRole,
   type PairedDevice,
@@ -58,6 +59,49 @@ export async function listPairedDevices(
 /** `DELETE /api/v1/pairing/devices/:id` (master token): revokes the token and disconnects the device. */
 export function revokeDevice(http: DaemonHttp, id: string): Promise<RevokeDeviceResponse> {
   return http.delete<RevokeDeviceResponse>(`/api/v1/pairing/devices/${encodeURIComponent(id)}`);
+}
+
+/** True for URLs that only work on the same computer (`127.0.0.1`, `localhost`, `[::1]`). */
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    return /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end -= 1;
+  return url.slice(0, end);
+}
+
+/**
+ * Address of the mobile remote to show on the TV. The launcher usually runs on `http://127.0.0.1:8080/`, where only
+ * the daemon knows how a phone gets here. Opened through any other host (LAN address, reverse proxy) that one works,
+ * so it is kept. `null`: the daemon only listens on this PC.
+ */
+export function remoteUrlFor(
+  daemonUrl: string,
+  session?: Pick<PairingStartResponse, "remote_url"> | null,
+): string | null {
+  if (session?.remote_url !== undefined && isLoopbackUrl(daemonUrl)) return session.remote_url;
+  return `${stripTrailingSlashes(daemonUrl)}/remote`;
+}
+
+/** `GET /api/v1/pairing/firewall` (master token); `null` from daemons that do not know it. */
+export async function fetchLanFirewall(
+  http: DaemonHttp,
+  options: { signal?: AbortSignal } = {},
+): Promise<LanFirewallStatus | null> {
+  // Reading the rules takes Windows a few seconds on a slow PC.
+  const res = await http.get<Partial<LanFirewallStatus>>("/api/v1/pairing/firewall", { timeoutMs: 20_000, ...options });
+  return res?.status ? { status: res.status, method: res.method ?? null } : null;
+}
+
+/** `POST /api/v1/pairing/firewall` (launcher on the TV only). Waits for the answer to the Windows prompt (UAC). */
+export function allowLanFirewall(http: DaemonHttp): Promise<LanFirewallStatus> {
+  return http.post<LanFirewallStatus>("/api/v1/pairing/firewall", {}, { timeoutMs: 200_000 });
 }
 
 /** URL of the pairing QR code: `base` with `?pair=<code>` (any `token` parameter is removed). */

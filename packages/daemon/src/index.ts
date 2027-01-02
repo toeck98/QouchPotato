@@ -14,6 +14,8 @@ export * from "./services/bluetooth.js";
 export * from "./services/media-bridge.js";
 export * from "./services/player-host.js";
 export * from "./services/app-installer.js";
+export * from "./services/lan-firewall.js";
+export * from "./core/lan-url.js";
 export * from "./services/mpv-provider.js";
 export * from "./services/audio-arbiter.js";
 export * from "./services/tv-audio-output.js";

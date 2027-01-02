@@ -17,6 +17,7 @@ export const BROKER_COMMANDS = [
   "vpn_disconnect",
   "vpn_status",
   "firewall_status",
+  "firewall_allow_lan",
   "service_status",
   "update_apply",
 ] as const;
@@ -86,8 +87,15 @@ export interface BrokerVpnStatus {
   [key: string]: unknown;
 }
 
-/** Result of `firewall_status`: which rules of the installer are active, `{ api, discovery }`. */
+/** Result of `firewall_status` / `firewall_allow_lan`: what the LAN can reach, `{ api, discovery, blocked }`. */
 export type BrokerFirewallStatus = Record<string, unknown>;
+
+/** TCP ports of the daemon. Everything else about the firewall rules is fixed in the broker. */
+export interface BrokerFirewallPorts {
+  port: number;
+  /** HTTPS listener, if it is enabled. */
+  tlsPort?: number;
+}
 
 /**
  * `update_apply` (PR 15): the broker copies its own `qp-updater.exe` into the protected staging directory
@@ -117,7 +125,10 @@ export interface BrokerClient {
   vpnConnect(target: string): Promise<BrokerVpnStatus>;
   vpnDisconnect(): Promise<BrokerVpnStatus>;
   vpnStatus(): Promise<BrokerVpnStatus>;
-  getFirewallStatus(): Promise<BrokerFirewallStatus>;
+  /** Without `ports` the broker looks at TCP 8080. */
+  getFirewallStatus(ports?: BrokerFirewallPorts): Promise<BrokerFirewallStatus>;
+  /** Creates the LAN-only firewall rules for the daemon if they are missing. */
+  allowLanFirewall(ports: BrokerFirewallPorts): Promise<BrokerFirewallStatus>;
   /** Status of a service the broker reports on – currently only the broker itself ({@link BROKER_SERVICE_NAME}). */
   getServiceStatus(serviceName?: string): Promise<BrokerServiceStatus>;
   /** Asks the broker to start the native updater for release `version` (see {@link BrokerUpdateApplyRequest}). */
@@ -146,6 +157,14 @@ function validateUpdateRequest(request: BrokerUpdateApplyRequest | undefined): B
     throw new BrokerError("invalid_params", "update_apply needs the positive PID of the daemon.");
   }
   return { version: request.version, pid: request.pid };
+}
+
+function validatePorts(ports: BrokerFirewallPorts): Record<string, number> {
+  const valid = (p: unknown): boolean => Number.isInteger(p) && (p as number) >= 1 && (p as number) <= 65_535;
+  if (!valid(ports.port) || (ports.tlsPort !== undefined && !valid(ports.tlsPort))) {
+    throw new BrokerError("invalid_params", "Firewall ports must be between 1 and 65535.");
+  }
+  return { port: ports.port, ...(ports.tlsPort !== undefined ? { tlsPort: ports.tlsPort } : {}) };
 }
 
 function validateServiceName(serviceName: string | undefined): void {
@@ -195,6 +214,8 @@ export interface NamedPipeBrokerClientOptions {
   requestTimeoutMs?: number;
   /** Timeout of `vpn_connect` / `vpn_disconnect`, which wait for the tunnel service. Default 60 s. */
   vpnTimeoutMs?: number;
+  /** Timeout of `firewall_allow_lan`, which runs netsh several times. Default 60 s. */
+  firewallTimeoutMs?: number;
   /** Timeout of the `isAvailable()` probe. Default 1500 ms. */
   probeTimeoutMs?: number;
   /** Max bytes of one response line. Default 1 MiB. */
@@ -232,6 +253,7 @@ export class NamedPipeBrokerClient implements BrokerClient {
   readonly path: string;
   private readonly requestTimeoutMs: number;
   private readonly vpnTimeoutMs: number;
+  private readonly firewallTimeoutMs: number;
   private readonly probeTimeoutMs: number;
   private readonly maxLineBytes: number;
   private readonly connectFn: BrokerSocketFactory;
@@ -246,6 +268,7 @@ export class NamedPipeBrokerClient implements BrokerClient {
     this.path = options.path ?? BROKER_PIPE_PATH;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5000;
     this.vpnTimeoutMs = options.vpnTimeoutMs ?? 60_000;
+    this.firewallTimeoutMs = options.firewallTimeoutMs ?? 60_000;
     this.probeTimeoutMs = options.probeTimeoutMs ?? 1500;
     this.maxLineBytes = options.maxLineBytes ?? BROKER_MAX_LINE_BYTES;
     this.connectFn = options.connect ?? ((p) => net.connect({ path: p }));
@@ -278,8 +301,13 @@ export class NamedPipeBrokerClient implements BrokerClient {
     return asVpnStatus(await this.send("vpn_status"));
   }
 
-  async getFirewallStatus(): Promise<BrokerFirewallStatus> {
-    return asRecord(await this.send("firewall_status"), "firewall_status");
+  async getFirewallStatus(ports?: BrokerFirewallPorts): Promise<BrokerFirewallStatus> {
+    return asRecord(await this.send("firewall_status", ports ? validatePorts(ports) : {}), "firewall_status");
+  }
+
+  async allowLanFirewall(ports: BrokerFirewallPorts): Promise<BrokerFirewallStatus> {
+    const fields = validatePorts(ports);
+    return asRecord(await this.send("firewall_allow_lan", fields, this.firewallTimeoutMs), "firewall_allow_lan");
   }
 
   async getServiceStatus(serviceName?: string): Promise<BrokerServiceStatus> {
@@ -454,7 +482,7 @@ export class SimulatedBrokerClient implements BrokerClient {
   readonly calls: SimulatedBrokerCall[] = [];
   private available: boolean;
   private readonly unsupported: Set<BrokerCommand>;
-  private readonly firewall: BrokerFirewallStatus;
+  private firewall: BrokerFirewallStatus;
   private readonly version: string;
   private profile: string | null = null;
   private closed = false;
@@ -462,7 +490,7 @@ export class SimulatedBrokerClient implements BrokerClient {
   constructor(options: SimulatedBrokerOptions = {}) {
     this.available = options.available ?? true;
     this.unsupported = new Set(options.unsupported ?? []);
-    this.firewall = options.firewall ?? { enabled: true, profiles: { domain: true, private: true, public: true } };
+    this.firewall = options.firewall ?? { enabled: true, api: true, discovery: true, blocked: false };
     this.version = options.version ?? "0.0.0-simulated";
   }
 
@@ -507,8 +535,14 @@ export class SimulatedBrokerClient implements BrokerClient {
     return { connected: this.profile !== null, profile: this.profile };
   }
 
-  async getFirewallStatus(): Promise<BrokerFirewallStatus> {
-    this.guard("firewall_status");
+  async getFirewallStatus(ports?: BrokerFirewallPorts): Promise<BrokerFirewallStatus> {
+    this.guard("firewall_status", ports ? validatePorts(ports) : {});
+    return structuredClone(this.firewall);
+  }
+
+  async allowLanFirewall(ports: BrokerFirewallPorts): Promise<BrokerFirewallStatus> {
+    this.guard("firewall_allow_lan", validatePorts(ports));
+    if (this.firewall["blocked"] !== true) this.firewall = { ...this.firewall, api: true, discovery: true };
     return structuredClone(this.firewall);
   }
 

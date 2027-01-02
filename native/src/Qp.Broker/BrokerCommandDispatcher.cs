@@ -28,13 +28,13 @@ public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
     private readonly string _mode;
     private readonly IUpdateApplyService? _updates;
     private readonly IVpnTunnelService? _vpn;
-    private readonly Func<BrokerFirewallStatus>? _firewall;
+    private readonly IFirewallRuleService? _firewall;
 
     public DefaultBrokerCommandHandler(
         string mode = "console",
         IUpdateApplyService? updates = null,
         IVpnTunnelService? vpn = null,
-        Func<BrokerFirewallStatus>? firewall = null)
+        IFirewallRuleService? firewall = null)
     {
         _mode = mode;
         _updates = updates;
@@ -68,8 +68,10 @@ public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
             BrokerCommandKind.VpnConnect when _vpn is not null && command.Profile is { } profile => Vpn(_vpn.Connect(profile)),
             BrokerCommandKind.VpnDisconnect when _vpn is not null => Vpn(_vpn.Disconnect()),
             BrokerCommandKind.VpnStatus when _vpn is not null => Vpn(_vpn.Status()),
-            BrokerCommandKind.FirewallStatus when _firewall is not null => JsonSerializer.SerializeToElement(
-                _firewall(), QpJsonContext.Default.BrokerFirewallStatus),
+            BrokerCommandKind.FirewallStatus when _firewall is not null && command.Ports is { } ports =>
+                Firewall(_firewall.Status(ports)),
+            BrokerCommandKind.FirewallAllowLan when _firewall is not null && command.Ports is { } ports =>
+                Firewall(_firewall.AllowLan(ports)),
             _ => throw RpcException.NotSupported(
                 $"Broker command '{BrokerCommands.ToWire(command.Kind)}' is not available."),
         });
@@ -77,6 +79,9 @@ public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
 
     private static JsonElement Vpn(BrokerVpnStatus status) =>
         JsonSerializer.SerializeToElement(status, QpJsonContext.Default.BrokerVpnStatus);
+
+    private static JsonElement Firewall(BrokerFirewallStatus status) =>
+        JsonSerializer.SerializeToElement(status, QpJsonContext.Default.BrokerFirewallStatus);
 
     private List<string> SupportedCommands()
     {
@@ -88,7 +93,7 @@ public sealed class DefaultBrokerCommandHandler : IBrokerCommandHandler
 
         if (_firewall is not null)
         {
-            commands.Add(BrokerCommands.FirewallStatus);
+            commands.AddRange([BrokerCommands.FirewallStatus, BrokerCommands.FirewallAllowLan]);
         }
 
         if (_updates is not null)

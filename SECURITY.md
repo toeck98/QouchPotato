@@ -23,6 +23,9 @@ QouchPotato ist eine **LAN-Appliance** für ein Heimnetz – kein Internet-Diens
 - **Nur im LAN betreiben.** Der Daemon lauscht standardmäßig auf `0.0.0.0:8080`, damit Smartphone-PWA und
   Home Assistant ihn erreichen. Den Port niemals per Port-Forwarding, UPnP oder Reverse-Proxy ins Internet
   stellen. Das Setup-Skript legt eine Windows-Firewall-Regel nur für das lokale Subnetz (bzw. RFC1918) an.
+- **Firewall nur auf Wunsch.** Der Installer fragt (Haken standardmäßig aus), sonst bietet es „Handy koppeln“ am TV an.
+  Regelnamen, Programm, Profile (Privat/Domäne, nie Öffentlich) und `LocalSubnet` stehen fest; der Dienst
+  `QouchPotatoBroker` nimmt nur Portnummern an, die API gar keine Parameter und nur Anfragen vom TV selbst.
 - **Token-Authentifizierung (immer aktiv).** `/api/v1/*` und `/ws` erfordern einen Token
   (`Authorization: Bearer …`, `X-API-Token` bzw. `/ws?token=…`). Vorrang: `QOUCHPOTATO_API_TOKEN` >
   `server.auth_token` > Token-Datei, die der Daemon beim Erststart mit einem zufälligen 256-Bit-Token anlegt

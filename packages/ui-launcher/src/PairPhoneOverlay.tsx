@@ -11,14 +11,18 @@ import {
   type PairedDevice,
   type PairingStartResponse,
   pairingUrl,
+  remoteUrlFor,
   revokeDevice,
   startPairing,
   useCapabilities,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
+import { LanFirewallNotice } from "./LanFirewallNotice";
 import { DAEMON_URL } from "./useDaemon";
 
-export const REMOTE_URL: string = (import.meta.env.VITE_REMOTE_URL as string | undefined) || `${DAEMON_URL}/remote`;
+const REMOTE_URL_OVERRIDE = (import.meta.env.VITE_REMOTE_URL as string | undefined) || null;
+/** Without a pairing session, i.e. for daemons that cannot tell their LAN address. */
+export const REMOTE_URL: string = REMOTE_URL_OVERRIDE ?? `${DAEMON_URL}/remote`;
 
 /**
  * Legacy QR URL (daemons without pairing, ≤ 0.2.x): the QR code carries the API token so the phone is
@@ -167,14 +171,25 @@ export function PairPhoneOverlay({ daemon, onClose }: { daemon: DaemonApi; onClo
   );
 
   // One close timer per deadline (legacy: 60 s from opening, pairing: code expiry).
+  // While Windows asks about the firewall the dialog stays open, with a new code, to show how that went.
+  const firewallBusy = useRef(false);
   useEffect(() => {
-    const t = window.setTimeout(() => onCloseRef.current(), Math.max(0, deadline - Date.now()));
+    const expire = (): void => {
+      if (firewallBusy.current) void newCode();
+      else onCloseRef.current();
+    };
+    const t = window.setTimeout(expire, Math.max(0, deadline - Date.now()));
     return () => window.clearTimeout(t);
-  }, [deadline]);
+  }, [deadline, newCode]);
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, []);
+  const session = mode.kind === "pairing" ? mode.session : null;
+  const remoteUrl = REMOTE_URL_OVERRIDE ?? remoteUrlFor(DAEMON_URL, session);
+  // The next best address, e.g. if the PC is connected by cable and by Wi-Fi.
+  const alternative =
+    remoteUrl !== null && remoteUrl === session?.remote_url ? session.remote_urls?.find((u) => u !== remoteUrl) : null;
   const remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
 
   const revoke = async (device: PairedDevice): Promise<void> => {
@@ -235,8 +250,21 @@ export function PairPhoneOverlay({ daemon, onClose }: { daemon: DaemonApi; onClo
 
           {mode.kind === "pairing" && (
             <>
-              <QrImage target={pairingUrl(REMOTE_URL, mode.session.code)} />
-              <div className="text-[1.3rem] text-slate-300">QR scannen oder in der Fernbedienung eingeben:</div>
+              {/* The firewall does not matter as long as the daemon only listens on this PC. */}
+              {remoteUrl !== null && (
+                <LanFirewallNotice http={client.http} returnFocusKey="PAIR_NEW_CODE" busyRef={firewallBusy} />
+              )}
+              {remoteUrl !== null ? (
+                <>
+                  <QrImage target={pairingUrl(remoteUrl, mode.session.code)} />
+                  <div className="text-[1.3rem] text-slate-300">QR scannen oder in der Fernbedienung eingeben:</div>
+                </>
+              ) : (
+                <div role="alert" className="rounded-[1.2rem] bg-amber-600/30 px-[1.6rem] py-[1rem] text-[1.3rem]">
+                  QouchPotato ist nur auf diesem PC erreichbar. Damit sich ein Handy verbinden kann, muss in der
+                  Konfiguration <span className="font-mono">server.host</span> auf 0.0.0.0 stehen.
+                </div>
+              )}
               <output
                 data-testid="pair-code"
                 aria-label={`Kopplungscode ${mode.session.code.split("").join(" ")}`}
@@ -244,7 +272,14 @@ export function PairPhoneOverlay({ daemon, onClose }: { daemon: DaemonApi; onClo
               >
                 {mode.session.code}
               </output>
-              <div className="break-all text-center text-[1.3rem] font-mono text-indigo-200">{REMOTE_URL}</div>
+              {remoteUrl !== null && (
+                <div className="break-all text-center text-[1.3rem] font-mono text-indigo-200">{remoteUrl}</div>
+              )}
+              {alternative && (
+                <div className="break-all text-center text-[1.1rem] text-slate-400">
+                  Falls das nicht geht: <span className="font-mono">{alternative}</span>
+                </div>
+              )}
               <div className="text-[1.15rem] tabular-nums text-slate-400" aria-live="polite">
                 Code gültig noch {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} min · einmalig
                 verwendbar

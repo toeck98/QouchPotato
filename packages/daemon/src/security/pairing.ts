@@ -169,6 +169,8 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, ApiPermission>> = Object
   "POST /api/v1/pairing/start": "pairing.manage",
   "GET /api/v1/pairing/devices": "pairing.manage",
   "DELETE /api/v1/pairing/devices/:id": "pairing.manage",
+  "GET /api/v1/pairing/firewall": "pairing.manage",
+  "POST /api/v1/pairing/firewall": "pairing.manage",
   "GET /api/v1/updates/status": "updates",
   "POST /api/v1/updates/check": "updates",
   "POST /api/v1/updates/install": "updates",
