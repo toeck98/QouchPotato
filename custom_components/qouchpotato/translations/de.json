@@ -127,6 +127,7 @@
         "twitch": "Twitch",
         "steam": "Steam",
         "emulationstation": "EmulationStation",
+        "moonlight": "Moonlight",
         "desktop": "Windows-Desktop"
       }
     }
@@ -245,6 +246,7 @@
           "twitch": "Twitch",
           "steam": "Steam",
           "emulationstation": "EmulationStation",
+          "moonlight": "Moonlight",
           "steam_game": "Steam-Spiel",
           "desktop": "Windows-Desktop"
         }

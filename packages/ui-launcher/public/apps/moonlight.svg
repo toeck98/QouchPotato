@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <title>Moonlight</title>
+  <circle cx="64" cy="64" r="46" stroke="#ffffff" stroke-width="6" opacity="0.28"/>
+  <path d="M64 18a46 46 0 1 0 46 46c0-2.5-.2-5-.6-7.4a32 32 0 1 1-38-38A46 46 0 0 0 64 18Z" fill="#ffffff"/>
+  <path d="M84 26v14M77 33h14M100 44v8M96 48h8" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+</svg>

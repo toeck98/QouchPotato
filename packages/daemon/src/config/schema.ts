@@ -511,6 +511,16 @@ export const configSchema = z
             allow_child_focus: z.boolean(),
           })
           .strict(),
+        moonlight: z
+          .object({
+            executable: nonEmpty.default("C:\\Program Files\\Moonlight Game Streaming\\Moonlight.exe"),
+            args: z.array(z.string()).default([]),
+            host: z.string().default(""),
+            app: z.string().default(""),
+            allow_child_focus: z.boolean().default(true),
+          })
+          .strict()
+          .prefault({}),
       })
       .strict(),
     cec: z

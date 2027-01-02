@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
+  GAMING_APPS,
   MEDIA_SOURCES,
   type MediaSource,
   type MediaTransportActionName,
@@ -559,7 +560,7 @@ export const MEDIA_IDLE_POLL_MS = 10_000;
 export const MEDIA_GAMING_POLL_MS = 30_000;
 /** Position deviation (s) from the interpolated expectation that counts as a seek and is broadcast. */
 export const MEDIA_SEEK_THRESHOLD_SEC = 3;
-const MEDIA_GAMING_APPS: ReadonlySet<string> = new Set(["steam", "steam_game", "emulationstation"]);
+const MEDIA_GAMING_APPS: ReadonlySet<string> = new Set(GAMING_APPS);
 
 export class MediaBridgeService extends EventEmitter<MediaBridgeEvents> {
   private readonly cfg: QouchPotatoConfig["media"];

@@ -125,6 +125,7 @@ async def test_service_sensors_are_only_added_when_configured(
         (GAMING, {"active_app": "launcher"}, STATE_OFF),
         (GAMING, {"active_app": "steam"}, STATE_ON),
         (GAMING, {"active_app": "emulationstation"}, STATE_ON),
+        (GAMING, {"active_app": "moonlight"}, STATE_ON),
         # No daemon reports the ambient mode yet.
         (AMBIENT, {}, STATE_OFF),
         (AMBIENT, {"ambient": {"active": True}}, STATE_ON),

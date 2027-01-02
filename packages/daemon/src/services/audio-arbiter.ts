@@ -18,6 +18,7 @@ const AUDIO_CLASS: Readonly<Record<AppId, "ui" | "exclusive" | "media" | "game">
   steam: "game",
   steam_game: "game",
   emulationstation: "game",
+  moonlight: "game",
   // Whatever is played on the Windows desktop is heard instead of the background music.
   desktop: "media",
 };

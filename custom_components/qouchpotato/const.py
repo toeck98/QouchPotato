@@ -47,6 +47,7 @@ APPS: Final = {
     "twitch": "Twitch",
     "steam": "Steam",
     "emulationstation": "EmulationStation",
+    "moonlight": "Moonlight",
     # Closes the launcher and shows Windows; launching anything else comes back.
     "desktop": "Windows desktop",
 }
@@ -56,7 +57,7 @@ APP_STATES: Final = {
     "steam_game": "Steam game",
     "desktop": APPS["desktop"],
 }
-GAMING_APPS: Final = frozenset({"steam", "emulationstation", "steam_game"})
+GAMING_APPS: Final = frozenset({"steam", "emulationstation", "moonlight", "steam_game"})
 INSTALL_MODES: Final = ("system", "user", "dev")
 VOLUME_KEYS: Final = frozenset({"VOL_UP", "VOL_DOWN", "MUTE"})
 REMOTE_KEYS: Final = (

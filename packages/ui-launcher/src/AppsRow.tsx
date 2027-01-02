@@ -18,6 +18,7 @@ const APP_TILES: readonly AppTile[] = [
   { id: "jellyfin", name: "Jellyfin", background: "bg-[#141a30]", key: "TILE_JELLYFIN" },
   { id: "steam", name: "Steam", background: "bg-[#1b2838]", key: "TILE_STEAM" },
   { id: "emulationstation", name: "EmulationStation", background: "bg-[#26272f]", key: "TILE_EMULATIONSTATION" },
+  { id: "moonlight", name: "Moonlight", background: "bg-[#1f3246]", key: "TILE_MOONLIGHT" },
 ];
 
 export const APPS_ROW_KEY = "ROW_APPS";
