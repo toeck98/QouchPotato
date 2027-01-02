@@ -38,7 +38,7 @@ export function useMusicPosition(music: MusicState): number {
   return musicPosition(music, now);
 }
 
-/** The volume has this many levels, and 0 = silent. */
+/** The volume has this many levels, and 0 = silent. People only ever see the level, never a percentage. */
 export const MUSIC_VOLUME_LEVELS = 10;
 const LEVEL_PCT = 100 / MUSIC_VOLUME_LEVELS;
 
@@ -62,7 +62,57 @@ export function musicVolumeStep(music: Pick<MusicState, "volume">, step: 1 | -1)
 
 export function musicVolumeLabel(music: Pick<MusicState, "volume" | "muted">): string {
   const level = musicVolumeLevel(music);
-  return music.muted || level === 0 ? "Stumm" : `${level * LEVEL_PCT} %`;
+  return music.muted || level === 0 ? "Stumm" : `${level} / ${MUSIC_VOLUME_LEVELS}`;
+}
+
+/** How long a volume that was just set is shown, whatever the daemon still reports. */
+export const MUSIC_VOLUME_HOLD_MS = 2000;
+
+export interface UseMusicVolume {
+  /** 0..10 */
+  level: number;
+  label: string;
+  /** One level louder or quieter. */
+  step: (by: 1 | -1) => void;
+  set: (level: number) => void;
+}
+
+/**
+ * The volume as it was set last. Several presses in a row come faster than the state of the daemon follows: each one
+ * has to count from the one before, not from that state.
+ */
+export function useMusicVolume(
+  music: Pick<MusicState, "volume" | "muted">,
+  send: (change: MusicVolumeRequest) => Promise<boolean>,
+): UseMusicVolume {
+  const [wanted, setWanted] = useState<MusicVolumeRequest | null>(null);
+  const live = useRef({ music, wanted, timer: undefined as number | undefined });
+  live.current.music = music;
+  useEffect(() => () => window.clearTimeout(live.current.timer), []);
+
+  const { step, set } = useMemo(() => {
+    const show = (change: MusicVolumeRequest | null): void => {
+      // The next press may come before the next render.
+      live.current.wanted = change;
+      setWanted(change);
+    };
+    const apply = (change: MusicVolumeRequest): void => {
+      const next = { ...live.current.wanted, ...change };
+      show(next);
+      window.clearTimeout(live.current.timer);
+      live.current.timer = window.setTimeout(() => show(null), MUSIC_VOLUME_HOLD_MS);
+      void send(change).then((ok) => {
+        if (!ok && live.current.wanted === next) show(null);
+      });
+    };
+    return {
+      step: (by: 1 | -1) => apply(musicVolumeStep({ ...live.current.music, ...live.current.wanted }, by)),
+      set: (level: number) => apply(musicVolumeAt(level)),
+    };
+  }, [send]);
+
+  const shown = { ...music, ...wanted };
+  return { level: musicVolumeLevel(shown), label: musicVolumeLabel(shown), step, set };
 }
 
 /** What to do before music can play; `null` = nothing. */
@@ -108,7 +158,8 @@ export interface UseMusic {
   setup: () => void;
   transport: (command: Exclude<MusicCommand, "seek">) => void;
   seek: (positionSec: number) => void;
-  volume: (change: MusicVolumeRequest) => void;
+  /** Resolves with `false` if it was refused. Shown and changed with {@link useMusicVolume}. */
+  volume: (change: MusicVolumeRequest) => Promise<boolean>;
   mode: (change: MusicModeRequest) => void;
   play: (entry: MusicEntry) => void;
   /** A link to YouTube Music is played right away. An empty text closes the results. */
@@ -165,6 +216,8 @@ export function useMusic(client: DaemonClient): UseMusic {
     [client],
   );
 
+  const volume = useCallback((change: MusicVolumeRequest) => post("volume", change), [post]);
+
   return useMemo(() => {
     const play = (entry: MusicEntry): void => {
       void post("play", entryOf(entry)).then((ok) => ok && read());
@@ -201,7 +254,7 @@ export function useMusic(client: DaemonClient): UseMusic {
       setup: () => void post("setup", {}),
       transport: (command) => void post("transport", { command }),
       seek: (positionSec) => void post("transport", { command: "seek", position_sec: Math.max(0, positionSec) }),
-      volume: (change) => void post("volume", change),
+      volume,
       mode: (change) => void post("mode", change),
       play,
       search: (text) => {
@@ -232,7 +285,7 @@ export function useMusic(client: DaemonClient): UseMusic {
         );
       },
     } satisfies UseMusic;
-  }, [client, library, results, ownResults, searching, error, post, read]);
+  }, [client, library, results, ownResults, searching, error, post, volume, read]);
 }
 
 export interface UseMusicPlaylists {

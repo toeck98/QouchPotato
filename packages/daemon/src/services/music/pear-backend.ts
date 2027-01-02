@@ -54,7 +54,8 @@ export class PearBackend implements MusicBackend {
   private searches: Promise<unknown> = Promise.resolve();
   /** The latest wish wins: a start that takes long must not replace it. */
   private wish = 0;
-  private readonly volume = new PearVolume();
+  private readonly volume: PearVolume;
+  private volumes: Promise<unknown> = Promise.resolve();
   private readonly fetchFn: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
@@ -63,6 +64,7 @@ export class PearBackend implements MusicBackend {
     this.fetchFn = options.fetch ?? globalThis.fetch;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = options.now ?? Date.now;
+    this.volume = new PearVolume(this.now);
   }
 
   connect(onChange: () => void): void {
@@ -113,9 +115,19 @@ export class PearBackend implements MusicBackend {
     const api = this.requireApi();
     // First: the report may overtake the answer.
     this.volume.ask(volume);
-    await api.call("POST", "volume", { volume });
-    // The next step counts from here, even if it comes before the report.
-    if (this.volume.isLatest(volume)) this.change({ volume });
+    // One after the other, or an older one could arrive last. Those that are outdated by then are left out.
+    const sent = this.volumes.then(async () => {
+      if (this.volume.isLatest(volume)) await api.call("POST", "volume", { volume });
+    });
+    this.volumes = sent.catch(() => {});
+    try {
+      await sent;
+    } catch (e) {
+      this.volume.forget(volume);
+      throw e;
+    }
+    // The next step counts from here, even if it comes before the report. The app itself ends a mute.
+    if (this.volume.isLatest(volume)) this.change(volume > 0 ? { volume, muted: false } : { volume });
   }
 
   /** The app only knows a button, so the next press must not rely on a report that is still on its way. */
@@ -308,7 +320,7 @@ export class PearBackend implements MusicBackend {
     } catch {
       return;
     }
-    const next = applyPearMessage(this.playback, message, (reported) => this.volume.read(reported));
+    const next = applyPearMessage(this.playback, message, (reported, muted) => this.volume.read(reported, muted));
     if (next) this.change(next);
   }
 

@@ -28,6 +28,7 @@ import { DetailsPage } from "./DetailsPage";
 import { Focusable } from "./Focusable";
 import type { PlayHandler } from "./HeroInfo";
 import { IdleBackground } from "./IdleBackground";
+import { LaunchOverlay } from "./LaunchOverlay";
 import { MiniPlayer } from "./MiniPlayer";
 import { MusicPage } from "./MusicPage";
 import { type GalleryControls, PhotoGallery } from "./PhotoGallery";
@@ -50,6 +51,7 @@ import { ERROR_CLEAR_MS, useDaemon } from "./useDaemon";
 import { fadeOutTrailers, hasAudibleTrailer, releaseMedia } from "./trailer-player";
 import { useAmbient } from "./useAmbient";
 import { useGamepadNavigation } from "./useGamepadNavigation";
+import { useLaunchScreen } from "./useLaunchScreen";
 import { useTrailerSession } from "./useTrailerSession";
 import { OledProtection } from "./useOledProtection";
 import { focusLater, type OverlayRoute, useRouter } from "./useRouter";
@@ -276,7 +278,12 @@ export default function App() {
   const steamSwitch = state?.steam_switch ?? null;
   const steamProgress = steamSwitch && steamSwitch.phase !== "failed" ? steamSwitch : null;
   const [setupOpen, setSetupOpen] = useState(false);
-  const modal = steamAsk !== null || steamProgress !== null || setupOpen;
+  const onScreen = state?.active_app === undefined || state.active_app === "launcher";
+  const launch = useLaunchScreen(onScreen);
+  const { show: showLaunch, started: launchStarted, hide: hideLaunch } = launch;
+  // Switching the Steam account has a progress of its own.
+  const launching = steamProgress === null ? launch.item : null;
+  const modal = steamAsk !== null || steamProgress !== null || setupOpen || launching !== null;
   live.current = { state, daemon, panel, pairOpen, pickerOpen, page, overlay, updates, modal };
 
   const details = overlay?.name === "details";
@@ -374,24 +381,30 @@ export default function App() {
       if (starting.current) return;
       starting.current = true;
       setMessage(null);
+      showLaunch(item);
       // A card of exactly one account (e.g. its „Weiterschauen“) plays as that account.
       const only = item.accounts?.length === 1 ? item.accounts[0]?.id : undefined;
       playCatalogItem({ client, id: item.id, ...(only ? { profile: only } : {}), ...options })
         .then(
           (result) => {
+            if (result.started) launchStarted();
+            else hideLaunch();
             if (result.confirmation?.kind === "steam_account") {
               setSteamAsk({ item, confirmation: result.confirmation, returnFocus: getCurrentFocusKey() });
             } else if (result.message && (result.confirmation_required || !result.started)) {
               setMessage({ kind: "notice", text: result.message });
             }
           },
-          (e: unknown) => setMessage({ kind: "error", text: `${item.title}: ${daemonErrorMessage(e)}` }),
+          (e: unknown) => {
+            hideLaunch();
+            setMessage({ kind: "error", text: `${item.title}: ${daemonErrorMessage(e)}` });
+          },
         )
         .finally(() => {
           starting.current = false;
         });
     },
-    [client],
+    [client, showLaunch, launchStarted, hideLaunch],
   );
   const closeSteamAsk = (): void => {
     setSteamAsk(null);
@@ -574,7 +587,6 @@ export default function App() {
   const banner: PlayMessage | null = daemon.lastError ? { kind: "error", text: daemon.lastError } : message;
 
   const sectionPage = page.name !== "settings" && page.name !== "photos" && page.name !== "music";
-  const onScreen = state?.active_app === undefined || state.active_app === "launcher";
 
   return (
     <FocusContext.Provider value={focusKey}>
@@ -732,6 +744,7 @@ export default function App() {
           />
         )}
 
+        {launching && <LaunchOverlay item={launching} onBack={hideLaunch} />}
         {steamAsk && !steamProgress && (
           <SteamSwitchConfirm
             confirmation={steamAsk.confirmation}

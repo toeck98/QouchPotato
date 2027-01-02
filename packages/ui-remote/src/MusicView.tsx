@@ -21,9 +21,6 @@ import {
   type MusicEntry,
   type MusicItem,
   musicNotice,
-  musicVolumeAt,
-  musicVolumeLabel,
-  musicVolumeLevel,
   playlistsHint,
   type MusicRepeatMode,
   type MusicState,
@@ -31,6 +28,7 @@ import {
   type UseMusic,
   useMusicPlaylists,
   useMusicPosition,
+  useMusicVolume,
 } from "@qouchpotato/ui-core";
 import { Btn, INPUT, Section, SELECTED } from "./ui";
 
@@ -127,6 +125,7 @@ export function MusicView({ client, music }: { client: DaemonClient; music: Musi
 
 function Player({ music, control }: { music: MusicState; control: UseMusic }) {
   const position = useMusicPosition(music);
+  const volume = useMusicVolume(music, control.volume);
   const loaded = music.state !== "idle";
   const playing = music.state === "playing";
   const song = currentSong(music);
@@ -204,12 +203,12 @@ function Player({ music, control }: { music: MusicState; control: UseMusic }) {
         <Volume2 className="h-5 w-5 shrink-0" aria-hidden="true" />
         <Slider
           label="Lautstärke der Musik"
-          value={musicVolumeLevel(music)}
+          value={volume.level}
           max={MUSIC_VOLUME_LEVELS}
           disabled={!loaded}
-          onChange={(level) => control.volume(musicVolumeAt(level))}
+          onChange={volume.set}
         />
-        <span className="w-12 text-right">{musicVolumeLabel(music)}</span>
+        <span className="w-14 whitespace-nowrap text-right">{volume.label}</span>
       </div>
     </Section>
   );

@@ -139,11 +139,18 @@ describe("music page", () => {
       return volume;
     };
     for (let level = 1; level <= 10; level++) expect(await follow("Musik lauter")).toBe(level * 10);
-    expect(labels).toEqual(["Stumm", ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((l) => `${l * 10} %`)]);
+    expect(labels).toEqual(["Stumm", ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((l) => `${l} / 10`)]);
     expect(await follow("Musik lauter")).toBe(100);
     for (let level = 9; level >= 0; level--) expect(await follow("Musik leiser")).toBe(level * 10);
     expect(label()).toBe("Stumm");
     expect(await follow("Musik leiser")).toBe(0);
+  });
+
+  it("gets louder with every press, also before the state follows", async () => {
+    await open(music({ volume: 20 }));
+    for (let i = 0; i < 3; i++) await press("Musik lauter");
+    expect(posts("/music/volume").map((b) => (b as { volume: number }).volume)).toEqual([30, 40, 50]);
+    expect(screen.getByLabelText("Lautstärke der Musik")).toHaveTextContent("5 / 10");
   });
 
   it("starts favourites and what was found", async () => {

@@ -10,7 +10,9 @@ import {
   musicVolumeLabel,
   musicVolumeLevel,
   musicVolumeStep,
+  MUSIC_VOLUME_HOLD_MS,
   useMusic,
+  useMusicVolume,
 } from "../src/index.js";
 
 const AT = "2026-12-24T10:00:00.000Z";
@@ -63,7 +65,7 @@ describe("music state", () => {
   });
 
   it("names the volume and ends a mute when it gets louder", () => {
-    expect(musicVolumeLabel(music())).toBe("50 %");
+    expect(musicVolumeLabel(music())).toBe("5 / 10");
     expect(musicVolumeLabel(music({ volume: 0 }))).toBe("Stumm");
     expect(musicVolumeLabel(music({ muted: true }))).toBe("Stumm");
     expect(musicVolumeStep(music({ muted: true }), 1).muted).toBe(false);
@@ -73,6 +75,56 @@ describe("music state", () => {
   it("turns the current song into a favourite", () => {
     expect(currentSong(music())).toEqual({ kind: "song", id: "abcdefghijk", title: "Nachtzug", subtitle: "Die Band" });
     expect(currentSong(music({ song_id: null }))).toBeNull();
+  });
+});
+
+describe("useMusicVolume", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const start = (initial: MusicState, accept = true) => {
+    const send = vi.fn(async (_: { volume?: number; muted?: boolean }) => accept);
+    const { result, rerender } = renderHook(({ state }) => useMusicVolume(state, send), {
+      initialProps: { state: initial },
+    });
+    return { send, result, follow: (state: MusicState) => rerender({ state }) };
+  };
+  const sent = (send: ReturnType<typeof start>["send"]) => send.mock.calls.map(([change]) => change.volume);
+
+  it("reaches every level with presses that are faster than the state", async () => {
+    const { send, result } = start(music({ volume: 0 }));
+    await act(async () => {
+      for (let i = 0; i < 11; i++) result.current.step(1);
+    });
+    expect(sent(send)).toEqual([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 100]);
+    expect(result.current).toMatchObject({ level: 10, label: "10 / 10" });
+    await act(async () => {
+      for (let i = 0; i < 11; i++) result.current.step(-1);
+    });
+    expect(sent(send).slice(11)).toEqual([90, 80, 70, 60, 50, 40, 30, 20, 10, 0, 0]);
+    expect(result.current).toMatchObject({ level: 0, label: "Stumm" });
+  });
+
+  it("is not thrown back by an older state, and follows the daemon afterwards", async () => {
+    const { result, follow } = start(music({ volume: 50 }));
+    await act(async () => result.current.step(1));
+    follow(music({ volume: 20 }));
+    expect(result.current.label).toBe("6 / 10");
+    await act(() => vi.advanceTimersByTimeAsync(MUSIC_VOLUME_HOLD_MS));
+    expect(result.current.label).toBe("2 / 10");
+  });
+
+  it("gets louder out of a mute", async () => {
+    const { send, result } = start(music({ volume: 30, muted: true }));
+    expect(result.current.label).toBe("Stumm");
+    await act(async () => result.current.step(1));
+    expect(send).toHaveBeenCalledWith({ volume: 40, muted: false });
+    expect(result.current.label).toBe("4 / 10");
+  });
+
+  it("takes back what was refused", async () => {
+    const { result } = start(music({ volume: 50 }), false);
+    await act(async () => result.current.set(8));
+    expect(result.current.label).toBe("5 / 10");
   });
 });
 
