@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.4](https://github.com/toeck98/QouchPotato/compare/v0.3.3...v0.3.4) (2027-01-02)
+
+
+### Features
+
+* **pairing:** show LAN URL for mobile remote and make firewall rule opt-in ([#168](https://github.com/toeck98/QouchPotato/issues/168)) ([fe81840](https://github.com/toeck98/QouchPotato/commit/fe8184001048b943728bd3bb21e00bf39b859b0d))
+
+
+### Bug Fixes
+
+* **music,launcher:** show 0..10 volume steps without races & add Jellyfin backdrop launch overlay ([#169](https://github.com/toeck98/QouchPotato/issues/169)) ([15d39d5](https://github.com/toeck98/QouchPotato/commit/15d39d578af5de0ee956e39606aef6b018da4e07))
+
 ## [0.3.3](https://github.com/toeck98/QouchPotato/compare/v0.3.2...v0.3.3) (2027-01-01)
 
 
