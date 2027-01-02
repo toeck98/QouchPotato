@@ -95,6 +95,7 @@ export interface MusicBackend {
   setup(): Promise<void>;
   /** `play` and `toggle` start the app if necessary; the rest rejects with `music_offline`. */
   transport(command: MusicCommand, positionSec?: number): Promise<void>;
+  /** 0..100; anything above 0 also ends a mute. */
   setVolume(volume: number): Promise<void>;
   setMuted(muted: boolean): Promise<void>;
   setShuffle(on: boolean): Promise<void>;

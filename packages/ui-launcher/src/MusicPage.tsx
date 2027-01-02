@@ -21,8 +21,6 @@ import {
   type MusicEntry,
   type MusicItem,
   musicNotice,
-  musicVolumeLabel,
-  musicVolumeStep,
   playlistsHint,
   type MusicRepeatMode,
   type MusicState,
@@ -31,6 +29,7 @@ import {
   useMusicPlaylists,
   type UseMusicPlaylists,
   useMusicPosition,
+  useMusicVolume,
 } from "@qouchpotato/ui-core";
 import { Focusable } from "./Focusable";
 import { fmtTime } from "./MediaProgress";
@@ -133,6 +132,7 @@ function SearchField({ onSearch }: { onSearch: (text: string) => void }) {
 
 function Player({ music, control }: { music: MusicState; control: UseMusic }) {
   const position = useMusicPosition(music);
+  const volume = useMusicVolume(music, control.volume);
   const playing = music.state === "playing";
   const loaded = music.state !== "idle";
   const song = currentSong(music);
@@ -225,19 +225,22 @@ function Player({ music, control }: { music: MusicState; control: UseMusic }) {
         </Focusable>
         <Focusable
           focusKey="MUSIC_VOL_DOWN"
-          onPress={() => control.volume(musicVolumeStep(music, -1))}
+          onPress={() => volume.step(-1)}
           disabled={!loaded}
           label="Musik leiser"
           className={toggle(false)}
         >
           <Volume1 className={ICON} aria-hidden="true" />
         </Focusable>
-        <output aria-label="Lautstärke der Musik" className="w-[4.4rem] text-center text-[1.3rem] tabular-nums">
-          {musicVolumeLabel(music)}
+        <output
+          aria-label="Lautstärke der Musik"
+          className="w-[5.2rem] whitespace-nowrap text-center text-[1.3rem] tabular-nums"
+        >
+          {volume.label}
         </output>
         <Focusable
           focusKey="MUSIC_VOL_UP"
-          onPress={() => control.volume(musicVolumeStep(music, 1))}
+          onPress={() => volume.step(1)}
           disabled={!loaded}
           label="Musik lauter"
           className={toggle(false)}

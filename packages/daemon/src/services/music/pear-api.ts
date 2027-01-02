@@ -65,7 +65,7 @@ function prove(before: MusicPlayback, next: MusicPlayback, type: string): void {
 export function applyPearMessage(
   before: MusicPlayback,
   message: unknown,
-  readVolume: (reported: number) => number = (reported) => reported,
+  readVolume: (reported: number, muted: boolean) => number = (reported) => reported,
 ): MusicPlayback | null {
   if (!isRecord(message)) return null;
   const { type, song, position, volume, muted, repeat, shuffle, isPlaying } = message;
@@ -79,8 +79,10 @@ export function applyPearMessage(
   }
   if (typeof isPlaying === "boolean" && next.title !== null) next.state = isPlaying ? "playing" : "paused";
   if (typeof position === "number") next.positionSec = seconds(position);
-  if (typeof volume === "number") next.volume = readVolume(Math.round(Math.min(100, Math.max(0, volume))));
   if (typeof muted === "boolean") next.muted = muted;
+  if (typeof volume === "number") {
+    next.volume = readVolume(Math.round(Math.min(100, Math.max(0, volume))), next.muted);
+  }
   if (typeof shuffle === "boolean") next.shuffle = shuffle;
   if (typeof repeat === "string") next.repeat = REPEAT[repeat] ?? next.repeat;
   prove(before, next, type);

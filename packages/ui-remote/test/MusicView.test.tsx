@@ -62,11 +62,13 @@ describe("Remote: music", () => {
       // Ten levels, like at the TV.
       expect([slider.getAttribute("min"), slider.getAttribute("max")]).toEqual(["0", "10"]);
       expect(slider).toHaveValue("5");
+      expect(screen.getByText("5 / 10")).toBeInTheDocument();
       for (const value of [4, 6, 7]) fireEvent.change(slider, { target: { value: String(value) } });
       expect(calls).toEqual([]);
       await act(() => vi.advanceTimersByTimeAsync(300));
       expect(calls).toEqual([{ path: "volume", body: { volume: 70, muted: false } }]);
       expect(slider).toHaveValue("7");
+      expect(screen.getByText("7 / 10")).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

@@ -64,7 +64,7 @@ export class SimulatedMusicBackend implements MusicBackend {
   }
 
   async setVolume(volume: number): Promise<void> {
-    this.change({ volume });
+    this.change(volume > 0 ? { volume, muted: false } : { volume });
   }
 
   async setMuted(muted: boolean): Promise<void> {

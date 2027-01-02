@@ -22,6 +22,7 @@ import {
   PEAR_EXECUTABLE,
   PearBackend,
   PearVolume,
+  VOLUME_SETTLE_MS,
   type PearApp,
   parsePearSearch,
   pearConfig,
@@ -263,13 +264,35 @@ describe("PearVolume", () => {
   });
 
   it("notices a version of the app that reports what was set", () => {
-    const volume = new PearVolume();
+    let now = 0;
+    const volume = new PearVolume(() => now);
     volume.ask(50);
     expect(volume.read(50)).toBe(50);
+    now += VOLUME_SETTLE_MS;
     expect(volume.read(30)).toBe(30);
     volume.ask(60);
     expect(volume.read(29)).toBe(60);
-    expect(volume.read(20)).toBe(50);
+    now += VOLUME_SETTLE_MS;
+    expect(volume.read(20)).toBe(sliderVolume(20));
+  });
+
+  it("does not take another position for the one that was set, once that has arrived", () => {
+    let now = 0;
+    const volume = new PearVolume(() => now);
+    volume.ask(20);
+    expect(volume.read(5)).toBe(20);
+    now += VOLUME_SETTLE_MS;
+    // Reported for 50.
+    expect(volume.read(20)).toBe(sliderVolume(20));
+  });
+
+  it("keeps the level while a mute reports silence", () => {
+    let now = 0;
+    const volume = new PearVolume(() => now);
+    volume.ask(40);
+    now += VOLUME_SETTLE_MS;
+    expect(volume.read(0, true)).toBe(40);
+    expect(volume.read(0, false)).toBe(0);
   });
 });
 
@@ -289,6 +312,10 @@ class FakePear implements PearApp {
   private searching = 0;
   /** Whether "play" is followed by the sound of it. */
   plays = true;
+  /** What it reports for a position of its slider. */
+  curve = reportedVolume;
+  /** Keeps what it would report about the volume to itself. */
+  silent = false;
   private url: string | undefined;
   private sockets = new Set<WebSocket>();
   private readonly server: Server;
@@ -321,12 +348,10 @@ class FakePear implements PearApp {
       }
       res.writeHead(204).end();
       const { position = 0 } = this.hello as { position?: number };
-      if (route === "volume") {
-        this.push({
-          type: "VOLUME_CHANGED",
-          volume: Math.round(reportedVolume(JSON.parse(body).volume)),
-          muted: false,
-        });
+      if (route === "volume" && !this.silent) {
+        const { volume } = JSON.parse(body);
+        // YouTube Music itself mutes at 0 and ends the mute above it.
+        this.push({ type: "VOLUME_CHANGED", volume: Math.round(this.curve(volume)), muted: volume === 0 });
       }
       if (route === "play" && this.plays) this.push({ type: "POSITION_CHANGED", position: position + 1 });
     });
@@ -376,6 +401,9 @@ describe("PearBackend", () => {
   let pear: FakePear;
   let secrets: MemorySecretStore;
   let backend: PearBackend;
+  /** How much later it is for the backend. */
+  let ahead = 0;
+  let position = 100;
   const until = (check: () => unknown) =>
     vi.waitFor(() => expect(check()).toBeTruthy(), { timeout: 3000, interval: 10 });
   const connected = async (onChange = () => {}) => {
@@ -397,6 +425,7 @@ describe("PearBackend", () => {
       secrets,
       env: {},
       sleep: () => new Promise((resolve) => setTimeout(resolve, 5)),
+      now: () => Date.now() + ahead,
     });
   });
   afterEach(async () => {
@@ -453,23 +482,59 @@ describe("PearBackend", () => {
     ]);
   });
 
-  it("gets louder and quieter step by step, whatever scale the app reports in", async () => {
-    pear.hello = info({ volume: 20 });
-    const heard: number[] = [];
-    await connected(() => heard.push(backend.playback.volume));
-    expect(backend.playback.volume).toBe(50);
-    heard.length = 0;
-    for (const step of [10, 10, 10, 10, 10, -10, -10]) {
-      const next = backend.playback.volume + step;
-      await backend.setVolume(next);
-      // Known at once, and the report of the app does not change it.
-      expect(backend.playback.volume).toBe(next);
-      pear.push({ type: "POSITION_CHANGED", position: next });
-      await until(() => backend.playback.positionSec === next);
-      expect(backend.playback.volume).toBe(next);
+  it.each([
+    ["the curve of YouTube Music", reportedVolume],
+    ["no curve", (slider: number) => slider],
+    ["a curve QouchPotato does not know", (slider: number) => slider ** 2 / 100],
+  ])("reaches all eleven levels up and down with %s", async (_, curve) => {
+    pear.curve = curve;
+    pear.hello = info({ volume: 0, muted: true });
+    await connected();
+    expect(backend.playback).toMatchObject({ volume: 0, muted: true });
+    const up = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+    for (const level of [...up, ...up.slice(0, -1).reverse(), 0, 10]) {
+      await backend.setVolume(level);
+      // Known at once, and the report of the app does not change it, neither now nor later.
+      expect(backend.playback.volume).toBe(level);
+      for (const wait of [0, VOLUME_SETTLE_MS]) {
+        ahead += wait;
+        pear.push({ type: "VOLUME_CHANGED", volume: Math.round(curve(level)), muted: level === 0 });
+        pear.push({ type: "POSITION_CHANGED", position: ++position });
+        await until(() => backend.playback.positionSec === position);
+        expect(backend.playback).toMatchObject({ volume: level, muted: level === 0 });
+      }
     }
-    expect([...new Set(heard)]).toEqual([60, 70, 80, 90, 100]);
+  });
+
+  it("counts on from the last step, although reports of older ones arrive late", async () => {
+    pear.hello = info({ volume: 20 });
+    pear.silent = true;
+    await connected();
+    await Promise.all([60, 70, 80].map((volume) => backend.setVolume(volume)));
+    for (const late of [60, 70]) {
+      pear.push({ type: "VOLUME_CHANGED", volume: Math.round(reportedVolume(late)), muted: false });
+    }
+    pear.push({ type: "POSITION_CHANGED", position: 77 });
+    await until(() => backend.playback.positionSec === 77);
     expect(backend.playback.volume).toBe(80);
+    // The latest is also what the app was told last.
+    expect(pear.calls.at(-1)).toBe('POST volume {"volume":80}');
+  });
+
+  it("follows the slider of the app itself", async () => {
+    await connected();
+    await backend.setVolume(50);
+    ahead += VOLUME_SETTLE_MS;
+    pear.push({ type: "VOLUME_CHANGED", volume: Math.round(reportedVolume(80)), muted: false });
+    await until(() => backend.playback.volume === 80);
+  });
+
+  it("ends a mute with any volume that can be heard, without the button", async () => {
+    await connected();
+    await backend.setMuted(true);
+    await backend.setVolume(50);
+    expect(backend.playback).toMatchObject({ volume: 50, muted: false });
+    expect(pear.calls).toEqual(["POST toggle-mute", 'POST volume {"volume":50}']);
   });
 
   it("does not press mute again while the app has not reported it yet", async () => {
@@ -658,7 +723,7 @@ describe("MusicService", () => {
     expect(music()).toMatchObject({ shuffle: true, repeat: "all" });
   });
 
-  it("ends a mute before it sets the volume", async () => {
+  it("leaves the end of a mute to a volume that can be heard", async () => {
     const backend = new SimulatedMusicBackend(() => now);
     await service.stop();
     await create(backend).start();
@@ -668,7 +733,8 @@ describe("MusicService", () => {
     vi.spyOn(backend, "setMuted").mockImplementation(async (m) => void calls.push(`muted ${m}`));
     await service.setVolume({ volume: 60, muted: false });
     await service.setVolume({ volume: 0, muted: true });
-    expect(calls).toEqual(["muted false", "volume 60", "volume 0", "muted true"]);
+    await service.setVolume({ muted: false });
+    expect(calls).toEqual(["volume 60", "volume 0", "muted true", "muted false"]);
   });
 
   it("remembers favourites and what was started, the latest first", async () => {
