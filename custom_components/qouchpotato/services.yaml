@@ -29,6 +29,7 @@ launch_app:
             - twitch
             - steam
             - emulationstation
+            - moonlight
             - desktop
     config_entry_id:
       selector:

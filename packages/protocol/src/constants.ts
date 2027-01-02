@@ -21,10 +21,16 @@ export const APP_IDS = [
   "twitch",
   "steam",
   "emulationstation",
+  "moonlight",
   "steam_game",
   "desktop",
 ] as const;
 export type AppId = (typeof APP_IDS)[number];
+
+/** Apps that represent a gaming or game-streaming session (Ambilight, idle lock, polling pauses, audio class). */
+export const GAMING_APPS: readonly AppId[] = ["steam", "emulationstation", "moonlight", "steam_game"];
+
+export const isGamingApp = (app: string): boolean => (GAMING_APPS as readonly string[]).includes(app);
 
 export const REMOTE_KEYS = [
   "UP",

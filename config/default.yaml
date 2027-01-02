@@ -114,6 +114,15 @@ apps:
     args: []
     # Gestartete Emulatoren (RetroArch, Dolphin, ...) behalten den Fokus
     allow_child_focus: true
+  moonlight:
+    # Moonlight Game Streaming Client (Host: Sunshine / Apollo / Vibepollo auf dem Gaming-PC)
+    executable: "C:\\Program Files\\Moonlight Game Streaming\\Moonlight.exe"
+    # Bei leerem host startet die normale Moonlight-Oberfläche. Für Intel ab 8. Gen empfiehlt sich HEVC.
+    args: []
+    host: ""
+    app: ""
+    # UI- und Stream-Fenster wechseln im selben Prozess; FocusGuard pausiert während Moonlight aktiv ist
+    allow_child_focus: true
 
 # ---------------------------------------------------------------------------
 # HDMI-CEC (LG SIMPLINK) via libcec / cec-client

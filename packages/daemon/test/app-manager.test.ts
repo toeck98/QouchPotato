@@ -675,6 +675,36 @@ describe("AppManager", () => {
     }
   });
 
+  it("launches Moonlight, closes it when leaving, and rejects external extra_args", async () => {
+    const mlConfig = structuredClone(config);
+    mlConfig.apps.moonlight.host = "gaming-pc";
+    mlConfig.apps.moonlight.app = "Playnite";
+    mlConfig.apps.moonlight.args = ["--codec", "hevc"];
+    const mlMgr = new AppManager({
+      config: mlConfig,
+      state,
+      windows,
+      runner,
+      options: { windowTimeoutMs: 50, windowPollMs: 5, autoStartFocusGuard: false },
+    });
+    try {
+      await expect(mlMgr.launch("moonlight", { extra_args: ["--host", "evil"] })).rejects.toThrow(/not supported/);
+
+      const res = await mlMgr.launch("moonlight");
+      expect(res.app).toBe("moonlight");
+      expect(res.focused).toBe(true);
+      expect(runner.last().command).toBe(mlConfig.apps.moonlight.executable);
+      expect(runner.last().args).toEqual(["stream", "gaming-pc", "Playnite", "--codec", "hevc"]);
+      expect(state.getState().active_app).toBe("moonlight");
+      expect(mlMgr.isRunning("moonlight")).toBe(true);
+
+      await mlMgr.launch("launcher");
+      expect(mlMgr.isRunning("moonlight")).toBe(false);
+    } finally {
+      await mlMgr.dispose();
+    }
+  });
+
   it("dispose() kills all apps, stops the guard and rejects further launches", async () => {
     await mgr.launch("launcher");
     await mgr.launch("youtube");

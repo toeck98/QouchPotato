@@ -161,7 +161,7 @@ class QouchPotatoRuntime:
         """
         if "gaming" not in (self.state or {}):
             return self.active_app in GAMING_APPS
-        return self.gaming is not None or self.active_app == "emulationstation"
+        return self.gaming is not None or self.active_app in {"emulationstation", "moonlight"}
 
     @property
     def media_refs(self) -> MediaRefs:

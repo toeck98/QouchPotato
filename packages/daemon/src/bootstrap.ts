@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { REMOTE_KEY_EVENT, resolveYoutubeUserAgent } from "@qouchpotato/protocol";
+import { isGamingApp, REMOTE_KEY_EVENT, resolveYoutubeUserAgent } from "@qouchpotato/protocol";
 import {
   DaemonApiServer,
   UI_ACK_TIMEOUT_MS,
@@ -778,10 +778,7 @@ export function createDaemon(options: CreateDaemonOptions = {}): QouchPotatoDaem
     hardSources: {
       pairing: () => pairing.hasActiveSession,
       active_app_not_launcher: () => state.getState().active_app !== "launcher",
-      gaming: () => {
-        const app = state.getState().active_app;
-        return app === "steam" || app === "steam_game" || app === "emulationstation";
-      },
+      gaming: () => isGamingApp(state.getState().active_app),
       foreground_media: () => state.getState().media.state === "playing",
     },
   });

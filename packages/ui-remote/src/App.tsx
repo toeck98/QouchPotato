@@ -289,6 +289,7 @@ function RemoteApp({
     { id: "twitch", label: "Twitch" },
     { id: "steam", label: "Steam" },
     { id: "emulationstation", label: "ES-DE" },
+    { id: "moonlight", label: "Moonlight" },
   ];
 
   return (

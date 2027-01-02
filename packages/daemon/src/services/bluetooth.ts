@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { GAMING_APPS } from "@qouchpotato/protocol";
 import type { QouchPotatoConfig } from "../config/index.js";
 import type { StateStore } from "../state/state-store.js";
 import type { BluetoothDevice, BluetoothDeviceCategory, BluetoothState } from "../state/types.js";
@@ -458,7 +459,7 @@ export const BLUETOOTH_IDLE_POLL_MS = 30_000;
 /** A UI-requested boost expires on its own unless renewed, so a crashed UI cannot pin the fast interval. */
 export const BLUETOOTH_BOOST_TTL_MS = 120_000;
 /** Foreground apps during which background Bluetooth polling is suspended (no stutter while gaming). */
-const BLUETOOTH_PAUSE_APPS: ReadonlySet<string> = new Set(["steam", "steam_game", "emulationstation"]);
+const BLUETOOTH_PAUSE_APPS: ReadonlySet<string> = new Set(GAMING_APPS);
 
 export class BluetoothService extends EventEmitter<BluetoothEvents> {
   private readonly cfg: QouchPotatoConfig["bluetooth"];

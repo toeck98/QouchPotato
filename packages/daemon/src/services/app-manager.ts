@@ -156,6 +156,7 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
   twitch: "kiosk",
   steam: "exe",
   emulationstation: "exe",
+  moonlight: "exe",
   // A state set by the Steam game watcher, never a process of its own.
   steam_game: "exe",
   // Windows itself: "launching" it closes the launcher.
@@ -167,7 +168,7 @@ const BUILTIN_TYPES: Readonly<Record<AppId, AppType>> = Object.freeze({
  * keep playing behind it. Their browser profiles (sign-in) stay on disk. The one exception: going to the launcher
  * keeps YouTube open and paused, if its extension is there to pause it (see `backgroundYoutube`).
  */
-const CLOSED_ON_LEAVE: ReadonlySet<AppId> = new Set(["twitch", "youtube"]);
+const CLOSED_ON_LEAVE: ReadonlySet<AppId> = new Set(["twitch", "youtube", "moonlight"]);
 
 /** Opens a URI with the OS handler, without a shell (`explorer.exe <uri>` / `open` / `xdg-open`). */
 export function defaultUriCommand(uri: string, platform: NodeJS.Platform = process.platform): LaunchCommand {
@@ -419,6 +420,7 @@ const DEFAULT_MATCHERS: Record<AppId, WindowMatcher> = {
   twitch: { className: "Chrome_WidgetWin_1", titleIncludes: "Twitch" },
   steam: { titleIncludes: ["Steam Big Picture", "Steam"] },
   emulationstation: { titleIncludes: ["ES-DE", "EmulationStation"] },
+  moonlight: { titleIncludes: ["Moonlight"] },
   steam_game: { titleIncludes: [] }, // matches no window
   desktop: { titleIncludes: [] },
 };
@@ -510,6 +512,15 @@ export function buildSteamCommand(config: QouchPotatoConfig): LaunchCommand {
 export function buildEmulationStationCommand(config: QouchPotatoConfig): LaunchCommand {
   const es = config.apps.emulationstation;
   return { command: es.executable, args: [...es.args] };
+}
+
+/** Moonlight Game Streaming client (launches the configured host/app directly when both are set). */
+export function buildMoonlightCommand(config: QouchPotatoConfig): LaunchCommand {
+  const ml = config.apps.moonlight;
+  const host = ml.host.trim();
+  const app = ml.app.trim();
+  const args = host && app ? ["stream", host, app, ...ml.args] : [...ml.args];
+  return { command: ml.executable, args };
 }
 
 /**
@@ -1007,7 +1018,9 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
 
     if (p.extra_args !== undefined) {
       const extraAllowed =
-        (type === "exe" || type === "mpv" || type === "background") && definition?.allowExtraArgs !== false;
+        app !== "moonlight" &&
+        (type === "exe" || type === "mpv" || type === "background") &&
+        definition?.allowExtraArgs !== false;
       if (!extraAllowed) reject(`'extra_args' are not supported for ${app}`);
       for (const arg of p.extra_args) {
         if (!SAFE_ARG.test(arg)) reject(`'extra_args' entry "${arg.slice(0, 40)}" contains forbidden characters`);
@@ -1093,6 +1106,10 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
         throw new AppLaunchError("unsupported", `${app} has no process of its own`);
       case "emulationstation": {
         const cmd = buildEmulationStationCommand(this.config);
+        return { command: cmd.command, args: [...cmd.args, ...extra] };
+      }
+      case "moonlight": {
+        const cmd = buildMoonlightCommand(this.config);
         return { command: cmd.command, args: [...cmd.args, ...extra] };
       }
       case "launcher":
@@ -1217,6 +1234,7 @@ export class AppManager extends EventEmitter<AppManagerEvents> {
   private allowChildFocus(app: AppId): boolean {
     if (app === "steam") return this.config.apps.steam.allow_child_focus;
     if (app === "emulationstation") return this.config.apps.emulationstation.allow_child_focus;
+    if (app === "moonlight") return this.config.apps.moonlight.allow_child_focus;
     return false;
   }
 

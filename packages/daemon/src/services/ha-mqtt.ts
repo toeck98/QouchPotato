@@ -468,6 +468,7 @@ export class HomeAssistantMqttService extends EventEmitter<HomeAssistantMqttEven
       twitch: "Twitch",
       steam: "Steam",
       emulationstation: "EmulationStation",
+      moonlight: "Moonlight",
       steam_game: "Steam",
       desktop: "Windows Desktop",
     };
